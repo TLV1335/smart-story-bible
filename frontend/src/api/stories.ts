@@ -120,6 +120,19 @@ export interface CharacterDetailResponse {
   co_mentions: CoMentionItem[]
 }
 
+export interface ClueItem {
+  id: string
+  story_id: string
+  content: string
+  planted_chapter: number | null
+  resolved_chapter: number | null
+  status: 'pending' | 'resolved' | string
+  chapter_id: string | null
+  paragraph_id: string | null
+  paragraph_position: number | null
+  quote_text: string
+}
+
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 function resolveSafeApiBase(rawBase: string | undefined): string {
@@ -305,4 +318,38 @@ export async function fetchCharacterDetail(
   return requestJson<CharacterDetailResponse>(
     `/api/stories/${safeStoryId}/characters/${safeCharId}`,
   )
+}
+
+export async function fetchClues(storyId: string): Promise<ClueItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ clues: ClueItem[] }>(`/api/stories/${safeStoryId}/clues`)
+  return data.clues
+}
+
+export async function createClue(
+  storyId: string,
+  payload: { chapter_id: string; paragraph_id: string; content: string; quote_text: string },
+): Promise<ClueItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  assertSafeIdentifier(payload.chapter_id, 'chương')
+  assertSafeIdentifier(payload.paragraph_id, 'đoạn')
+  return requestJson<ClueItem>(`/api/stories/${safeStoryId}/clues`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function resolveClue(
+  storyId: string,
+  clueId: string,
+  resolvedChapter: number,
+): Promise<ClueItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeClueId = assertSafeIdentifier(clueId, 'manh mối')
+  return requestJson<ClueItem>(`/api/stories/${safeStoryId}/clues/${safeClueId}/resolve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resolved_chapter: resolvedChapter }),
+  })
 }

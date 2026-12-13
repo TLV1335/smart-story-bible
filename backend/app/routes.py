@@ -7,13 +7,16 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from app.db import get_connection
 from app.repositories import (
     create_character,
+    create_clue,
     get_chapter_detail,
     get_character_detail,
     get_story_overview,
     import_chapters,
     list_chapters,
     list_characters,
+    list_clues,
     list_stories,
+    resolve_clue,
     retry_chapter,
     search_story_paragraphs,
     seed_demo_stories,
@@ -32,6 +35,10 @@ from app.schemas import (
     ChapterPreviewItem,
     ChapterPreviewResponse,
     ChapterSummaryItem,
+    ClueCreateRequest,
+    ClueItem,
+    ClueListResponse,
+    ClueResolveRequest,
     HealthResponse,
     SearchResponse,
     StoryListResponse,
@@ -255,5 +262,68 @@ def read_story_character(
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
         return detail
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/clues", response_model=ClueListResponse)
+def get_story_clues(
+    story_id: str,
+    request: Request,
+    status: str | None = Query(default=None),
+) -> ClueListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ClueListResponse(story_id=story_id, clues=list_clues(conn, story_id, status))
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/clues", response_model=ClueItem)
+def add_story_clue(
+    story_id: str,
+    payload: ClueCreateRequest,
+    request: Request,
+) -> ClueItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        try:
+            created = create_clue(
+                conn,
+                story_id,
+                payload.chapter_id,
+                payload.paragraph_id,
+                payload.content,
+                payload.quote_text,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if created is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đoạn văn trong truyện đang chọn.")
+        return created
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/clues/{clue_id}/resolve", response_model=ClueItem)
+def resolve_story_clue(
+    story_id: str,
+    clue_id: str,
+    payload: ClueResolveRequest,
+    request: Request,
+) -> ClueItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        try:
+            updated = resolve_clue(conn, story_id, clue_id, payload.resolved_chapter)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy manh mối trong truyện đang chọn.")
+        return updated
     finally:
         conn.close()

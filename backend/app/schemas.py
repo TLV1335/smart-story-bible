@@ -152,3 +152,32 @@ class CharacterDetailResponse(BaseModel):
     total_mentions: int
     chapters: list[CharacterChapterHit]
     co_mentions: list[CoMentionItem]
+
+
+class ClueCreateRequest(BaseModel):
+    chapter_id: str
+    paragraph_id: str
+    content: str
+    quote_text: str = ""
+
+
+class ClueResolveRequest(BaseModel):
+    resolved_chapter: int
+
+
+class ClueItem(BaseModel):
+    id: str
+    story_id: str
+    content: str
+    planted_chapter: int | None
+    resolved_chapter: int | None
+    status: str
+    chapter_id: str | None
+    paragraph_id: str | None
+    paragraph_position: int | None
+    quote_text: str
+
+
+class ClueListResponse(BaseModel):
+    story_id: str
+    clues: list[ClueItem]
