@@ -2,13 +2,51 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 
 from app.db import get_connection
-from app.repositories import get_story_overview, list_stories, seed_demo_stories
-from app.schemas import HealthResponse, StoryListResponse, StoryOverview
+from app.repositories import (
+    get_story_overview,
+    import_chapters,
+    list_chapters,
+    list_stories,
+    retry_chapter,
+    seed_demo_stories,
+    story_exists,
+)
+from app.schemas import (
+    ChapterImportResponse,
+    ChapterListResponse,
+    ChapterPreviewItem,
+    ChapterPreviewResponse,
+    ChapterSummaryItem,
+    HealthResponse,
+    StoryListResponse,
+    StoryOverview,
+    SuspectChapterItem,
+)
+from app.text_processing import (
+    detect_suspect_chapters,
+    extract_text_from_upload,
+    parse_chapters_from_texts,
+)
 
 router = APIRouter(prefix="/api")
+
+
+async def _read_uploaded_chapters(files: list[UploadFile]):
+    if not files:
+        raise HTTPException(status_code=400, detail="Vui lòng chọn ít nhất một tệp truyện.")
+    file_texts: list[tuple[str, str]] = []
+    for upload in files:
+        filename = upload.filename or "chuong.txt"
+        raw_bytes = await upload.read()
+        try:
+            text = extract_text_from_upload(filename, raw_bytes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        file_texts.append((filename, text))
+    return parse_chapters_from_texts(file_texts)
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -42,5 +80,78 @@ def create_demo_stories(request: Request) -> StoryListResponse:
     conn = get_connection(request.app.state.db_path)
     try:
         return StoryListResponse(stories=seed_demo_stories(conn))
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/chapters", response_model=ChapterListResponse)
+def get_story_chapters(story_id: str, request: Request) -> ChapterListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ChapterListResponse(story_id=story_id, chapters=list_chapters(conn, story_id))
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/chapters/preview", response_model=ChapterPreviewResponse)
+async def preview_story_chapters(
+    story_id: str,
+    request: Request,
+    files: list[UploadFile] = File(...),
+) -> ChapterPreviewResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+    finally:
+        conn.close()
+
+    parsed = await _read_uploaded_chapters(files)
+    suspects = detect_suspect_chapters(parsed)
+    return ChapterPreviewResponse(
+        story_id=story_id,
+        total_chapters=len(parsed),
+        chapters=[
+            ChapterPreviewItem(
+                number=c.number,
+                title=c.title,
+                paragraph_count=len(c.paragraphs),
+                sentence_count=c.sentence_count,
+                char_count=len(c.raw_text),
+            )
+            for c in parsed
+        ],
+        suspects=[
+            SuspectChapterItem(number=s.number, title=s.title, reason=s.reason) for s in suspects
+        ],
+    )
+
+
+@router.post("/stories/{story_id}/chapters/import", response_model=ChapterImportResponse)
+async def import_story_chapters(
+    story_id: str,
+    request: Request,
+    files: list[UploadFile] = File(...),
+) -> ChapterImportResponse:
+    parsed = await _read_uploaded_chapters(files)
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return import_chapters(conn, story_id, parsed)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/chapters/{chapter_id}/retry", response_model=ChapterSummaryItem)
+def retry_story_chapter(story_id: str, chapter_id: str, request: Request) -> ChapterSummaryItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = retry_chapter(conn, story_id, chapter_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy chương cần chạy lại.")
+        return result
     finally:
         conn.close()

@@ -23,7 +23,10 @@ CREATE TABLE IF NOT EXISTS chapters (
     title TEXT NOT NULL,
     scene_type TEXT NOT NULL DEFAULT 'main',
     raw_text TEXT NOT NULL DEFAULT '',
+    content_hash TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
+    process_count INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
@@ -62,9 +65,23 @@ CREATE TABLE IF NOT EXISTS clues (
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS evidences (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    chapter_id TEXT NOT NULL,
+    paragraph_id TEXT,
+    quote_text TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'valid',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
+CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
 CREATE INDEX IF NOT EXISTS idx_clues_story_status ON clues(story_id, status);
+CREATE INDEX IF NOT EXISTS idx_evidences_chapter ON evidences(chapter_id, status);
 """
 
 
@@ -88,9 +105,24 @@ def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_chapter_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(chapters)").fetchall()
+    }
+    migrations = (
+        ("content_hash", "ALTER TABLE chapters ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''"),
+        ("process_count", "ALTER TABLE chapters ADD COLUMN process_count INTEGER NOT NULL DEFAULT 0"),
+        ("error_message", "ALTER TABLE chapters ADD COLUMN error_message TEXT NOT NULL DEFAULT ''"),
+    )
+    for col, sql in migrations:
+        if col not in existing:
+            conn.execute(sql)
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        _ensure_chapter_columns(conn)
     finally:
         conn.close()
