@@ -1,0 +1,47 @@
+"""Điểm khởi chạy FastAPI cho Smart Story Bible."""
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.db import init_db, resolve_db_path
+from app.routes import router
+
+
+def create_app(db_path: Path | str | None = None) -> FastAPI:
+    resolved_db = resolve_db_path(db_path)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        init_db(app.state.db_path)
+        yield
+
+    app = FastAPI(
+        title="Smart Story Bible",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.state.db_path = resolved_db
+
+    origins_raw = os.environ.get(
+        "CORS_ALLOW_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    )
+    allow_origins = [origin.strip() for origin in origins_raw.split(",") if origin.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allow_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(router)
+    return app
+
+
+app = create_app()

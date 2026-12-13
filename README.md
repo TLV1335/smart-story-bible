@@ -11,6 +11,22 @@ nhân vật và manh mối chưa được trả.
 3. `ISSUES.md` — danh sách thẻ việc theo giai đoạn.
 4. `KICKOFF.md` — lệnh giao việc đầu tiên cho agent viết code.
 
+## Chạy trên máy (Giai đoạn 1)
+
+1. **Máy chủ backend (FastAPI + SQLite):**
+
+   ```bash
+   cd backend && ../.venv/bin/uvicorn app.main:app --reload --port 8000
+   ```
+
+2. **Giao diện web (React + Vite):**
+
+   ```bash
+   cd frontend && npm install && npm run dev
+   ```
+
+Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm **"Nạp 2 truyện mẫu để xem thử"** để kiểm tra chuyển đổi truyện trên bộ chọn đầu trang.
+
 ## Kiểm tra harness và tiếp tục PR
 
 - Quy trình thiết lập và chấm điểm harness: [setup.md](setup.md).
