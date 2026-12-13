@@ -6,6 +6,7 @@ import re
 import sqlite3
 import uuid
 from collections import defaultdict, deque
+from typing import Any
 
 from app.schemas import (
     CharacterChapterHit,
@@ -656,17 +657,18 @@ def get_character_detail(
 
 
 def _row_to_clue(row: sqlite3.Row) -> ClueItem:
+    data: dict[str, Any] = dict(row)
     return ClueItem(
-        id=row["id"],
-        story_id=row["story_id"],
-        content=row["content"],
-        planted_chapter=row["planted_chapter"],
-        resolved_chapter=row["resolved_chapter"],
-        status=row["status"],
-        chapter_id=row["chapter_id"],
-        paragraph_id=row["paragraph_id"],
-        paragraph_position=row["paragraph_position"],
-        quote_text=row["quote_text"],
+        id=data["id"],
+        story_id=data["story_id"],
+        content=data["content"],
+        planted_chapter=data["planted_chapter"],
+        resolved_chapter=data["resolved_chapter"],
+        status=data["status"],
+        chapter_id=data["chapter_id"],
+        paragraph_id=data["paragraph_id"],
+        paragraph_position=data["paragraph_position"],
+        quote_text=data["quote_text"],
     )
 
 
