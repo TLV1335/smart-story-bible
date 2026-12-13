@@ -155,6 +155,7 @@ class CharacterDetailResponse(BaseModel):
     chapters: list[CharacterChapterHit]
     co_mentions: list[CoMentionItem]
     facts: list["FactItem"] = []
+    knowledge: list["KnowledgeItem"] = []
 
 
 class ClueCreateRequest(BaseModel):
@@ -243,6 +244,26 @@ class FactReviewRequest(BaseModel):
 class FactListResponse(BaseModel):
     story_id: str
     facts: list[FactItem]
+
+
+class KnowledgeCreateRequest(BaseModel):
+    knowledge_content: str
+    chapter_id: str
+    paragraph_id: str
+    quote_text: str
+
+
+class KnowledgeItem(BaseModel):
+    id: str
+    story_id: str
+    character_id: str
+    knowledge_content: str
+    known_from_chapter: int
+    chapter_id: str
+    paragraph_id: str | None
+    paragraph_position: int | None
+    quote_text: str
+    evidence_status: str
 
 
 class FactImportResponse(BaseModel):

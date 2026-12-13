@@ -110,6 +110,19 @@ CREATE TABLE IF NOT EXISTS facts (
     FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS character_knowledge (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    character_id TEXT NOT NULL,
+    knowledge_content TEXT NOT NULL,
+    known_from_chapter INTEGER NOT NULL,
+    evidence_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES entities(id) ON DELETE CASCADE,
+    FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
@@ -117,6 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_entity_aliases_entity ON entity_aliases(entity_id
 CREATE INDEX IF NOT EXISTS idx_clues_story_status ON clues(story_id, status);
 CREATE INDEX IF NOT EXISTS idx_evidences_chapter ON evidences(chapter_id, status);
 CREATE INDEX IF NOT EXISTS idx_facts_story_subject ON facts(story_id, subject_name);
+CREATE INDEX IF NOT EXISTS idx_knowledge_char ON character_knowledge(story_id, character_id);
 """
 
 

@@ -145,6 +145,19 @@ export interface FactImportResponse {
   rejected: RejectedFactItem[]
 }
 
+export interface KnowledgeItem {
+  id: string
+  story_id: string
+  character_id: string
+  knowledge_content: string
+  known_from_chapter: number
+  chapter_id: string
+  paragraph_id: string | null
+  paragraph_position: number | null
+  quote_text: string
+  evidence_status: string
+}
+
 export interface CharacterDetailResponse {
   id: string
   story_id: string
@@ -156,6 +169,7 @@ export interface CharacterDetailResponse {
   chapters: CharacterChapterHit[]
   co_mentions: CoMentionItem[]
   facts: FactItem[]
+  knowledge: KnowledgeItem[]
 }
 
 export interface ClueItem {
@@ -428,4 +442,28 @@ export async function reviewFact(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decision, note }),
   })
+}
+
+export async function addCharacterKnowledge(
+  storyId: string,
+  characterId: string,
+  payload: {
+    knowledge_content: string
+    chapter_id: string
+    paragraph_id: string
+    quote_text: string
+  },
+): Promise<KnowledgeItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  assertSafeIdentifier(payload.chapter_id, 'chương')
+  assertSafeIdentifier(payload.paragraph_id, 'đoạn')
+  return requestJson<KnowledgeItem>(
+    `/api/stories/${safeStoryId}/characters/${safeCharId}/knowledge`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
 }
