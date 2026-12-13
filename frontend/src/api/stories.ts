@@ -54,10 +54,45 @@ export interface ChapterImportResponse {
   suspects: SuspectChapterItem[]
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+
+function resolveSafeApiBase(rawBase: string | undefined): string {
+  const trimmed = (rawBase ?? '').trim().replace(/\/$/, '')
+  if (!trimmed) return ''
+
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error('Địa chỉ máy chủ không hợp lệ.')
+  }
+
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  if (parsed.protocol !== 'https:' && !isLocalHttp) {
+    throw new Error('Địa chỉ máy chủ phải dùng HTTPS hoặc chạy trên máy cá nhân.')
+  }
+
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/$/, '')
+}
+
+function assertSafeIdentifier(value: string, label: string): string {
+  if (!SAFE_ID_PATTERN.test(value)) {
+    throw new Error(`Mã ${label} không hợp lệ.`)
+  }
+  return value
+}
+
+function buildApiUrl(path: string): string {
+  const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  return safeBase ? `${safeBase}${normalizedPath}` : normalizedPath
+}
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init)
+  const targetUrl = buildApiUrl(path)
+  const response = await fetch(targetUrl, init)
   if (!response.ok) {
     let detail = 'Không thể kết nối tới máy chủ trên máy tác giả.'
     try {
@@ -77,7 +112,8 @@ export async function fetchStories(): Promise<StorySummary[]> {
 }
 
 export async function fetchStoryOverview(storyId: string): Promise<StoryOverview> {
-  return requestJson<StoryOverview>(`/api/stories/${encodeURIComponent(storyId)}/overview`)
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryOverview>(`/api/stories/${safeStoryId}/overview`)
 }
 
 export async function seedDemoStories(): Promise<StorySummary[]> {
@@ -88,8 +124,9 @@ export async function seedDemoStories(): Promise<StorySummary[]> {
 }
 
 export async function fetchChapters(storyId: string): Promise<ChapterSummaryItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const data = await requestJson<{ chapters: ChapterSummaryItem[] }>(
-    `/api/stories/${encodeURIComponent(storyId)}/chapters`,
+    `/api/stories/${safeStoryId}/chapters`,
   )
   return data.chapters
 }
@@ -106,34 +143,32 @@ export async function previewChapters(
   storyId: string,
   files: File[],
 ): Promise<ChapterPreviewResponse> {
-  return requestJson<ChapterPreviewResponse>(
-    `/api/stories/${encodeURIComponent(storyId)}/chapters/preview`,
-    {
-      method: 'POST',
-      body: buildFilesFormData(files),
-    },
-  )
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ChapterPreviewResponse>(`/api/stories/${safeStoryId}/chapters/preview`, {
+    method: 'POST',
+    body: buildFilesFormData(files),
+  })
 }
 
 export async function importChapters(
   storyId: string,
   files: File[],
 ): Promise<ChapterImportResponse> {
-  return requestJson<ChapterImportResponse>(
-    `/api/stories/${encodeURIComponent(storyId)}/chapters/import`,
-    {
-      method: 'POST',
-      body: buildFilesFormData(files),
-    },
-  )
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ChapterImportResponse>(`/api/stories/${safeStoryId}/chapters/import`, {
+    method: 'POST',
+    body: buildFilesFormData(files),
+  })
 }
 
 export async function retryChapter(
   storyId: string,
   chapterId: string,
 ): Promise<ChapterSummaryItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeChapterId = assertSafeIdentifier(chapterId, 'chương')
   return requestJson<ChapterSummaryItem>(
-    `/api/stories/${encodeURIComponent(storyId)}/chapters/${encodeURIComponent(chapterId)}/retry`,
+    `/api/stories/${safeStoryId}/chapters/${safeChapterId}/retry`,
     {
       method: 'POST',
     },
