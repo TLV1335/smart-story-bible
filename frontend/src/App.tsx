@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
+  addCharacterKnowledge,
   createCharacter,
   createClue,
   fetchChapterDetail,
@@ -62,6 +63,10 @@ export function App() {
   const [markingParagraphId, setMarkingParagraphId] = useState<string | null>(null)
   const [clueContentInput, setClueContentInput] = useState('')
   const [clueQuoteInput, setClueQuoteInput] = useState('')
+  const [knowledgeParaId, setKnowledgeParaId] = useState<string | null>(null)
+  const [knowledgeCharId, setKnowledgeCharId] = useState('')
+  const [knowledgeContentInput, setKnowledgeContentInput] = useState('')
+  const [knowledgeQuoteInput, setKnowledgeQuoteInput] = useState('')
   const [factsFile, setFactsFile] = useState<File | null>(null)
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
@@ -140,6 +145,7 @@ export function App() {
     setSearchResult(null)
     setActiveCharacter(null)
     setMarkingParagraphId(null)
+    setKnowledgeParaId(null)
     setActiveChapter(null)
     setHighlightedParagraphId(null)
     setErrorMessage(null)
@@ -393,6 +399,34 @@ export function App() {
     }
   }
 
+  async function handleAddKnowledge(event: FormEvent, paragraphId: string) {
+    event.preventDefault()
+    if (!selectedStoryId || !activeChapter || !knowledgeCharId || !knowledgeContentInput.trim()) {
+      return
+    }
+    setBusyAction(`know-${paragraphId}`)
+    setErrorMessage(null)
+    try {
+      await addCharacterKnowledge(selectedStoryId, knowledgeCharId, {
+        knowledge_content: knowledgeContentInput.trim(),
+        chapter_id: activeChapter.id,
+        paragraph_id: paragraphId,
+        quote_text: knowledgeQuoteInput.trim(),
+      })
+      setKnowledgeParaId(null)
+      setKnowledgeContentInput('')
+      setKnowledgeQuoteInput('')
+      if (activeCharacter && activeCharacter.id === knowledgeCharId) {
+        const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
+        setActiveCharacter(detail)
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không lưu được tri thức nhân vật.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="top-bar">
@@ -567,22 +601,87 @@ export function App() {
                             <p className="reader-para-text">
                               <span className="para-num">[{para.position}]</span> {para.content}
                             </p>
-                            <button
-                              type="button"
-                              className="secondary-button compact-button"
-                              onClick={() => {
-                                if (isMarking) {
-                                  setMarkingParagraphId(null)
-                                } else {
-                                  setMarkingParagraphId(para.id)
-                                  setClueContentInput('')
-                                  setClueQuoteInput(para.content)
-                                }
-                              }}
-                            >
-                              {isMarking ? 'Hủy' : 'Đánh dấu manh mối'}
-                            </button>
+                            <div className="button-group">
+                              <button
+                                type="button"
+                                className="secondary-button compact-button"
+                                onClick={() => {
+                                  if (isMarking) {
+                                    setMarkingParagraphId(null)
+                                  } else {
+                                    setMarkingParagraphId(para.id)
+                                    setKnowledgeParaId(null)
+                                    setClueContentInput('')
+                                    setClueQuoteInput(para.content)
+                                  }
+                                }}
+                              >
+                                {isMarking ? 'Hủy' : 'Đánh dấu manh mối'}
+                              </button>
+                              {characters.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="secondary-button compact-button"
+                                  onClick={() => {
+                                    if (knowledgeParaId === para.id) {
+                                      setKnowledgeParaId(null)
+                                    } else {
+                                      setKnowledgeParaId(para.id)
+                                      setMarkingParagraphId(null)
+                                      setKnowledgeCharId(activeCharacter?.id ?? characters[0].id)
+                                      setKnowledgeContentInput('')
+                                      setKnowledgeQuoteInput(para.content)
+                                    }
+                                  }}
+                                >
+                                  {knowledgeParaId === para.id ? 'Hủy' : 'Ghi điều nhân vật biết'}
+                                </button>
+                              )}
+                            </div>
                           </div>
+
+                          {knowledgeParaId === para.id && (
+                            <form
+                              className="clue-mark-form"
+                              onSubmit={(e) => handleAddKnowledge(e, para.id)}
+                            >
+                              <select
+                                className="story-select"
+                                aria-label="Chọn nhân vật biết thông tin"
+                                value={knowledgeCharId}
+                                onChange={(e) => setKnowledgeCharId(e.target.value)}
+                              >
+                                {characters.map((ch) => (
+                                  <option key={ch.id} value={ch.id}>
+                                    {ch.primary_name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                className="search-input"
+                                value={knowledgeContentInput}
+                                onChange={(e) => setKnowledgeContentInput(e.target.value)}
+                                placeholder="Điều nhân vật đã biết từ đoạn này..."
+                                aria-label="Điều nhân vật đã biết"
+                              />
+                              <input
+                                type="text"
+                                className="search-input"
+                                value={knowledgeQuoteInput}
+                                onChange={(e) => setKnowledgeQuoteInput(e.target.value)}
+                                placeholder="Câu gốc bằng chứng..."
+                                aria-label="Câu gốc tri thức"
+                              />
+                              <button
+                                type="submit"
+                                className="primary-button"
+                                disabled={!knowledgeContentInput.trim() || busyAction !== null}
+                              >
+                                {busyAction === `know-${para.id}` ? 'Đang lưu...' : 'Lưu tri thức'}
+                              </button>
+                            </form>
+                          )}
 
                           {isMarking && (
                             <form
@@ -884,6 +983,43 @@ export function App() {
                       </ul>
                     )}
                   </div>
+                </div>
+
+                <div className="char-facts-section">
+                  <h3>Điều nhân vật đã biết ({activeCharacter.knowledge.length})</h3>
+                  {activeCharacter.knowledge.length === 0 ? (
+                    <p className="panel-desc">
+                      Chưa ghi nhận điều nào nhân vật này biết. Mở một chương gốc và bấm "Ghi điều
+                      nhân vật biết" ở đoạn liên quan.
+                    </p>
+                  ) : (
+                    <ul className="chapter-list">
+                      {activeCharacter.knowledge.map((item) => (
+                        <li key={item.id} className="chapter-row">
+                          <div className="chapter-meta">
+                            <strong>{item.knowledge_content}</strong>
+                            <span className="chapter-sub">
+                              Biết từ chương {item.known_from_chapter}
+                              {item.paragraph_position !== null
+                                ? `, đoạn ${item.paragraph_position}`
+                                : ''}
+                            </span>
+                            <span className="clue-quote">“{item.quote_text}”</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              handleOpenChapter(item.chapter_id, item.paragraph_id)
+                            }
+                          >
+                            Xem câu gốc
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
 
                 <div className="char-facts-section">

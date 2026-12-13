@@ -20,6 +20,7 @@ from app.schemas import (
     FactImportItem,
     FactImportResponse,
     FactItem,
+    KnowledgeItem,
     ParagraphItem,
     RejectedFactItem,
     SearchHit,
@@ -648,6 +649,7 @@ def get_character_detail(
     )
 
     character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases])
+    knowledge_items = list_character_knowledge(conn, story_id, character_id)
 
     return CharacterDetailResponse(
         id=character_id,
@@ -660,6 +662,7 @@ def get_character_detail(
         chapters=chapter_hits,
         co_mentions=co_mentions,
         facts=character_facts,
+        knowledge=knowledge_items,
     )
 
 
@@ -1144,6 +1147,126 @@ def review_fact(
     ).fetchone()
     assert row is not None
     return _row_to_fact(row)
+
+
+def _row_to_knowledge(row: sqlite3.Row) -> KnowledgeItem:
+    data: dict[str, Any] = dict(row)
+    return KnowledgeItem(
+        id=data["id"],
+        story_id=data["story_id"],
+        character_id=data["character_id"],
+        knowledge_content=data["knowledge_content"],
+        known_from_chapter=int(data["known_from_chapter"]),
+        chapter_id=data["chapter_id"],
+        paragraph_id=data["paragraph_id"],
+        paragraph_position=data["paragraph_position"],
+        quote_text=data["quote_text"],
+        evidence_status=data["evidence_status"],
+    )
+
+
+def list_character_knowledge(
+    conn: sqlite3.Connection,
+    story_id: str,
+    character_id: str,
+) -> list[KnowledgeItem]:
+    rows = conn.execute(
+        """
+        SELECT
+            k.id,
+            k.story_id,
+            k.character_id,
+            k.knowledge_content,
+            k.known_from_chapter,
+            e.chapter_id,
+            e.paragraph_id,
+            p.position AS paragraph_position,
+            e.quote_text,
+            e.status AS evidence_status
+        FROM character_knowledge k
+        JOIN evidences e ON e.id = k.evidence_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE k.story_id = ? AND k.character_id = ?
+        ORDER BY k.known_from_chapter ASC, COALESCE(p.position, 0) ASC, k.created_at ASC
+        """,
+        (story_id, character_id),
+    ).fetchall()
+    return [_row_to_knowledge(row) for row in rows]
+
+
+def add_character_knowledge(
+    conn: sqlite3.Connection,
+    story_id: str,
+    character_id: str,
+    knowledge_content: str,
+    chapter_id: str,
+    paragraph_id: str,
+    quote_text: str,
+) -> KnowledgeItem | None:
+    clean_knowledge = knowledge_content.strip()
+    if not clean_knowledge:
+        raise ValueError("Nội dung điều nhân vật biết không được để trống.")
+
+    char_row = conn.execute(
+        "SELECT id FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (character_id, story_id),
+    ).fetchone()
+    if char_row is None:
+        return None
+
+    para_row = conn.execute(
+        """
+        SELECT c.number AS chapter_number, p.position AS paragraph_position, p.content AS content
+        FROM paragraphs p
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE p.id = ? AND p.chapter_id = ? AND p.story_id = ? AND c.story_id = ?
+        """,
+        (paragraph_id, chapter_id, story_id, story_id),
+    ).fetchone()
+    if para_row is None:
+        return None
+
+    para_data: dict[str, Any] = dict(para_row)
+    clean_quote = quote_text.strip()
+    if not clean_quote or normalize_for_match(clean_quote) not in normalize_for_match(
+        para_data["content"]
+    ):
+        raise ValueError("Câu gốc làm bằng chứng không tồn tại trong đoạn văn đã chọn.")
+
+    ev_id = str(uuid.uuid4())
+    k_id = str(uuid.uuid4())
+    known_chap = int(para_data["chapter_number"])
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status)
+            VALUES (?, ?, ?, ?, ?, 'valid')
+            """,
+            (ev_id, story_id, chapter_id, paragraph_id, clean_quote),
+        )
+        conn.execute(
+            """
+            INSERT INTO character_knowledge (
+                id, story_id, character_id, knowledge_content, known_from_chapter, evidence_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (k_id, story_id, character_id, clean_knowledge, known_chap, ev_id),
+        )
+
+    return KnowledgeItem(
+        id=k_id,
+        story_id=story_id,
+        character_id=character_id,
+        knowledge_content=clean_knowledge,
+        known_from_chapter=known_chap,
+        chapter_id=chapter_id,
+        paragraph_id=paragraph_id,
+        paragraph_position=int(para_data["paragraph_position"]),
+        quote_text=clean_quote,
+        evidence_status="valid",
+    )
 
 
 def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:

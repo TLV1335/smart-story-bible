@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.db import get_connection
 from app.repositories import (
+    add_character_knowledge,
     create_character,
     create_clue,
     get_chapter_detail,
@@ -51,6 +52,8 @@ from app.schemas import (
     FactListResponse,
     FactReviewRequest,
     HealthResponse,
+    KnowledgeCreateRequest,
+    KnowledgeItem,
     SearchResponse,
     StoryListResponse,
     StoryOverview,
@@ -273,6 +276,34 @@ def read_story_character(
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
         return detail
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/characters/{character_id}/knowledge", response_model=KnowledgeItem)
+def create_story_character_knowledge(
+    story_id: str,
+    character_id: str,
+    payload: KnowledgeCreateRequest,
+    request: Request,
+) -> KnowledgeItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        try:
+            created = add_character_knowledge(
+                conn,
+                story_id,
+                character_id,
+                payload.knowledge_content,
+                payload.chapter_id,
+                payload.paragraph_id,
+                payload.quote_text,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if created is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật hoặc đoạn văn trong truyện đang chọn.")
+        return created
     finally:
         conn.close()
 
