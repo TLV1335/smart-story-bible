@@ -1,0 +1,96 @@
+"""Quản lý kết nối SQLite và khởi tạo lược đồ dữ liệu nền."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "private-data" / "story_bible.sqlite3"
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS stories (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS chapters (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    scene_type TEXT NOT NULL DEFAULT 'main',
+    raw_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS paragraphs (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    chapter_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS paragraphs_fts USING fts5(
+    paragraph_id UNINDEXED,
+    story_id UNINDEXED,
+    content
+);
+
+CREATE TABLE IF NOT EXISTS entities (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    primary_name TEXT NOT NULL,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS clues (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    planted_chapter INTEGER,
+    resolved_chapter INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
+CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
+CREATE INDEX IF NOT EXISTS idx_clues_story_status ON clues(story_id, status);
+"""
+
+
+def resolve_db_path(db_path: Path | str | None = None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+    env_path = os.environ.get("STORY_BIBLE_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    return DEFAULT_DB_PATH
+
+
+def get_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
+    target = resolve_db_path(db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    return conn
+
+
+def init_db(db_path: Path | str | None = None) -> None:
+    conn = get_connection(db_path)
+    try:
+        conn.executescript(SCHEMA_SQL)
+    finally:
+        conn.close()
