@@ -158,6 +158,24 @@ export interface KnowledgeItem {
   evidence_status: string
 }
 
+export interface QaCitation {
+  source_type: string
+  summary: string
+  chapter_id: string
+  chapter_number: number
+  paragraph_id: string | null
+  paragraph_position: number | null
+  quote_text: string
+}
+
+export interface QaAnswerResponse {
+  story_id: string
+  question: string
+  found: boolean
+  answer: string
+  citations: QaCitation[]
+}
+
 export interface CharacterDetailResponse {
   id: string
   story_id: string
@@ -466,4 +484,21 @@ export async function addCharacterKnowledge(
       body: JSON.stringify(payload),
     },
   )
+}
+
+export async function fetchQaSuggestions(storyId: string): Promise<string[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ suggestions: string[] }>(
+    `/api/stories/${safeStoryId}/qa/suggestions`,
+  )
+  return data.suggestions
+}
+
+export async function askQuestion(storyId: string, question: string): Promise<QaAnswerResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<QaAnswerResponse>(`/api/stories/${safeStoryId}/qa`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  })
 }
