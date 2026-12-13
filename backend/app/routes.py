@@ -19,6 +19,7 @@ from app.repositories import (
     create_clue,
     get_chapter_detail,
     get_character_detail,
+    get_forgotten_clues,
     get_story_overview,
     import_chapters,
     import_facts,
@@ -34,6 +35,7 @@ from app.repositories import (
     seed_demo_stories,
     story_exists,
     update_character_aliases,
+    update_clue_threshold,
 )
 from app.schemas import (
     CharacterAliasesUpdateRequest,
@@ -51,6 +53,7 @@ from app.schemas import (
     ClueItem,
     ClueListResponse,
     ClueResolveRequest,
+    ClueThresholdUpdateRequest,
     ContradictionAlertItem,
     ContradictionListResponse,
     DismissContradictionRequest,
@@ -59,6 +62,7 @@ from app.schemas import (
     FactItem,
     FactListResponse,
     FactReviewRequest,
+    ForgottenCluesResponse,
     HealthResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
@@ -424,6 +428,37 @@ def resolve_story_clue(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy manh mối trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/clues/forgotten", response_model=ForgottenCluesResponse)
+def get_story_forgotten_clues(story_id: str, request: Request) -> ForgottenCluesResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = get_forgotten_clues(conn, story_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/clues/threshold", response_model=ForgottenCluesResponse)
+def update_story_clue_threshold(
+    story_id: str,
+    payload: ClueThresholdUpdateRequest,
+    request: Request,
+) -> ForgottenCluesResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        try:
+            result = update_clue_threshold(conn, story_id, payload.threshold)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if result is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return result
     finally:
         conn.close()
 

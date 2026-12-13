@@ -187,6 +187,22 @@ class ClueListResponse(BaseModel):
     clues: list[ClueItem]
 
 
+class ClueThresholdUpdateRequest(BaseModel):
+    threshold: int
+
+
+class ForgottenClueItem(ClueItem):
+    chapters_elapsed: int
+    current_chapter: int
+
+
+class ForgottenCluesResponse(BaseModel):
+    story_id: str
+    threshold: int
+    current_chapter: int
+    forgotten_clues: list[ForgottenClueItem]
+
+
 class FactEvidenceInput(BaseModel):
     chapter_number: int
     paragraph_position: int

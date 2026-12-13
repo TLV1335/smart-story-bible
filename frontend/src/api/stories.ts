@@ -205,6 +205,18 @@ export interface ClueItem {
   quote_text: string
 }
 
+export interface ForgottenClueItem extends ClueItem {
+  chapters_elapsed: number
+  current_chapter: number
+}
+
+export interface ForgottenCluesResponse {
+  story_id: string
+  threshold: number
+  current_chapter: number
+  forgotten_clues: ForgottenClueItem[]
+}
+
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 function resolveSafeApiBase(rawBase: string | undefined): string {
@@ -423,6 +435,23 @@ export async function resolveClue(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resolved_chapter: resolvedChapter }),
+  })
+}
+
+export async function fetchForgottenClues(storyId: string): Promise<ForgottenCluesResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ForgottenCluesResponse>(`/api/stories/${safeStoryId}/clues/forgotten`)
+}
+
+export async function updateClueThreshold(
+  storyId: string,
+  threshold: number,
+): Promise<ForgottenCluesResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ForgottenCluesResponse>(`/api/stories/${safeStoryId}/clues/threshold`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threshold }),
   })
 }
 

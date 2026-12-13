@@ -20,6 +20,8 @@ from app.schemas import (
     FactImportItem,
     FactImportResponse,
     FactItem,
+    ForgottenClueItem,
+    ForgottenCluesResponse,
     KnowledgeItem,
     ParagraphItem,
     RejectedFactItem,
@@ -806,6 +808,81 @@ def resolve_clue(
     ).fetchone()
     assert updated is not None
     return _row_to_clue(updated)
+
+
+def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenCluesResponse | None:
+    story_row = conn.execute(
+        "SELECT clue_threshold FROM stories WHERE id = ?",
+        (story_id,),
+    ).fetchone()
+    if story_row is None:
+        return None
+
+    story_data: dict[str, Any] = dict(story_row)
+    threshold = int(story_data["clue_threshold"])
+    max_row = conn.execute(
+        "SELECT COALESCE(MAX(number), 0) AS max_chap FROM chapters WHERE story_id = ?",
+        (story_id,),
+    ).fetchone()
+    current_chapter = int(dict(max_row)["max_chap"]) if max_row is not None else 0
+
+    rows = conn.execute(
+        """
+        SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
+               chapter_id, paragraph_id, paragraph_position, quote_text
+        FROM clues
+        WHERE story_id = ? AND status = 'pending' AND planted_chapter IS NOT NULL
+        ORDER BY planted_chapter ASC, id ASC
+        """,
+        (story_id,),
+    ).fetchall()
+
+    forgotten: list[ForgottenClueItem] = []
+    for row in rows:
+        data: dict[str, Any] = dict(row)
+        planted = int(data["planted_chapter"])
+        elapsed = max(0, current_chapter - planted)
+        if elapsed > threshold:
+            forgotten.append(
+                ForgottenClueItem(
+                    id=data["id"],
+                    story_id=data["story_id"],
+                    content=data["content"],
+                    planted_chapter=planted,
+                    resolved_chapter=data["resolved_chapter"],
+                    status=data["status"],
+                    chapter_id=data["chapter_id"],
+                    paragraph_id=data["paragraph_id"],
+                    paragraph_position=data["paragraph_position"],
+                    quote_text=data["quote_text"],
+                    chapters_elapsed=elapsed,
+                    current_chapter=current_chapter,
+                )
+            )
+    forgotten.sort(key=lambda item: (-item.chapters_elapsed, item.planted_chapter or 0))
+    return ForgottenCluesResponse(
+        story_id=story_id,
+        threshold=threshold,
+        current_chapter=current_chapter,
+        forgotten_clues=forgotten,
+    )
+
+
+def update_clue_threshold(
+    conn: sqlite3.Connection,
+    story_id: str,
+    threshold: int,
+) -> ForgottenCluesResponse | None:
+    if threshold < 1:
+        raise ValueError("Ngưỡng cảnh báo phải từ 1 chương trở lên.")
+    if not story_exists(conn, story_id):
+        return None
+    with conn:
+        conn.execute(
+            "UPDATE stories SET clue_threshold = ? WHERE id = ?",
+            (threshold, story_id),
+        )
+    return get_forgotten_clues(conn, story_id)
 
 
 def _row_to_fact(row: sqlite3.Row) -> FactItem:
