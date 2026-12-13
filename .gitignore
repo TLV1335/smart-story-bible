@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+/private-data/
+/backups/
+.venv/
+__pycache__/
+node_modules/
