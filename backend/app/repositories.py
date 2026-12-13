@@ -822,6 +822,9 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         paragraph_position=data["paragraph_position"],
         quote_text=data["quote_text"],
         evidence_status=data["evidence_status"],
+        review_status=data["review_status"],
+        review_note=data["review_note"],
+        reviewed_at=data["reviewed_at"],
     )
 
 
@@ -845,6 +848,9 @@ def list_facts_for_character(
             f.end_chapter,
             f.scene_context,
             f.certainty,
+            f.review_status,
+            f.review_note,
+            f.reviewed_at,
             e.chapter_id,
             c.number AS chapter_number,
             e.paragraph_id,
@@ -855,7 +861,7 @@ def list_facts_for_character(
         JOIN evidences e ON e.id = f.evidence_id
         JOIN chapters c ON c.id = e.chapter_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.story_id = ? AND c.story_id = ?
+        WHERE f.story_id = ? AND c.story_id = ? AND f.review_status = 'approved'
         ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
         """,
         (story_id, story_id),
@@ -978,6 +984,7 @@ def import_facts(
             ev_id = str(uuid.uuid4())
             fact_id = str(uuid.uuid4())
             start_chap = item.start_chapter if item.start_chapter is not None else chap_num
+            review_status = "approved" if item.certainty == "confirmed" else "pending"
             conn.execute(
                 """
                 INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status)
@@ -989,9 +996,9 @@ def import_facts(
                 """
                 INSERT INTO facts (
                     id, story_id, subject_name, predicate, object_name,
-                    start_chapter, end_chapter, scene_context, certainty, evidence_id
+                    start_chapter, end_chapter, scene_context, certainty, review_status, evidence_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fact_id,
@@ -1003,6 +1010,7 @@ def import_facts(
                     item.end_chapter,
                     item.scene_context,
                     item.certainty,
+                    review_status,
                     ev_id,
                 ),
             )
@@ -1022,6 +1030,7 @@ def import_facts(
                     paragraph_position=para_pos,
                     quote_text=quote_raw,
                     evidence_status="valid",
+                    review_status=review_status,
                 )
             )
 
@@ -1034,6 +1043,107 @@ def import_facts(
         accepted=accepted,
         rejected=rejected,
     )
+
+
+def list_review_queue(
+    conn: sqlite3.Connection,
+    story_id: str,
+    status: str | None = None,
+) -> list[FactItem]:
+    base_sql = """
+        SELECT
+            f.id,
+            f.subject_name,
+            f.predicate,
+            f.object_name,
+            f.start_chapter,
+            f.end_chapter,
+            f.scene_context,
+            f.certainty,
+            f.review_status,
+            f.review_note,
+            f.reviewed_at,
+            e.chapter_id,
+            c.number AS chapter_number,
+            e.paragraph_id,
+            p.position AS paragraph_position,
+            e.quote_text,
+            e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.story_id = ? AND c.story_id = ?
+    """
+    if status in ("pending", "approved", "rejected"):
+        rows = conn.execute(
+            base_sql + " AND f.review_status = ? ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC",
+            (story_id, story_id, status),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            base_sql
+            + " AND (f.review_status = 'pending' OR f.certainty != 'confirmed') "
+            "ORDER BY CASE WHEN f.review_status = 'pending' THEN 0 ELSE 1 END, f.start_chapter ASC",
+            (story_id, story_id),
+        ).fetchall()
+    return [_row_to_fact(row) for row in rows]
+
+
+def review_fact(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    decision: str,
+    note: str,
+) -> FactItem | None:
+    existing = conn.execute(
+        "SELECT id FROM facts WHERE id = ? AND story_id = ?",
+        (fact_id, story_id),
+    ).fetchone()
+    if existing is None:
+        return None
+
+    with conn:
+        conn.execute(
+            """
+            UPDATE facts
+            SET review_status = ?, review_note = ?, reviewed_at = datetime('now')
+            WHERE id = ? AND story_id = ?
+            """,
+            (decision, note.strip(), fact_id, story_id),
+        )
+
+    row = conn.execute(
+        """
+        SELECT
+            f.id,
+            f.subject_name,
+            f.predicate,
+            f.object_name,
+            f.start_chapter,
+            f.end_chapter,
+            f.scene_context,
+            f.certainty,
+            f.review_status,
+            f.review_note,
+            f.reviewed_at,
+            e.chapter_id,
+            c.number AS chapter_number,
+            e.paragraph_id,
+            p.position AS paragraph_position,
+            e.quote_text,
+            e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.id = ? AND f.story_id = ?
+        """,
+        (fact_id, story_id),
+    ).fetchone()
+    assert row is not None
+    return _row_to_fact(row)
 
 
 def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:

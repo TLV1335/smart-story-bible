@@ -7,6 +7,7 @@ import {
   fetchCharacters,
   fetchChapters,
   fetchClues,
+  fetchReviewQueue,
   fetchStories,
   fetchStoryOverview,
   importChapters,
@@ -14,6 +15,7 @@ import {
   previewChapters,
   resolveClue,
   retryChapter,
+  reviewFact,
   searchStory,
   seedDemoStories,
   updateCharacterAliases,
@@ -25,6 +27,7 @@ import {
   type CharacterSummary,
   type ClueItem,
   type FactImportResponse,
+  type FactItem,
   type SearchResponse,
   type StoryOverview,
   type StorySummary,
@@ -62,6 +65,9 @@ export function App() {
   const [factsFile, setFactsFile] = useState<File | null>(null)
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
+  const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
+  const [reviewFilter, setReviewFilter] = useState<'pending' | 'approved' | 'rejected'>('pending')
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
@@ -72,16 +78,18 @@ export function App() {
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList, clueList] = await Promise.all([
+      const [ov, chapList, charList, clueList, queueList] = await Promise.all([
         fetchStoryOverview(storyId),
         fetchChapters(storyId),
         fetchCharacters(storyId),
         fetchClues(storyId),
+        fetchReviewQueue(storyId),
       ])
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
       setClues(clueList)
+      setReviewQueue(queueList)
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Không tải được số liệu của truyện đang chọn.',
@@ -123,6 +131,7 @@ export function App() {
       setChapters([])
       setCharacters([])
       setClues([])
+      setReviewQueue([])
       return
     }
     setPreview(null)
@@ -354,12 +363,31 @@ export function App() {
     try {
       const result = await importFactsFile(selectedStoryId, factsFile, onlyFirst5Chapters)
       setFactsImportResult(result)
+      await loadStoryDetails(selectedStoryId)
       if (activeCharacter) {
         const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
         setActiveCharacter(detail)
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không nạp được tệp dữ kiện.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleReviewFact(factId: string, decision: 'approved' | 'rejected') {
+    if (!selectedStoryId) return
+    setBusyAction(`review-${factId}`)
+    setErrorMessage(null)
+    try {
+      await reviewFact(selectedStoryId, factId, decision, reviewNotes[factId] ?? '')
+      await loadStoryDetails(selectedStoryId)
+      if (activeCharacter) {
+        const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
+        setActiveCharacter(detail)
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không lưu được quyết định duyệt.')
     } finally {
       setBusyAction(null)
     }
@@ -896,6 +924,115 @@ export function App() {
                 </div>
               </section>
             )}
+
+            <section className="panel-card">
+              <div className="reader-header">
+                <h2>
+                  Hàng chờ duyệt dữ kiện mơ hồ (
+                  {reviewQueue.filter((f) => f.review_status === reviewFilter).length})
+                </h2>
+                <div className="button-group">
+                  <button
+                    type="button"
+                    className={reviewFilter === 'pending' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setReviewFilter('pending')}
+                  >
+                    Chờ duyệt ({reviewQueue.filter((f) => f.review_status === 'pending').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={reviewFilter === 'approved' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setReviewFilter('approved')}
+                  >
+                    Đã duyệt ({reviewQueue.filter((f) => f.review_status === 'approved').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={reviewFilter === 'rejected' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setReviewFilter('rejected')}
+                  >
+                    Đã bỏ ({reviewQueue.filter((f) => f.review_status === 'rejected').length})
+                  </button>
+                </div>
+              </div>
+
+              {reviewQueue.filter((f) => f.review_status === reviewFilter).length === 0 ? (
+                <p className="panel-desc">
+                  {reviewFilter === 'pending'
+                    ? 'Không có dữ kiện mơ hồ nào đang chờ duyệt.'
+                    : 'Chưa có mục nào ở trạng thái này.'}
+                </p>
+              ) : (
+                <ul className="chapter-list">
+                  {reviewQueue
+                    .filter((f) => f.review_status === reviewFilter)
+                    .map((fact) => (
+                      <li key={fact.id} className="chapter-row">
+                        <div className="chapter-meta">
+                          <strong>
+                            {fact.subject} — {fact.relation}
+                            {fact.object ? ` — ${fact.object}` : ''}
+                          </strong>
+                          <span className="chapter-sub">
+                            Chương {fact.chapter_number}
+                            {fact.paragraph_position !== null
+                              ? `, đoạn ${fact.paragraph_position}`
+                              : ''}{' '}
+                            · Mức chắc chắn: {fact.certainty === 'inferred' ? 'Suy luận' : 'Chưa chắc'}
+                            {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
+                          </span>
+                          <span className="clue-quote">“{fact.quote_text}”</span>
+                        </div>
+                        <div className="button-group">
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              handleOpenChapter(fact.chapter_id, fact.paragraph_id)
+                            }
+                          >
+                            Xem câu gốc
+                          </button>
+                          {fact.review_status === 'pending' && (
+                            <>
+                              <input
+                                type="text"
+                                className="search-input"
+                                placeholder="Ghi chú duyệt (tùy chọn)..."
+                                aria-label="Ghi chú duyệt dữ kiện"
+                                value={reviewNotes[fact.id] ?? ''}
+                                onChange={(e) =>
+                                  setReviewNotes((prev) => ({
+                                    ...prev,
+                                    [fact.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="primary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleReviewFact(fact.id, 'approved')}
+                              >
+                                Duyệt
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleReviewFact(fact.id, 'rejected')}
+                              >
+                                Bỏ
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </section>
 
             <section className="panel-card">
               <h2>Nạp dữ kiện do Muse rút (tệp JSON)</h2>

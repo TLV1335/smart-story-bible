@@ -101,6 +101,9 @@ CREATE TABLE IF NOT EXISTS facts (
     end_chapter INTEGER,
     scene_context TEXT NOT NULL DEFAULT 'main',
     certainty TEXT NOT NULL DEFAULT 'confirmed',
+    review_status TEXT NOT NULL DEFAULT 'approved',
+    review_note TEXT NOT NULL DEFAULT '',
+    reviewed_at TEXT NOT NULL DEFAULT '',
     evidence_id TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
@@ -167,11 +170,26 @@ def _ensure_clue_columns(conn: sqlite3.Connection) -> None:
             conn.execute(sql)
 
 
+def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()
+    }
+    migrations = (
+        ("review_status", "ALTER TABLE facts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'"),
+        ("review_note", "ALTER TABLE facts ADD COLUMN review_note TEXT NOT NULL DEFAULT ''"),
+        ("reviewed_at", "ALTER TABLE facts ADD COLUMN reviewed_at TEXT NOT NULL DEFAULT ''"),
+    )
+    for col, sql in migrations:
+        if col not in existing:
+            conn.execute(sql)
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
         _ensure_chapter_columns(conn)
         _ensure_clue_columns(conn)
+        _ensure_fact_columns(conn)
     finally:
         conn.close()

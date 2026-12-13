@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -228,6 +230,19 @@ class FactItem(BaseModel):
     paragraph_position: int | None
     quote_text: str
     evidence_status: str
+    review_status: str = "approved"
+    review_note: str = ""
+    reviewed_at: str = ""
+
+
+class FactReviewRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    note: str = ""
+
+
+class FactListResponse(BaseModel):
+    story_id: str
+    facts: list[FactItem]
 
 
 class FactImportResponse(BaseModel):
