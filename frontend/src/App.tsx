@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
+  fetchChapterDetail,
   fetchChapters,
   fetchStories,
   fetchStoryOverview,
   importChapters,
   previewChapters,
   retryChapter,
+  searchStory,
   seedDemoStories,
+  type ChapterDetailResponse,
   type ChapterImportResponse,
   type ChapterPreviewResponse,
   type ChapterSummaryItem,
+  type SearchResponse,
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
@@ -30,9 +34,13 @@ export function App() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [preview, setPreview] = useState<ChapterPreviewResponse | null>(null)
   const [importResult, setImportResult] = useState<ChapterImportResponse | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResult, setSearchResult] = useState<SearchResponse | null>(null)
+  const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
+  const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
-  const [busyAction, setBusyAction] = useState<'seed' | 'preview' | 'import' | string | null>(null)
+  const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
@@ -87,9 +95,20 @@ export function App() {
     }
     setPreview(null)
     setImportResult(null)
+    setSearchResult(null)
+    setActiveChapter(null)
+    setHighlightedParagraphId(null)
     setErrorMessage(null)
     void loadStoryDetails(selectedStoryId)
   }, [selectedStoryId, loadStoryDetails])
+
+  useEffect(() => {
+    if (!highlightedParagraphId || !activeChapter) return
+    const target = document.getElementById(`para-${highlightedParagraphId}`)
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [highlightedParagraphId, activeChapter])
 
   async function handleSeedDemo() {
     setBusyAction('seed')
@@ -147,6 +166,36 @@ export function App() {
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không chạy lại được chương này.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleSearch(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedStoryId || !searchQuery.trim()) return
+    setBusyAction('search')
+    setErrorMessage(null)
+    try {
+      const result = await searchStory(selectedStoryId, searchQuery.trim())
+      setSearchResult(result)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tìm kiếm được trong truyện.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleOpenChapter(chapterId: string, paragraphId: string | null = null) {
+    if (!selectedStoryId) return
+    setBusyAction(`open-${chapterId}`)
+    setErrorMessage(null)
+    try {
+      const detail = await fetchChapterDetail(selectedStoryId, chapterId)
+      setActiveChapter(detail)
+      setHighlightedParagraphId(paragraphId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
     } finally {
       setBusyAction(null)
     }
@@ -239,6 +288,96 @@ export function App() {
                 <span className="stat-hint">Manh mối đã gieo chưa trả</span>
               </article>
             </div>
+
+            <section className="panel-card">
+              <h2>Tìm kiếm trong truyện</h2>
+              <form className="search-form" onSubmit={handleSearch}>
+                <input
+                  type="search"
+                  className="search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Nhập cụm từ cần tìm trong truyện đang chọn..."
+                  aria-label="Cụm từ tìm kiếm"
+                />
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={!searchQuery.trim() || busyAction !== null}
+                >
+                  {busyAction === 'search' ? 'Đang tìm...' : 'Tìm kiếm'}
+                </button>
+              </form>
+
+              {searchResult && (
+                <div className="report-box">
+                  <p>
+                    Tìm thấy <strong>{searchResult.total_matches}</strong> đoạn chứa cụm từ{' '}
+                    <strong>“{searchResult.query}”</strong>:
+                  </p>
+                  {searchResult.results.length === 0 ? (
+                    <p className="panel-desc">Không có đoạn nào khớp trong truyện này.</p>
+                  ) : (
+                    <ul className="search-results-list">
+                      {searchResult.results.map((hit) => (
+                        <li key={hit.paragraph_id} className="search-hit-row">
+                          <div className="search-hit-meta">
+                            <strong>
+                              {hit.chapter_title} (Đoạn {hit.paragraph_position})
+                            </strong>
+                            <p className="search-hit-snippet">{hit.content}</p>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => handleOpenChapter(hit.chapter_id, hit.paragraph_id)}
+                          >
+                            Mở tại đoạn này
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {activeChapter && (
+              <section className="panel-card chapter-reader">
+                <div className="reader-header">
+                  <h2>{activeChapter.title}</h2>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      setActiveChapter(null)
+                      setHighlightedParagraphId(null)
+                    }}
+                  >
+                    Đóng chương
+                  </button>
+                </div>
+                {activeChapter.paragraphs.length === 0 ? (
+                  <p className="panel-desc">Chương này chưa có đoạn văn nào.</p>
+                ) : (
+                  <div className="reader-body">
+                    {activeChapter.paragraphs.map((para) => {
+                      const isTarget = para.id === highlightedParagraphId
+                      return (
+                        <p
+                          key={para.id}
+                          id={`para-${para.id}`}
+                          className={isTarget ? 'reader-para paragraph-highlight' : 'reader-para'}
+                        >
+                          <span className="para-num">[{para.position}]</span> {para.content}
+                        </p>
+                      )
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
 
             <section className="panel-card">
               <h2>Nhập truyện và tách chương</h2>
@@ -339,16 +478,26 @@ export function App() {
                           <span className="chapter-error">{chap.error_message}</span>
                         )}
                       </div>
-                      {chap.status === 'error' && (
+                      <div className="button-group">
                         <button
                           type="button"
                           className="secondary-button"
                           disabled={busyAction !== null}
-                          onClick={() => handleRetryChapter(chap.id)}
+                          onClick={() => handleOpenChapter(chap.id)}
                         >
-                          {busyAction === chap.id ? 'Đang chạy lại...' : 'Chạy lại chương này'}
+                          Đọc chương
                         </button>
-                      )}
+                        {chap.status === 'error' && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => handleRetryChapter(chap.id)}
+                          >
+                            {busyAction === chap.id ? 'Đang chạy lại...' : 'Chạy lại chương này'}
+                          </button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
