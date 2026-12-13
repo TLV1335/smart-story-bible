@@ -19,9 +19,11 @@ from app.repositories import (
     list_chapters,
     list_characters,
     list_clues,
+    list_review_queue,
     list_stories,
     resolve_clue,
     retry_chapter,
+    review_fact,
     search_story_paragraphs,
     seed_demo_stories,
     story_exists,
@@ -45,6 +47,9 @@ from app.schemas import (
     ClueResolveRequest,
     FactImportRequest,
     FactImportResponse,
+    FactItem,
+    FactListResponse,
+    FactReviewRequest,
     HealthResponse,
     SearchResponse,
     StoryListResponse,
@@ -374,5 +379,37 @@ async def import_story_facts_file(
             payload.facts,
             only_first_5_chapters or payload.only_first_5_chapters,
         )
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/facts/review-queue", response_model=FactListResponse)
+def get_story_review_queue(
+    story_id: str,
+    request: Request,
+    status: str | None = Query(default=None),
+) -> FactListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return FactListResponse(story_id=story_id, facts=list_review_queue(conn, story_id, status))
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/facts/{fact_id}/review", response_model=FactItem)
+def review_story_fact(
+    story_id: str,
+    fact_id: str,
+    payload: FactReviewRequest,
+    request: Request,
+) -> FactItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = review_fact(conn, story_id, fact_id, payload.decision, payload.note)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
     finally:
         conn.close()

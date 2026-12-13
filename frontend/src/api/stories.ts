@@ -123,6 +123,9 @@ export interface FactItem {
   paragraph_position: number | null
   quote_text: string
   evidence_status: string
+  review_status: 'pending' | 'approved' | 'rejected' | string
+  review_note: string
+  reviewed_at: string
 }
 
 export interface RejectedFactItem {
@@ -401,5 +404,28 @@ export async function importFactsFile(
   return requestJson<FactImportResponse>(`/api/stories/${safeStoryId}/facts/import-file`, {
     method: 'POST',
     body: formData,
+  })
+}
+
+export async function fetchReviewQueue(storyId: string): Promise<FactItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ facts: FactItem[] }>(
+    `/api/stories/${safeStoryId}/facts/review-queue`,
+  )
+  return data.facts
+}
+
+export async function reviewFact(
+  storyId: string,
+  factId: string,
+  decision: 'approved' | 'rejected',
+  note: string,
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision, note }),
   })
 }
