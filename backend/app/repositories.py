@@ -7,8 +7,12 @@ import uuid
 from collections import defaultdict, deque
 
 from app.schemas import (
+    ChapterDetailResponse,
     ChapterImportResponse,
     ChapterSummaryItem,
+    ParagraphItem,
+    SearchHit,
+    SearchResponse,
     StoryOverview,
     StorySummary,
     SuspectChapterItem,
@@ -306,6 +310,83 @@ def retry_chapter(
     return summary
 
 
+def get_chapter_detail(
+    conn: sqlite3.Connection,
+    story_id: str,
+    chapter_id: str,
+) -> ChapterDetailResponse | None:
+    chap = conn.execute(
+        "SELECT id, story_id, number, title, status FROM chapters WHERE id = ? AND story_id = ?",
+        (chapter_id, story_id),
+    ).fetchone()
+    if chap is None:
+        return None
+
+    para_rows = conn.execute(
+        "SELECT id, position, content FROM paragraphs WHERE chapter_id = ? AND story_id = ? ORDER BY position ASC",
+        (chapter_id, story_id),
+    ).fetchall()
+    return ChapterDetailResponse(
+        id=chap["id"],
+        story_id=chap["story_id"],
+        number=int(chap["number"]),
+        title=chap["title"],
+        status=chap["status"],
+        paragraphs=[
+            ParagraphItem(id=r["id"], position=int(r["position"]), content=r["content"])
+            for r in para_rows
+        ],
+    )
+
+
+def search_story_paragraphs(
+    conn: sqlite3.Connection,
+    story_id: str,
+    query: str,
+) -> SearchResponse:
+    cleaned = query.strip()
+    if not cleaned:
+        return SearchResponse(story_id=story_id, query=query, total_matches=0, results=[])
+
+    escaped = cleaned.replace('"', '""')
+    fts_query = f'"{escaped}"'
+    rows = conn.execute(
+        """
+        SELECT
+            c.id AS chapter_id,
+            c.number AS chapter_number,
+            c.title AS chapter_title,
+            p.id AS paragraph_id,
+            p.position AS paragraph_position,
+            p.content AS content
+        FROM paragraphs_fts
+        JOIN paragraphs p ON p.id = paragraphs_fts.paragraph_id
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE paragraphs_fts MATCH ? AND p.story_id = ? AND c.story_id = ?
+        ORDER BY c.number ASC, p.position ASC
+        """,
+        (fts_query, story_id, story_id),
+    ).fetchall()
+
+    hits = [
+        SearchHit(
+            chapter_id=r["chapter_id"],
+            chapter_number=int(r["chapter_number"]),
+            chapter_title=r["chapter_title"],
+            paragraph_id=r["paragraph_id"],
+            paragraph_position=int(r["paragraph_position"]),
+            content=r["content"],
+        )
+        for r in rows
+    ]
+    return SearchResponse(
+        story_id=story_id,
+        query=cleaned,
+        total_matches=len(hits),
+        results=hits,
+    )
+
+
 def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
     """Tạo 2 truyện mẫu giả lập với số liệu khác nhau nếu chưa có."""
     demo_data = [
@@ -347,6 +428,25 @@ def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
                     "INSERT OR IGNORE INTO chapters (id, story_id, number, title, status) VALUES (?, ?, ?, ?, 'done')",
                     (chap_id, story_id, num, chap_title),
                 )
+                existing_para = conn.execute(
+                    "SELECT 1 FROM paragraphs WHERE chapter_id = ? LIMIT 1",
+                    (chap_id,),
+                ).fetchone()
+                if existing_para is None:
+                    sample_para = (
+                        f"Đoạn mở đầu của {chap_title}. "
+                        "Nhân vật nhắc tới mảnh ngọc vỡ trong đêm mưa."
+                    )
+                    pid = f"{chap_id}-p1"
+                    conn.execute(
+                        "INSERT INTO paragraphs (id, story_id, chapter_id, position, content, content_hash) "
+                        "VALUES (?, ?, ?, 1, ?, ?)",
+                        (pid, story_id, chap_id, sample_para, hash_text(sample_para)),
+                    )
+                    conn.execute(
+                        "INSERT INTO paragraphs_fts (paragraph_id, story_id, content) VALUES (?, ?, ?)",
+                        (pid, story_id, sample_para),
+                    )
             for ent_id, kind, name in entities:
                 conn.execute(
                     "INSERT OR IGNORE INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, ?, ?)",

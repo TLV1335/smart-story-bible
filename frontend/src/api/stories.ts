@@ -54,6 +54,37 @@ export interface ChapterImportResponse {
   suspects: SuspectChapterItem[]
 }
 
+export interface ParagraphItem {
+  id: string
+  position: number
+  content: string
+}
+
+export interface ChapterDetailResponse {
+  id: string
+  story_id: string
+  number: number
+  title: string
+  status: string
+  paragraphs: ParagraphItem[]
+}
+
+export interface SearchHit {
+  chapter_id: string
+  chapter_number: number
+  chapter_title: string
+  paragraph_id: string
+  paragraph_position: number
+  content: string
+}
+
+export interface SearchResponse {
+  story_id: string
+  query: string
+  total_matches: number
+  results: SearchHit[]
+}
+
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 function resolveSafeApiBase(rawBase: string | undefined): string {
@@ -173,4 +204,21 @@ export async function retryChapter(
       method: 'POST',
     },
   )
+}
+
+export async function fetchChapterDetail(
+  storyId: string,
+  chapterId: string,
+): Promise<ChapterDetailResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeChapterId = assertSafeIdentifier(chapterId, 'chương')
+  return requestJson<ChapterDetailResponse>(
+    `/api/stories/${safeStoryId}/chapters/${safeChapterId}`,
+  )
+}
+
+export async function searchStory(storyId: string, query: string): Promise<SearchResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const encodedQuery = encodeURIComponent(query)
+  return requestJson<SearchResponse>(`/api/stories/${safeStoryId}/search?q=${encodedQuery}`)
 }

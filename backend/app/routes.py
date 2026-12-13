@@ -2,25 +2,29 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 
 from app.db import get_connection
 from app.repositories import (
+    get_chapter_detail,
     get_story_overview,
     import_chapters,
     list_chapters,
     list_stories,
     retry_chapter,
+    search_story_paragraphs,
     seed_demo_stories,
     story_exists,
 )
 from app.schemas import (
+    ChapterDetailResponse,
     ChapterImportResponse,
     ChapterListResponse,
     ChapterPreviewItem,
     ChapterPreviewResponse,
     ChapterSummaryItem,
     HealthResponse,
+    SearchResponse,
     StoryListResponse,
     StoryOverview,
     SuspectChapterItem,
@@ -153,5 +157,32 @@ def retry_story_chapter(story_id: str, chapter_id: str, request: Request) -> Cha
         if result is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy chương cần chạy lại.")
         return result
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/chapters/{chapter_id}", response_model=ChapterDetailResponse)
+def read_story_chapter(story_id: str, chapter_id: str, request: Request) -> ChapterDetailResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        detail = get_chapter_detail(conn, story_id, chapter_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy chương trong truyện đang chọn.")
+        return detail
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/search", response_model=SearchResponse)
+def search_story(
+    story_id: str,
+    request: Request,
+    q: str = Query(default="", max_length=200),
+) -> SearchResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return search_story_paragraphs(conn, story_id, q)
     finally:
         conn.close()

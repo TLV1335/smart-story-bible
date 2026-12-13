@@ -72,3 +72,34 @@ class ChapterImportResponse(BaseModel):
     processed_chapters: int
     needs_review_count: int
     suspects: list[SuspectChapterItem]
+
+
+class ParagraphItem(BaseModel):
+    id: str
+    position: int
+    content: str
+
+
+class ChapterDetailResponse(BaseModel):
+    id: str
+    story_id: str
+    number: int
+    title: str
+    status: str
+    paragraphs: list[ParagraphItem]
+
+
+class SearchHit(BaseModel):
+    chapter_id: str
+    chapter_number: int
+    chapter_title: str
+    paragraph_id: str
+    paragraph_position: int
+    content: str
+
+
+class SearchResponse(BaseModel):
+    story_id: str
+    query: str
+    total_matches: int
+    results: list[SearchHit]
