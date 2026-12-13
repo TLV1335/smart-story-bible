@@ -273,6 +273,8 @@ class QaRequest(BaseModel):
 class QaCitation(BaseModel):
     source_type: str
     summary: str
+class EvidenceRef(BaseModel):
+    id: str
     chapter_id: str
     chapter_number: int
     paragraph_id: str | None
@@ -291,6 +293,24 @@ class QaAnswerResponse(BaseModel):
 class QaSuggestionsResponse(BaseModel):
     story_id: str
     suggestions: list[str]
+class ContradictionAlertItem(BaseModel):
+    id: str
+    story_id: str
+    rule_type: str
+    title: str
+    status: str
+    dismiss_reason: str
+    evidence_a: EvidenceRef
+    evidence_b: EvidenceRef
+
+
+class ContradictionListResponse(BaseModel):
+    story_id: str
+    alerts: list[ContradictionAlertItem]
+
+
+class DismissContradictionRequest(BaseModel):
+    reason: str
 
 
 class FactImportResponse(BaseModel):

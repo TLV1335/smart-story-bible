@@ -176,6 +176,26 @@ export interface QaAnswerResponse {
   citations: QaCitation[]
 }
 
+export interface EvidenceRef {
+  id: string
+  chapter_id: string
+  chapter_number: number
+  paragraph_id: string | null
+  paragraph_position: number | null
+  quote_text: string
+}
+
+export interface ContradictionAlertItem {
+  id: string
+  story_id: string
+  rule_type: string
+  title: string
+  status: 'open' | 'dismissed' | string
+  dismiss_reason: string
+  evidence_a: EvidenceRef
+  evidence_b: EvidenceRef
+}
+
 export interface CharacterDetailResponse {
   id: string
   story_id: string
@@ -501,4 +521,38 @@ export async function askQuestion(storyId: string, question: string): Promise<Qa
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),
   })
+}
+
+export async function fetchContradictions(storyId: string): Promise<ContradictionAlertItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ alerts: ContradictionAlertItem[] }>(
+    `/api/stories/${safeStoryId}/contradictions`,
+  )
+  return data.alerts
+}
+
+export async function runContradictionsCheck(storyId: string): Promise<ContradictionAlertItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ alerts: ContradictionAlertItem[] }>(
+    `/api/stories/${safeStoryId}/contradictions/check`,
+    { method: 'POST' },
+  )
+  return data.alerts
+}
+
+export async function dismissContradiction(
+  storyId: string,
+  alertId: string,
+  reason: string,
+): Promise<ContradictionAlertItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeAlertId = assertSafeIdentifier(alertId, 'cảnh báo')
+  return requestJson<ContradictionAlertItem>(
+    `/api/stories/${safeStoryId}/contradictions/${safeAlertId}/dismiss`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    },
+  )
 }

@@ -123,6 +123,23 @@ CREATE TABLE IF NOT EXISTS character_knowledge (
     FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS contradiction_alerts (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    rule_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    evidence_a_id TEXT NOT NULL,
+    evidence_b_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    dismiss_reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, fingerprint),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (evidence_a_id) REFERENCES evidences(id) ON DELETE CASCADE,
+    FOREIGN KEY (evidence_b_id) REFERENCES evidences(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
@@ -131,6 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_clues_story_status ON clues(story_id, status);
 CREATE INDEX IF NOT EXISTS idx_evidences_chapter ON evidences(chapter_id, status);
 CREATE INDEX IF NOT EXISTS idx_facts_story_subject ON facts(story_id, subject_name);
 CREATE INDEX IF NOT EXISTS idx_knowledge_char ON character_knowledge(story_id, character_id);
+CREATE INDEX IF NOT EXISTS idx_contradictions_story ON contradiction_alerts(story_id, status);
 """
 
 
