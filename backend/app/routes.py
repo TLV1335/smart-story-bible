@@ -6,17 +6,26 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 
 from app.db import get_connection
 from app.repositories import (
+    create_character,
     get_chapter_detail,
+    get_character_detail,
     get_story_overview,
     import_chapters,
     list_chapters,
+    list_characters,
     list_stories,
     retry_chapter,
     search_story_paragraphs,
     seed_demo_stories,
     story_exists,
+    update_character_aliases,
 )
 from app.schemas import (
+    CharacterAliasesUpdateRequest,
+    CharacterCreateRequest,
+    CharacterDetailResponse,
+    CharacterListResponse,
+    CharacterSummary,
     ChapterDetailResponse,
     ChapterImportResponse,
     ChapterListResponse,
@@ -184,5 +193,67 @@ def search_story(
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
         return search_story_paragraphs(conn, story_id, q)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/characters", response_model=CharacterListResponse)
+def get_story_characters(story_id: str, request: Request) -> CharacterListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return CharacterListResponse(story_id=story_id, characters=list_characters(conn, story_id))
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/characters", response_model=CharacterSummary)
+def add_story_character(
+    story_id: str,
+    payload: CharacterCreateRequest,
+    request: Request,
+) -> CharacterSummary:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        try:
+            return create_character(conn, story_id, payload.primary_name, payload.aliases)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/characters/{character_id}/aliases", response_model=CharacterSummary)
+def update_story_character_aliases(
+    story_id: str,
+    character_id: str,
+    payload: CharacterAliasesUpdateRequest,
+    request: Request,
+) -> CharacterSummary:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_character_aliases(conn, story_id, character_id, payload.aliases)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
+        return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/characters/{character_id}", response_model=CharacterDetailResponse)
+def read_story_character(
+    story_id: str,
+    character_id: str,
+    request: Request,
+) -> CharacterDetailResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        detail = get_character_detail(conn, story_id, character_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
+        return detail
     finally:
         conn.close()

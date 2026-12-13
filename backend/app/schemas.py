@@ -103,3 +103,52 @@ class SearchResponse(BaseModel):
     query: str
     total_matches: int
     results: list[SearchHit]
+
+
+class CharacterCreateRequest(BaseModel):
+    primary_name: str
+    aliases: list[str] = []
+
+
+class CharacterAliasesUpdateRequest(BaseModel):
+    aliases: list[str] = []
+
+
+class CharacterSummary(BaseModel):
+    id: str
+    primary_name: str
+    aliases: list[str]
+    total_mentions: int
+    first_chapter: int | None
+    last_chapter: int | None
+
+
+class CharacterListResponse(BaseModel):
+    story_id: str
+    characters: list[CharacterSummary]
+
+
+class CharacterChapterHit(BaseModel):
+    chapter_id: str
+    number: int
+    title: str
+    mention_count: int
+
+
+class CoMentionItem(BaseModel):
+    character_id: str
+    primary_name: str
+    shared_paragraphs: int
+    shared_chapters: int
+
+
+class CharacterDetailResponse(BaseModel):
+    id: str
+    story_id: str
+    primary_name: str
+    aliases: list[str]
+    first_chapter: int | None
+    last_chapter: int | None
+    total_mentions: int
+    chapters: list[CharacterChapterHit]
+    co_mentions: list[CoMentionItem]

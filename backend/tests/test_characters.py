@@ -1,0 +1,151 @@
+"""Kiểm thử nhân vật, tên gọi khác, thống kê nhắc tên và đồng xuất hiện (Thẻ #4)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import get_connection
+from app.main import create_app
+
+
+@pytest.fixture()
+def client_with_stories(tmp_path: Path):
+    db_path = tmp_path / "test_characters.sqlite3"
+    app = create_app(db_path=db_path)
+    with TestClient(app) as test_client:
+        conn = get_connection(db_path)
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT INTO stories (id, title, author) VALUES (?, ?, ?)",
+                    ("truyen-chinh", "Truyện Chính", "Waku"),
+                )
+                conn.execute(
+                    "INSERT INTO stories (id, title, author) VALUES (?, ?, ?)",
+                    ("truyen-phu", "Truyện Phụ", "Waku"),
+                )
+        finally:
+            conn.close()
+
+        story_main = (
+            "Chương 1: Gặp mặt\n\n"
+            "Lâm Phong bước vào quán trà cùng Tô Mộc. Lâm Phong gọi hai chén trà.\n\n"
+            "Ngoài cửa, bóng dáng Hắc Y Nhân thoáng qua.\n\n"
+            "Chương 2: Nhắc lại\n\n"
+            "Người kể chuyện nhắc tới Phong ca năm xưa từng đi qua nơi này.\n\n"
+            "Chương 3: Hội ngộ\n\n"
+            "Tô Mộc kể cho Tiểu Mộc nghe chuyện về Phong ca ở thành Nam."
+        )
+        story_other = (
+            "Chương 1: Khác truyện\n\n"
+            "Lâm Phong và Tô Mộc cũng xuất hiện ở một truyện hoàn toàn khác."
+        )
+
+        assert (
+            test_client.post(
+                "/api/stories/truyen-chinh/chapters/import",
+                files=[("files", ("main.txt", story_main.encode("utf-8"), "text/plain"))],
+            ).status_code
+            == 200
+        )
+        assert (
+            test_client.post(
+                "/api/stories/truyen-phu/chapters/import",
+                files=[("files", ("other.txt", story_other.encode("utf-8"), "text/plain"))],
+            ).status_code
+            == 200
+        )
+        yield test_client, db_path
+
+
+def test_character_mentions_with_aliases_and_co_mentions(client_with_stories):
+    test_client, db_path = client_with_stories
+
+    c1 = test_client.post(
+        "/api/stories/truyen-chinh/characters",
+        json={"primary_name": "Lâm Phong", "aliases": ["Phong ca"]},
+    )
+    assert c1.status_code == 200
+    lam_phong_id = c1.json()["id"]
+
+    c2 = test_client.post(
+        "/api/stories/truyen-chinh/characters",
+        json={"primary_name": "Tô Mộc", "aliases": ["Tiểu Mộc"]},
+    )
+    assert c2.status_code == 200
+    to_moc_id = c2.json()["id"]
+
+    c3 = test_client.post(
+        "/api/stories/truyen-chinh/characters",
+        json={"primary_name": "Hắc Y Nhân", "aliases": []},
+    )
+    assert c3.status_code == 200
+
+    # Tạo cùng tên nhân vật ở truyện khác -> không được cộng lẫn
+    c_other = test_client.post(
+        "/api/stories/truyen-phu/characters",
+        json={"primary_name": "Lâm Phong", "aliases": []},
+    )
+    assert c_other.status_code == 200
+
+    detail_resp = test_client.get(f"/api/stories/truyen-chinh/characters/{lam_phong_id}")
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+
+    # Chương 1: "Lâm Phong" x2; Chương 2 (chỉ dùng tên gọi khác): "Phong ca" x1; Chương 3: "Phong ca" x1
+    assert detail["first_chapter"] == 1
+    assert detail["last_chapter"] == 3
+    assert detail["total_mentions"] == 4
+    assert [ch["number"] for ch in detail["chapters"]] == [1, 2, 3]
+    assert [ch["mention_count"] for ch in detail["chapters"]] == [2, 1, 1]
+
+    # Đồng xuất hiện với Tô Mộc (đoạn 1 chương 1 + đoạn 1 chương 3 = 2 đoạn chung, 2 chương chung)
+    co_names = {item["character_id"]: item for item in detail["co_mentions"]}
+    assert to_moc_id in co_names
+    assert co_names[to_moc_id]["shared_paragraphs"] == 2
+    assert co_names[to_moc_id]["shared_chapters"] == 2
+
+    # Nhắc tên không tự tạo bằng chứng hay xác nhận nhân vật có mặt
+    conn = get_connection(db_path)
+    try:
+        ev_count = conn.execute("SELECT COUNT(*) FROM evidences").fetchone()[0]
+        assert ev_count == 0
+    finally:
+        conn.close()
+
+
+def test_update_aliases_recalculates_mentions(client_with_stories):
+    test_client, _ = client_with_stories
+    created = test_client.post(
+        "/api/stories/truyen-chinh/characters",
+        json={"primary_name": "Lâm Phong", "aliases": []},
+    ).json()
+    char_id = created["id"]
+
+    before = test_client.get(f"/api/stories/truyen-chinh/characters/{char_id}").json()
+    assert before["total_mentions"] == 2
+    assert before["last_chapter"] == 1
+
+    updated = test_client.put(
+        f"/api/stories/truyen-chinh/characters/{char_id}/aliases",
+        json={"aliases": ["Phong ca"]},
+    )
+    assert updated.status_code == 200
+
+    after = test_client.get(f"/api/stories/truyen-chinh/characters/{char_id}").json()
+    assert after["total_mentions"] == 4
+    assert after["last_chapter"] == 3
+
+
+def test_character_detail_unknown_or_wrong_story_returns_404(client_with_stories):
+    test_client, _ = client_with_stories
+    created = test_client.post(
+        "/api/stories/truyen-phu/characters",
+        json={"primary_name": "Lâm Phong", "aliases": []},
+    ).json()
+
+    resp = test_client.get(f"/api/stories/truyen-chinh/characters/{created['id']}")
+    assert resp.status_code == 404

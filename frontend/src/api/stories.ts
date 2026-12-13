@@ -85,6 +85,41 @@ export interface SearchResponse {
   results: SearchHit[]
 }
 
+export interface CharacterSummary {
+  id: string
+  primary_name: string
+  aliases: string[]
+  total_mentions: number
+  first_chapter: number | null
+  last_chapter: number | null
+}
+
+export interface CharacterChapterHit {
+  chapter_id: string
+  number: number
+  title: string
+  mention_count: number
+}
+
+export interface CoMentionItem {
+  character_id: string
+  primary_name: string
+  shared_paragraphs: number
+  shared_chapters: number
+}
+
+export interface CharacterDetailResponse {
+  id: string
+  story_id: string
+  primary_name: string
+  aliases: string[]
+  first_chapter: number | null
+  last_chapter: number | null
+  total_mentions: number
+  chapters: CharacterChapterHit[]
+  co_mentions: CoMentionItem[]
+}
+
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 
 function resolveSafeApiBase(rawBase: string | undefined): string {
@@ -221,4 +256,53 @@ export async function searchStory(storyId: string, query: string): Promise<Searc
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const encodedQuery = encodeURIComponent(query)
   return requestJson<SearchResponse>(`/api/stories/${safeStoryId}/search?q=${encodedQuery}`)
+}
+
+export async function fetchCharacters(storyId: string): Promise<CharacterSummary[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ characters: CharacterSummary[] }>(
+    `/api/stories/${safeStoryId}/characters`,
+  )
+  return data.characters
+}
+
+export async function createCharacter(
+  storyId: string,
+  primaryName: string,
+  aliases: string[],
+): Promise<CharacterSummary> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterSummary>(`/api/stories/${safeStoryId}/characters`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ primary_name: primaryName, aliases }),
+  })
+}
+
+export async function updateCharacterAliases(
+  storyId: string,
+  characterId: string,
+  aliases: string[],
+): Promise<CharacterSummary> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  return requestJson<CharacterSummary>(
+    `/api/stories/${safeStoryId}/characters/${safeCharId}/aliases`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ aliases }),
+    },
+  )
+}
+
+export async function fetchCharacterDetail(
+  storyId: string,
+  characterId: string,
+): Promise<CharacterDetailResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  return requestJson<CharacterDetailResponse>(
+    `/api/stories/${safeStoryId}/characters/${safeCharId}`,
+  )
 }

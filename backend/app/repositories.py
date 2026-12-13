@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from collections import defaultdict, deque
 
 from app.schemas import (
+    CharacterChapterHit,
+    CharacterDetailResponse,
     ChapterDetailResponse,
     ChapterImportResponse,
+    CharacterSummary,
     ChapterSummaryItem,
+    CoMentionItem,
     ParagraphItem,
     SearchHit,
     SearchResponse,
@@ -384,6 +389,268 @@ def search_story_paragraphs(
         query=cleaned,
         total_matches=len(hits),
         results=hits,
+    )
+
+
+def _clean_aliases(primary_name: str, aliases: list[str]) -> list[str]:
+    seen = {normalize_for_match(primary_name).lower()}
+    cleaned: list[str] = []
+    for raw in aliases:
+        item = raw.strip()
+        if not item:
+            continue
+        key = normalize_for_match(item).lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(item)
+    return cleaned
+
+
+def _build_name_regex(names: list[str]) -> re.Pattern[str] | None:
+    terms = sorted(
+        {normalize_for_match(n) for n in names if n.strip()},
+        key=len,
+        reverse=True,
+    )
+    if not terms:
+        return None
+    joined = "|".join(re.escape(t) for t in terms)
+    return re.compile(rf"(?<!\w)(?:{joined})(?!\w)", re.IGNORECASE)
+
+
+def _load_story_characters(conn: sqlite3.Connection, story_id: str) -> list[tuple[str, str, list[str]]]:
+    ent_rows = conn.execute(
+        "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character' ORDER BY primary_name ASC",
+        (story_id,),
+    ).fetchall()
+    alias_rows = conn.execute(
+        "SELECT entity_id, alias_name FROM entity_aliases WHERE story_id = ? ORDER BY alias_name ASC",
+        (story_id,),
+    ).fetchall()
+    aliases_map: dict[str, list[str]] = defaultdict(list)
+    for row in alias_rows:
+        aliases_map[row["entity_id"]].append(row["alias_name"])
+
+    return [(row["id"], row["primary_name"], aliases_map[row["id"]]) for row in ent_rows]
+
+
+def create_character(
+    conn: sqlite3.Connection,
+    story_id: str,
+    primary_name: str,
+    aliases: list[str],
+) -> CharacterSummary:
+    clean_primary = primary_name.strip()
+    if not clean_primary:
+        raise ValueError("Tên chính của nhân vật không được để trống.")
+    clean_alias_list = _clean_aliases(clean_primary, aliases)
+    char_id = str(uuid.uuid4())
+
+    with conn:
+        conn.execute(
+            "INSERT INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, 'character', ?)",
+            (char_id, story_id, clean_primary),
+        )
+        for alias in clean_alias_list:
+            conn.execute(
+                "INSERT INTO entity_aliases (id, story_id, entity_id, alias_name) VALUES (?, ?, ?, ?)",
+                (str(uuid.uuid4()), story_id, char_id, alias),
+            )
+
+    detail = get_character_detail(conn, story_id, char_id)
+    assert detail is not None
+    return CharacterSummary(
+        id=detail.id,
+        primary_name=detail.primary_name,
+        aliases=detail.aliases,
+        total_mentions=detail.total_mentions,
+        first_chapter=detail.first_chapter,
+        last_chapter=detail.last_chapter,
+    )
+
+
+def update_character_aliases(
+    conn: sqlite3.Connection,
+    story_id: str,
+    character_id: str,
+    aliases: list[str],
+) -> CharacterSummary | None:
+    row = conn.execute(
+        "SELECT id, primary_name FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (character_id, story_id),
+    ).fetchone()
+    if row is None:
+        return None
+
+    clean_alias_list = _clean_aliases(row["primary_name"], aliases)
+    with conn:
+        conn.execute("DELETE FROM entity_aliases WHERE entity_id = ?", (character_id,))
+        for alias in clean_alias_list:
+            conn.execute(
+                "INSERT INTO entity_aliases (id, story_id, entity_id, alias_name) VALUES (?, ?, ?, ?)",
+                (str(uuid.uuid4()), story_id, character_id, alias),
+            )
+
+    detail = get_character_detail(conn, story_id, character_id)
+    assert detail is not None
+    return CharacterSummary(
+        id=detail.id,
+        primary_name=detail.primary_name,
+        aliases=detail.aliases,
+        total_mentions=detail.total_mentions,
+        first_chapter=detail.first_chapter,
+        last_chapter=detail.last_chapter,
+    )
+
+
+def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSummary]:
+    chars = _load_story_characters(conn, story_id)
+    if not chars:
+        return []
+
+    para_rows = conn.execute(
+        """
+        SELECT c.number AS chapter_number, p.content AS content
+        FROM paragraphs p
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE p.story_id = ? AND c.story_id = ?
+        ORDER BY c.number ASC, p.position ASC
+        """,
+        (story_id, story_id),
+    ).fetchall()
+    norm_paras = [(int(r["chapter_number"]), normalize_for_match(r["content"])) for r in para_rows]
+
+    summaries: list[CharacterSummary] = []
+    for char_id, primary_name, aliases in chars:
+        pattern = _build_name_regex([primary_name, *aliases])
+        total = 0
+        first_ch: int | None = None
+        last_ch: int | None = None
+        if pattern is not None:
+            for ch_num, norm_text in norm_paras:
+                cnt = len(pattern.findall(norm_text))
+                if cnt > 0:
+                    total += cnt
+                    if first_ch is None or ch_num < first_ch:
+                        first_ch = ch_num
+                    if last_ch is None or ch_num > last_ch:
+                        last_ch = ch_num
+        summaries.append(
+            CharacterSummary(
+                id=char_id,
+                primary_name=primary_name,
+                aliases=aliases,
+                total_mentions=total,
+                first_chapter=first_ch,
+                last_chapter=last_ch,
+            )
+        )
+    return summaries
+
+
+def get_character_detail(
+    conn: sqlite3.Connection,
+    story_id: str,
+    character_id: str,
+) -> CharacterDetailResponse | None:
+    chars = _load_story_characters(conn, story_id)
+    target = next((c for c in chars if c[0] == character_id), None)
+    if target is None:
+        return None
+
+    _, primary_name, aliases = target
+    patterns = {
+        cid: _build_name_regex([pname, *calias])
+        for cid, pname, calias in chars
+    }
+    name_by_id = {cid: pname for cid, pname, _ in chars}
+
+    para_rows = conn.execute(
+        """
+        SELECT c.id AS chapter_id, c.number AS chapter_number, c.title AS chapter_title, p.content AS content
+        FROM paragraphs p
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE p.story_id = ? AND c.story_id = ?
+        ORDER BY c.number ASC, p.position ASC
+        """,
+        (story_id, story_id),
+    ).fetchall()
+
+    chapter_counts: dict[str, int] = defaultdict(int)
+    chapter_meta: dict[str, tuple[int, str]] = {}
+    co_para_counts: dict[str, int] = defaultdict(int)
+    co_chapters: dict[str, set[str]] = defaultdict(set)
+    chapter_present: dict[str, set[str]] = defaultdict(set)
+
+    target_pattern = patterns[character_id]
+    for row in para_rows:
+        if target_pattern is None:
+            continue
+        norm_text = normalize_for_match(row["content"])
+        target_hits = len(target_pattern.findall(norm_text))
+        if target_hits == 0:
+            continue
+
+        chap_id = row["chapter_id"]
+        chapter_counts[chap_id] += target_hits
+        chapter_meta[chap_id] = (int(row["chapter_number"]), row["chapter_title"])
+        chapter_present[chap_id].add(character_id)
+
+        for other_id, other_pat in patterns.items():
+            if other_id == character_id or other_pat is None:
+                continue
+            if other_pat.search(norm_text):
+                co_para_counts[other_id] += 1
+                co_chapters[other_id].add(chap_id)
+
+    # Cũng tính các cặp cùng xuất hiện trong cùng một chương (dù khác đoạn)
+    for row in para_rows:
+        chap_id = row["chapter_id"]
+        if chap_id not in chapter_counts:
+            continue
+        norm_text = normalize_for_match(row["content"])
+        for other_id, other_pat in patterns.items():
+            if other_id == character_id or other_pat is None:
+                continue
+            if other_pat.search(norm_text):
+                co_chapters[other_id].add(chap_id)
+
+    chapter_hits = [
+        CharacterChapterHit(
+            chapter_id=cid,
+            number=chapter_meta[cid][0],
+            title=chapter_meta[cid][1],
+            mention_count=cnt,
+        )
+        for cid, cnt in sorted(chapter_counts.items(), key=lambda kv: chapter_meta[kv[0]][0])
+    ]
+    total_mentions = sum(h.mention_count for h in chapter_hits)
+    first_chapter = chapter_hits[0].number if chapter_hits else None
+    last_chapter = chapter_hits[-1].number if chapter_hits else None
+
+    co_mentions = [
+        CoMentionItem(
+            character_id=other_id,
+            primary_name=name_by_id[other_id],
+            shared_paragraphs=co_para_counts[other_id],
+            shared_chapters=len(co_chapters[other_id]),
+        )
+        for other_id in co_chapters
+    ]
+    co_mentions.sort(
+        key=lambda item: (-item.shared_paragraphs, -item.shared_chapters, item.primary_name)
+    )
+
+    return CharacterDetailResponse(
+        id=character_id,
+        story_id=story_id,
+        primary_name=primary_name,
+        aliases=aliases,
+        first_chapter=first_chapter,
+        last_chapter=last_chapter,
+        total_mentions=total_mentions,
+        chapters=chapter_hits,
+        co_mentions=co_mentions,
     )
 
 

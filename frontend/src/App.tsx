@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
+  createCharacter,
   fetchChapterDetail,
+  fetchCharacterDetail,
+  fetchCharacters,
   fetchChapters,
   fetchStories,
   fetchStoryOverview,
@@ -9,10 +12,13 @@ import {
   retryChapter,
   searchStory,
   seedDemoStories,
+  updateCharacterAliases,
   type ChapterDetailResponse,
   type ChapterImportResponse,
   type ChapterPreviewResponse,
   type ChapterSummaryItem,
+  type CharacterDetailResponse,
+  type CharacterSummary,
   type SearchResponse,
   type StoryOverview,
   type StorySummary,
@@ -36,6 +42,11 @@ export function App() {
   const [importResult, setImportResult] = useState<ChapterImportResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null)
+  const [characters, setCharacters] = useState<CharacterSummary[]>([])
+  const [newCharName, setNewCharName] = useState('')
+  const [newCharAliases, setNewCharAliases] = useState('')
+  const [activeCharacter, setActiveCharacter] = useState<CharacterDetailResponse | null>(null)
+  const [editAliasesInput, setEditAliasesInput] = useState('')
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
@@ -46,12 +57,14 @@ export function App() {
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList] = await Promise.all([
+      const [ov, chapList, charList] = await Promise.all([
         fetchStoryOverview(storyId),
         fetchChapters(storyId),
+        fetchCharacters(storyId),
       ])
       setOverview(ov)
       setChapters(chapList)
+      setCharacters(charList)
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Không tải được số liệu của truyện đang chọn.',
@@ -91,11 +104,13 @@ export function App() {
     if (!selectedStoryId) {
       setOverview(null)
       setChapters([])
+      setCharacters([])
       return
     }
     setPreview(null)
     setImportResult(null)
     setSearchResult(null)
+    setActiveCharacter(null)
     setActiveChapter(null)
     setHighlightedParagraphId(null)
     setErrorMessage(null)
@@ -196,6 +211,74 @@ export function App() {
       setHighlightedParagraphId(paragraphId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  function parseAliasesText(raw: string): string[] {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+
+  async function handleCreateCharacter(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedStoryId || !newCharName.trim()) return
+    setBusyAction('create-char')
+    setErrorMessage(null)
+    try {
+      const created = await createCharacter(
+        selectedStoryId,
+        newCharName.trim(),
+        parseAliasesText(newCharAliases),
+      )
+      setNewCharName('')
+      setNewCharAliases('')
+      await loadStoryDetails(selectedStoryId)
+      const detail = await fetchCharacterDetail(selectedStoryId, created.id)
+      setActiveCharacter(detail)
+      setEditAliasesInput(detail.aliases.join(', '))
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không thêm được nhân vật.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleOpenCharacter(characterId: string) {
+    if (!selectedStoryId) return
+    setBusyAction(`char-${characterId}`)
+    setErrorMessage(null)
+    try {
+      const detail = await fetchCharacterDetail(selectedStoryId, characterId)
+      setActiveCharacter(detail)
+      setEditAliasesInput(detail.aliases.join(', '))
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tải được trang nhân vật.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleSaveAliases(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedStoryId || !activeCharacter) return
+    setBusyAction('save-aliases')
+    setErrorMessage(null)
+    try {
+      await updateCharacterAliases(
+        selectedStoryId,
+        activeCharacter.id,
+        parseAliasesText(editAliasesInput),
+      )
+      await loadStoryDetails(selectedStoryId)
+      const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
+      setActiveCharacter(detail)
+      setEditAliasesInput(detail.aliases.join(', '))
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được tên gọi khác.')
     } finally {
       setBusyAction(null)
     }
@@ -376,6 +459,174 @@ export function App() {
                     })}
                   </div>
                 )}
+              </section>
+            )}
+
+            <section className="panel-card">
+              <h2>Nhân vật và tên gọi khác ({characters.length})</h2>
+              <form className="char-form" onSubmit={handleCreateCharacter}>
+                <input
+                  type="text"
+                  className="search-input"
+                  value={newCharName}
+                  onChange={(e) => setNewCharName(e.target.value)}
+                  placeholder="Tên chính của nhân vật..."
+                  aria-label="Tên chính nhân vật"
+                />
+                <input
+                  type="text"
+                  className="search-input"
+                  value={newCharAliases}
+                  onChange={(e) => setNewCharAliases(e.target.value)}
+                  placeholder="Tên gọi khác (cách nhau bằng dấu phẩy)..."
+                  aria-label="Tên gọi khác"
+                />
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={!newCharName.trim() || busyAction !== null}
+                >
+                  {busyAction === 'create-char' ? 'Đang thêm...' : 'Thêm nhân vật'}
+                </button>
+              </form>
+
+              {characters.length === 0 ? (
+                <p className="panel-desc">Chưa khai nhân vật nào cho truyện này.</p>
+              ) : (
+                <ul className="chapter-list">
+                  {characters.map((char) => (
+                    <li key={char.id} className="chapter-row">
+                      <div className="chapter-meta">
+                        <strong>{char.primary_name}</strong>
+                        <span className="chapter-sub">
+                          {char.aliases.length > 0
+                            ? `Tên gọi khác: ${char.aliases.join(', ')} · `
+                            : ''}
+                          Được nhắc {char.total_mentions} lần
+                          {char.first_chapter !== null && char.last_chapter !== null
+                            ? ` · Chương ${char.first_chapter} → ${char.last_chapter}`
+                            : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={busyAction !== null}
+                        onClick={() => handleOpenCharacter(char.id)}
+                      >
+                        Trang nhân vật
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {activeCharacter && (
+              <section className="panel-card">
+                <div className="reader-header">
+                  <h2>Trang nhân vật: {activeCharacter.primary_name}</h2>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setActiveCharacter(null)}
+                  >
+                    Đóng
+                  </button>
+                </div>
+
+                <p className="panel-desc">
+                  Thống kê theo lượt nhắc tên (bao gồm tên gọi khác). Một lần được nhắc tên chưa
+                  tự xác nhận nhân vật có mặt thực sự trong cảnh.
+                </p>
+
+                <div className="stats-grid">
+                  <article className="stat-card">
+                    <span className="stat-label">Chương đầu được nhắc</span>
+                    <strong className="stat-value">
+                      {activeCharacter.first_chapter !== null
+                        ? `Ch. ${activeCharacter.first_chapter}`
+                        : '—'}
+                    </strong>
+                  </article>
+                  <article className="stat-card">
+                    <span className="stat-label">Chương gần nhất</span>
+                    <strong className="stat-value">
+                      {activeCharacter.last_chapter !== null
+                        ? `Ch. ${activeCharacter.last_chapter}`
+                        : '—'}
+                    </strong>
+                  </article>
+                  <article className="stat-card">
+                    <span className="stat-label">Tổng số lần được nhắc</span>
+                    <strong className="stat-value">{activeCharacter.total_mentions}</strong>
+                  </article>
+                </div>
+
+                <form className="char-form alias-edit-form" onSubmit={handleSaveAliases}>
+                  <input
+                    type="text"
+                    className="search-input"
+                    value={editAliasesInput}
+                    onChange={(e) => setEditAliasesInput(e.target.value)}
+                    placeholder="Tên gọi khác (cách nhau bằng dấu phẩy)..."
+                    aria-label="Sửa tên gọi khác"
+                  />
+                  <button
+                    type="submit"
+                    className="secondary-button"
+                    disabled={busyAction !== null}
+                  >
+                    {busyAction === 'save-aliases' ? 'Đang lưu...' : 'Lưu tên gọi khác'}
+                  </button>
+                </form>
+
+                <div className="char-detail-cols">
+                  <div>
+                    <h3>Các chương có nhắc tên ({activeCharacter.chapters.length})</h3>
+                    {activeCharacter.chapters.length === 0 ? (
+                      <p className="panel-desc">Chưa thấy lượt nhắc nào.</p>
+                    ) : (
+                      <ul className="chapter-list">
+                        {activeCharacter.chapters.map((ch) => (
+                          <li key={ch.chapter_id} className="chapter-row">
+                            <span>
+                              <strong>{ch.title}</strong> ({ch.mention_count} lần)
+                            </span>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={busyAction !== null}
+                              onClick={() => handleOpenChapter(ch.chapter_id)}
+                            >
+                              Đọc chương
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3>Nhân vật hay được nhắc cùng ({activeCharacter.co_mentions.length})</h3>
+                    {activeCharacter.co_mentions.length === 0 ? (
+                      <p className="panel-desc">Chưa có nhân vật nào được nhắc cùng.</p>
+                    ) : (
+                      <ul className="chapter-list">
+                        {activeCharacter.co_mentions.map((co) => (
+                          <li key={co.character_id} className="chapter-row">
+                            <span>
+                              <strong>{co.primary_name}</strong>
+                            </span>
+                            <span className="chapter-sub">
+                              {co.shared_paragraphs} đoạn chung · {co.shared_chapters} chương chung
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
               </section>
             )}
 
