@@ -3,11 +3,13 @@ import {
   addCharacterKnowledge,
   createCharacter,
   createClue,
+  dismissContradiction,
   fetchChapterDetail,
   fetchCharacterDetail,
   fetchCharacters,
   fetchChapters,
   fetchClues,
+  fetchContradictions,
   fetchForgottenClues,
   fetchReviewQueue,
   fetchStories,
@@ -18,6 +20,7 @@ import {
   resolveClue,
   retryChapter,
   reviewFact,
+  runContradictionsCheck,
   searchStory,
   seedDemoStories,
   updateCharacterAliases,
@@ -29,6 +32,7 @@ import {
   type CharacterDetailResponse,
   type CharacterSummary,
   type ClueItem,
+  type ContradictionAlertItem,
   type FactImportResponse,
   type FactItem,
   type ForgottenCluesResponse,
@@ -78,6 +82,9 @@ export function App() {
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
   const [reviewFilter, setReviewFilter] = useState<'pending' | 'approved' | 'rejected'>('pending')
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
+  const [contradictions, setContradictions] = useState<ContradictionAlertItem[]>([])
+  const [contradictionFilter, setContradictionFilter] = useState<'open' | 'dismissed'>('open')
+  const [dismissReasons, setDismissReasons] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
@@ -88,14 +95,16 @@ export function App() {
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList, clueList, queueList, forgottenData] = await Promise.all([
-        fetchStoryOverview(storyId),
-        fetchChapters(storyId),
-        fetchCharacters(storyId),
-        fetchClues(storyId),
-        fetchReviewQueue(storyId),
-        fetchForgottenClues(storyId),
-      ])
+      const [ov, chapList, charList, clueList, queueList, forgottenData, alertList] =
+        await Promise.all([
+          fetchStoryOverview(storyId),
+          fetchChapters(storyId),
+          fetchCharacters(storyId),
+          fetchClues(storyId),
+          fetchReviewQueue(storyId),
+          fetchForgottenClues(storyId),
+          fetchContradictions(storyId),
+        ])
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
@@ -103,6 +112,7 @@ export function App() {
       setReviewQueue(queueList)
       setForgottenClues(forgottenData)
       setThresholdInput(String(forgottenData.threshold))
+      setContradictions(alertList)
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Không tải được số liệu của truyện đang chọn.',
@@ -146,6 +156,7 @@ export function App() {
       setClues([])
       setReviewQueue([])
       setForgottenClues(null)
+      setContradictions([])
       return
     }
     setPreview(null)
@@ -452,6 +463,39 @@ export function App() {
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không lưu được tri thức nhân vật.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleCheckContradictions() {
+    if (!selectedStoryId) return
+    setBusyAction('check-contradictions')
+    setErrorMessage(null)
+    try {
+      const alerts = await runContradictionsCheck(selectedStoryId)
+      setContradictions(alerts)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không kiểm tra được mâu thuẫn.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleDismissContradiction(alertId: string) {
+    if (!selectedStoryId) return
+    const reason = (dismissReasons[alertId] ?? '').trim()
+    if (!reason) {
+      setErrorMessage('Vui lòng nhập lý do trước khi bỏ qua cảnh báo.')
+      return
+    }
+    setBusyAction(`dismiss-${alertId}`)
+    setErrorMessage(null)
+    try {
+      await dismissContradiction(selectedStoryId, alertId, reason)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không lưu được lý do bỏ qua.')
     } finally {
       setBusyAction(null)
     }
@@ -1152,6 +1196,129 @@ export function App() {
                 </div>
               </section>
             )}
+
+            <section className="panel-card">
+              <div className="reader-header">
+                <h2>
+                  Kiểm tra mâu thuẫn (
+                  {contradictions.filter((a) => a.status === contradictionFilter).length})
+                </h2>
+                <div className="button-group">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={busyAction !== null}
+                    onClick={handleCheckContradictions}
+                  >
+                    {busyAction === 'check-contradictions'
+                      ? 'Đang kiểm tra...'
+                      : 'Chạy kiểm tra mâu thuẫn'}
+                  </button>
+                  <button
+                    type="button"
+                    className={contradictionFilter === 'open' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setContradictionFilter('open')}
+                  >
+                    Cần xem ({contradictions.filter((a) => a.status === 'open').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      contradictionFilter === 'dismissed' ? 'primary-button' : 'secondary-button'
+                    }
+                    onClick={() => setContradictionFilter('dismissed')}
+                  >
+                    Đã bỏ qua ({contradictions.filter((a) => a.status === 'dismissed').length})
+                  </button>
+                </div>
+              </div>
+
+              {contradictions.filter((a) => a.status === contradictionFilter).length === 0 ? (
+                <p className="panel-desc">
+                  {contradictionFilter === 'open'
+                    ? 'Chưa phát hiện mâu thuẫn nào cần xem.'
+                    : 'Chưa có cảnh báo nào được bỏ qua.'}
+                </p>
+              ) : (
+                <ul className="chapter-list">
+                  {contradictions
+                    .filter((a) => a.status === contradictionFilter)
+                    .map((alert) => (
+                      <li key={alert.id} className="chapter-row">
+                        <div className="chapter-meta">
+                          <strong>{alert.title}</strong>
+                          <span className="clue-quote">
+                            Bằng chứng 1 (Ch. {alert.evidence_a.chapter_number}, đoạn{' '}
+                            {alert.evidence_a.paragraph_position ?? '?'}): “
+                            {alert.evidence_a.quote_text}”
+                          </span>
+                          <span className="clue-quote">
+                            Bằng chứng 2 (Ch. {alert.evidence_b.chapter_number}, đoạn{' '}
+                            {alert.evidence_b.paragraph_position ?? '?'}): “
+                            {alert.evidence_b.quote_text}”
+                          </span>
+                          {alert.dismiss_reason && (
+                            <span className="chapter-sub">Lý do bỏ qua: {alert.dismiss_reason}</span>
+                          )}
+                        </div>
+                        <div className="button-group">
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              handleOpenChapter(
+                                alert.evidence_a.chapter_id,
+                                alert.evidence_a.paragraph_id,
+                              )
+                            }
+                          >
+                            Xem bằng chứng 1
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              handleOpenChapter(
+                                alert.evidence_b.chapter_id,
+                                alert.evidence_b.paragraph_id,
+                              )
+                            }
+                          >
+                            Xem bằng chứng 2
+                          </button>
+                          {alert.status === 'open' && (
+                            <>
+                              <input
+                                type="text"
+                                className="search-input"
+                                placeholder="Lý do hợp lý (hồi tưởng, giả chết...)"
+                                aria-label="Lý do bỏ qua cảnh báo"
+                                value={dismissReasons[alert.id] ?? ''}
+                                onChange={(e) =>
+                                  setDismissReasons((prev) => ({
+                                    ...prev,
+                                    [alert.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleDismissContradiction(alert.id)}
+                              >
+                                Bỏ qua (hợp lý)
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </section>
 
             <section className="panel-card">
               <div className="reader-header">

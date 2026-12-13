@@ -7,6 +7,11 @@ import json
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import ValidationError
 
+from app.contradictions import (
+    dismiss_contradiction,
+    list_contradictions,
+    run_contradiction_checks,
+)
 from app.db import get_connection
 from app.repositories import (
     add_character_knowledge,
@@ -49,6 +54,9 @@ from app.schemas import (
     ClueListResponse,
     ClueResolveRequest,
     ClueThresholdUpdateRequest,
+    ContradictionAlertItem,
+    ContradictionListResponse,
+    DismissContradictionRequest,
     FactImportRequest,
     FactImportResponse,
     FactItem,
@@ -308,6 +316,55 @@ def create_story_character_knowledge(
         if created is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật hoặc đoạn văn trong truyện đang chọn.")
         return created
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/contradictions", response_model=ContradictionListResponse)
+def get_story_contradictions(story_id: str, request: Request) -> ContradictionListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ContradictionListResponse(
+            story_id=story_id, alerts=list_contradictions(conn, story_id)
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/contradictions/check", response_model=ContradictionListResponse)
+def check_story_contradictions(story_id: str, request: Request) -> ContradictionListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ContradictionListResponse(
+            story_id=story_id, alerts=run_contradiction_checks(conn, story_id)
+        )
+    finally:
+        conn.close()
+
+
+@router.post(
+    "/stories/{story_id}/contradictions/{alert_id}/dismiss",
+    response_model=ContradictionAlertItem,
+)
+def dismiss_story_contradiction(
+    story_id: str,
+    alert_id: str,
+    payload: DismissContradictionRequest,
+    request: Request,
+) -> ContradictionAlertItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        try:
+            updated = dismiss_contradiction(conn, story_id, alert_id, payload.reason)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy cảnh báo trong truyện đang chọn.")
+        return updated
     finally:
         conn.close()
 
