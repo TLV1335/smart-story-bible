@@ -10,6 +10,7 @@ import {
   fetchStories,
   fetchStoryOverview,
   importChapters,
+  importFactsFile,
   previewChapters,
   resolveClue,
   retryChapter,
@@ -23,6 +24,7 @@ import {
   type CharacterDetailResponse,
   type CharacterSummary,
   type ClueItem,
+  type FactImportResponse,
   type SearchResponse,
   type StoryOverview,
   type StorySummary,
@@ -57,6 +59,9 @@ export function App() {
   const [markingParagraphId, setMarkingParagraphId] = useState<string | null>(null)
   const [clueContentInput, setClueContentInput] = useState('')
   const [clueQuoteInput, setClueQuoteInput] = useState('')
+  const [factsFile, setFactsFile] = useState<File | null>(null)
+  const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
+  const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
@@ -122,6 +127,7 @@ export function App() {
     }
     setPreview(null)
     setImportResult(null)
+    setFactsImportResult(null)
     setSearchResult(null)
     setActiveCharacter(null)
     setMarkingParagraphId(null)
@@ -336,6 +342,24 @@ export function App() {
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không đánh dấu đã trả được.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleImportFacts() {
+    if (!selectedStoryId || !factsFile) return
+    setBusyAction('import-facts')
+    setErrorMessage(null)
+    try {
+      const result = await importFactsFile(selectedStoryId, factsFile, onlyFirst5Chapters)
+      setFactsImportResult(result)
+      if (activeCharacter) {
+        const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
+        setActiveCharacter(detail)
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không nạp được tệp dữ kiện.')
     } finally {
       setBusyAction(null)
     }
@@ -833,8 +857,110 @@ export function App() {
                     )}
                   </div>
                 </div>
+
+                <div className="char-facts-section">
+                  <h3>Dữ kiện đã kiểm chứng ({activeCharacter.facts.length})</h3>
+                  {activeCharacter.facts.length === 0 ? (
+                    <p className="panel-desc">Chưa có dữ kiện đã kiểm chứng nào cho nhân vật này.</p>
+                  ) : (
+                    <ul className="chapter-list">
+                      {activeCharacter.facts.map((fact) => (
+                        <li key={fact.id} className="chapter-row">
+                          <div className="chapter-meta">
+                            <strong>
+                              {fact.subject} — {fact.relation}
+                              {fact.object ? ` — ${fact.object}` : ''}
+                            </strong>
+                            <span className="chapter-sub">
+                              Chương {fact.chapter_number}
+                              {fact.paragraph_position !== null
+                                ? `, đoạn ${fact.paragraph_position}`
+                                : ''}
+                            </span>
+                            <span className="clue-quote">“{fact.quote_text}”</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              handleOpenChapter(fact.chapter_id, fact.paragraph_id)
+                            }
+                          >
+                            Xem câu gốc
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </section>
             )}
+
+            <section className="panel-card">
+              <h2>Nạp dữ kiện do Muse rút (tệp JSON)</h2>
+              <p className="panel-desc">
+                Mỗi dữ kiện phải khớp chính xác câu trích trong đoạn đã chỉ định. Bạn nên chạy
+                thử 5 chương đầu trước khi nạp hàng loạt.
+              </p>
+
+              <div className="upload-controls">
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  aria-label="Chọn tệp dữ kiện JSON"
+                  onChange={(e) => {
+                    setFactsFile(e.target.files?.[0] ?? null)
+                    setFactsImportResult(null)
+                  }}
+                />
+
+                <label className="story-picker-label">
+                  <input
+                    type="checkbox"
+                    checked={onlyFirst5Chapters}
+                    onChange={(e) => setOnlyFirst5Chapters(e.target.checked)}
+                  />{' '}
+                  Chỉ nạp 5 chương đầu để duyệt chất lượng
+                </label>
+
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={!factsFile || busyAction !== null}
+                  onClick={handleImportFacts}
+                >
+                  {busyAction === 'import-facts' ? 'Đang kiểm chứng...' : 'Nạp dữ kiện'}
+                </button>
+              </div>
+
+              {factsImportResult && (
+                <div className="report-box">
+                  <p>
+                    <strong>Kết quả kiểm chứng:</strong> lưu{' '}
+                    <strong>{factsImportResult.accepted_count}</strong> dữ kiện hợp lệ, bỏ qua
+                    trùng {factsImportResult.skipped_count}, loại{' '}
+                    <strong>{factsImportResult.rejected_count}</strong> dữ kiện không khớp bằng
+                    chứng
+                    {factsImportResult.deferred_count > 0 &&
+                      `, tạm hoãn ${factsImportResult.deferred_count} dữ kiện từ chương 6 trở đi để duyệt sau`}
+                    .
+                  </p>
+                  {factsImportResult.rejected.length > 0 && (
+                    <div className="suspect-list">
+                      <p className="suspect-title">Các dữ kiện bị loại:</p>
+                      <ul>
+                        {factsImportResult.rejected.map((item) => (
+                          <li key={`${item.index}-${item.subject}`}>
+                            Dòng #{item.index} ({item.subject} — {item.relation}): {item.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
 
             <section className="panel-card">
               <h2>Nhập truyện và tách chương</h2>

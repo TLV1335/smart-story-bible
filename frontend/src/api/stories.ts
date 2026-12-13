@@ -108,6 +108,40 @@ export interface CoMentionItem {
   shared_chapters: number
 }
 
+export interface FactItem {
+  id: string
+  subject: string
+  relation: string
+  object: string
+  start_chapter: number
+  end_chapter: number | null
+  scene_context: string
+  certainty: string
+  chapter_id: string
+  chapter_number: number
+  paragraph_id: string | null
+  paragraph_position: number | null
+  quote_text: string
+  evidence_status: string
+}
+
+export interface RejectedFactItem {
+  index: number
+  subject: string
+  relation: string
+  reason: string
+}
+
+export interface FactImportResponse {
+  story_id: string
+  accepted_count: number
+  skipped_count: number
+  rejected_count: number
+  deferred_count: number
+  accepted: FactItem[]
+  rejected: RejectedFactItem[]
+}
+
 export interface CharacterDetailResponse {
   id: string
   story_id: string
@@ -118,6 +152,7 @@ export interface CharacterDetailResponse {
   total_mentions: number
   chapters: CharacterChapterHit[]
   co_mentions: CoMentionItem[]
+  facts: FactItem[]
 }
 
 export interface ClueItem {
@@ -351,5 +386,20 @@ export async function resolveClue(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resolved_chapter: resolvedChapter }),
+  })
+}
+
+export async function importFactsFile(
+  storyId: string,
+  file: File,
+  onlyFirst5Chapters: boolean,
+): Promise<FactImportResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('only_first_5_chapters', String(onlyFirst5Chapters))
+  return requestJson<FactImportResponse>(`/api/stories/${safeStoryId}/facts/import-file`, {
+    method: 'POST',
+    body: formData,
   })
 }
