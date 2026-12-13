@@ -266,6 +266,35 @@ class KnowledgeItem(BaseModel):
     evidence_status: str
 
 
+class EvidenceRef(BaseModel):
+    id: str
+    chapter_id: str
+    chapter_number: int
+    paragraph_id: str | None
+    paragraph_position: int | None
+    quote_text: str
+
+
+class ContradictionAlertItem(BaseModel):
+    id: str
+    story_id: str
+    rule_type: str
+    title: str
+    status: str
+    dismiss_reason: str
+    evidence_a: EvidenceRef
+    evidence_b: EvidenceRef
+
+
+class ContradictionListResponse(BaseModel):
+    story_id: str
+    alerts: list[ContradictionAlertItem]
+
+
+class DismissContradictionRequest(BaseModel):
+    reason: str
+
+
 class FactImportResponse(BaseModel):
     story_id: str
     accepted_count: int
