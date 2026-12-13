@@ -5,7 +5,7 @@ Chủ dự án: Waku. Người quản lý và kiểm tra: Muse.
 
 ## Vai trò
 
-- **Waku**: quyết định làm gì, duyệt kết quả cuối, duyệt gộp code.
+- **Waku**: quyết định hướng lớn và các việc vượt phạm vi. Ngày 2026-12-13 Waku uỷ quyền cho Muse vận hành tự động và tự gộp pull request khi đạt điều kiện ở mục Vòng kiểm tra; Waku thu hồi uỷ quyền bất cứ lúc nào.
 - **Muse**: chia việc, viết tiêu chí đạt, kiểm tra kết quả, ghi lỗi,
   báo cáo cho Waku, rút dữ kiện từ chương truyện.
 - **Agent viết code**: nhận một thẻ việc, viết code, nộp bản đề xuất sửa đổi
@@ -38,7 +38,7 @@ Chủ dự án: Waku. Người quản lý và kiểm tra: Muse.
 
 5. Agent đọc nhận xét, sửa, đẩy code mới lên cùng pull request.
 6. Tối đa 3 vòng sửa. Quá 3 vòng chưa đạt thì dừng và báo Waku quyết định.
-7. Đạt rồi Waku duyệt gộp. Vercel tự cập nhật giao diện.
+7. Đạt toàn bộ tiêu chí, kiểm thử liên quan xanh và không còn lỗi chặn gộp thì Muse tự gộp theo uỷ quyền của Waku ngày 2026-12-13, rồi báo cáo kết quả. Waku không cần bấm Merge. Uỷ quyền này không bao gồm thêm API/dịch vụ trả phí, đổi thiết kế SRS, đổi quyền kho hay đưa dữ liệu truyện thật lên kho; các việc đó vẫn cần Waku duyệt.
 
 ## Luật tiết kiệm token
 
@@ -67,4 +67,4 @@ Một thẻ việc chỉ xong khi:
 - Tiêu chí đạt trên thẻ đều thỏa.
 - Kiểm thử tự động xanh.
 - Muse đã kiểm tra và không còn lỗi mức "Chặn gộp".
-- Waku đã duyệt gộp.
+- Muse đã kiểm tra đạt và gộp theo uỷ quyền của Waku, hoặc Waku tự duyệt gộp.
