@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS entities (
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS entity_aliases (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    alias_name TEXT NOT NULL,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS clues (
     id TEXT PRIMARY KEY,
     story_id TEXT NOT NULL,
@@ -80,6 +89,7 @@ CREATE TABLE IF NOT EXISTS evidences (
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
+CREATE INDEX IF NOT EXISTS idx_entity_aliases_entity ON entity_aliases(entity_id);
 CREATE INDEX IF NOT EXISTS idx_clues_story_status ON clues(story_id, status);
 CREATE INDEX IF NOT EXISTS idx_evidences_chapter ON evidences(chapter_id, status);
 """
