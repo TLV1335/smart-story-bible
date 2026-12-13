@@ -273,6 +273,13 @@ class QaRequest(BaseModel):
 class QaCitation(BaseModel):
     source_type: str
     summary: str
+    chapter_id: str
+    chapter_number: int
+    paragraph_id: str | None
+    paragraph_position: int | None
+    quote_text: str
+
+
 class EvidenceRef(BaseModel):
     id: str
     chapter_id: str
