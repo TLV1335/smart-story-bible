@@ -71,6 +71,11 @@ CREATE TABLE IF NOT EXISTS clues (
     planted_chapter INTEGER,
     resolved_chapter INTEGER,
     status TEXT NOT NULL DEFAULT 'pending',
+    chapter_id TEXT,
+    paragraph_id TEXT,
+    paragraph_position INTEGER,
+    quote_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
@@ -129,10 +134,27 @@ def _ensure_chapter_columns(conn: sqlite3.Connection) -> None:
             conn.execute(sql)
 
 
+def _ensure_clue_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()
+    }
+    migrations = (
+        ("chapter_id", "ALTER TABLE clues ADD COLUMN chapter_id TEXT"),
+        ("paragraph_id", "ALTER TABLE clues ADD COLUMN paragraph_id TEXT"),
+        ("paragraph_position", "ALTER TABLE clues ADD COLUMN paragraph_position INTEGER"),
+        ("quote_text", "ALTER TABLE clues ADD COLUMN quote_text TEXT NOT NULL DEFAULT ''"),
+        ("created_at", "ALTER TABLE clues ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"),
+    )
+    for col, sql in migrations:
+        if col not in existing:
+            conn.execute(sql)
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
         _ensure_chapter_columns(conn)
+        _ensure_clue_columns(conn)
     finally:
         conn.close()

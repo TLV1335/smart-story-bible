@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   createCharacter,
+  createClue,
   fetchChapterDetail,
   fetchCharacterDetail,
   fetchCharacters,
   fetchChapters,
+  fetchClues,
   fetchStories,
   fetchStoryOverview,
   importChapters,
   previewChapters,
+  resolveClue,
   retryChapter,
   searchStory,
   seedDemoStories,
@@ -19,6 +22,7 @@ import {
   type ChapterSummaryItem,
   type CharacterDetailResponse,
   type CharacterSummary,
+  type ClueItem,
   type SearchResponse,
   type StoryOverview,
   type StorySummary,
@@ -47,6 +51,12 @@ export function App() {
   const [newCharAliases, setNewCharAliases] = useState('')
   const [activeCharacter, setActiveCharacter] = useState<CharacterDetailResponse | null>(null)
   const [editAliasesInput, setEditAliasesInput] = useState('')
+  const [clues, setClues] = useState<ClueItem[]>([])
+  const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
+  const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
+  const [markingParagraphId, setMarkingParagraphId] = useState<string | null>(null)
+  const [clueContentInput, setClueContentInput] = useState('')
+  const [clueQuoteInput, setClueQuoteInput] = useState('')
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
@@ -57,14 +67,16 @@ export function App() {
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList] = await Promise.all([
+      const [ov, chapList, charList, clueList] = await Promise.all([
         fetchStoryOverview(storyId),
         fetchChapters(storyId),
         fetchCharacters(storyId),
+        fetchClues(storyId),
       ])
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
+      setClues(clueList)
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Không tải được số liệu của truyện đang chọn.',
@@ -105,12 +117,14 @@ export function App() {
       setOverview(null)
       setChapters([])
       setCharacters([])
+      setClues([])
       return
     }
     setPreview(null)
     setImportResult(null)
     setSearchResult(null)
     setActiveCharacter(null)
+    setMarkingParagraphId(null)
     setActiveChapter(null)
     setHighlightedParagraphId(null)
     setErrorMessage(null)
@@ -284,6 +298,49 @@ export function App() {
     }
   }
 
+  async function handleCreateClue(event: FormEvent, paragraphId: string) {
+    event.preventDefault()
+    if (!selectedStoryId || !activeChapter || !clueContentInput.trim()) return
+    setBusyAction(`clue-${paragraphId}`)
+    setErrorMessage(null)
+    try {
+      await createClue(selectedStoryId, {
+        chapter_id: activeChapter.id,
+        paragraph_id: paragraphId,
+        content: clueContentInput.trim(),
+        quote_text: clueQuoteInput.trim(),
+      })
+      setMarkingParagraphId(null)
+      setClueContentInput('')
+      setClueQuoteInput('')
+      setClueFilter('pending')
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tạo được manh mối.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleResolveClue(clueId: string) {
+    if (!selectedStoryId) return
+    const chapterNum = Number.parseInt(resolveInputs[clueId] ?? '', 10)
+    if (!Number.isFinite(chapterNum) || chapterNum < 1) {
+      setErrorMessage('Vui lòng nhập số chương đã trả manh mối (từ 1 trở lên).')
+      return
+    }
+    setBusyAction(`resolve-${clueId}`)
+    setErrorMessage(null)
+    try {
+      await resolveClue(selectedStoryId, clueId, chapterNum)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không đánh dấu đã trả được.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="top-bar">
@@ -447,20 +504,169 @@ export function App() {
                   <div className="reader-body">
                     {activeChapter.paragraphs.map((para) => {
                       const isTarget = para.id === highlightedParagraphId
+                      const isMarking = markingParagraphId === para.id
                       return (
-                        <p
+                        <div
                           key={para.id}
                           id={`para-${para.id}`}
                           className={isTarget ? 'reader-para paragraph-highlight' : 'reader-para'}
                         >
-                          <span className="para-num">[{para.position}]</span> {para.content}
-                        </p>
+                          <div className="reader-para-row">
+                            <p className="reader-para-text">
+                              <span className="para-num">[{para.position}]</span> {para.content}
+                            </p>
+                            <button
+                              type="button"
+                              className="secondary-button compact-button"
+                              onClick={() => {
+                                if (isMarking) {
+                                  setMarkingParagraphId(null)
+                                } else {
+                                  setMarkingParagraphId(para.id)
+                                  setClueContentInput('')
+                                  setClueQuoteInput(para.content)
+                                }
+                              }}
+                            >
+                              {isMarking ? 'Hủy' : 'Đánh dấu manh mối'}
+                            </button>
+                          </div>
+
+                          {isMarking && (
+                            <form
+                              className="clue-mark-form"
+                              onSubmit={(e) => handleCreateClue(e, para.id)}
+                            >
+                              <input
+                                type="text"
+                                className="search-input"
+                                value={clueContentInput}
+                                onChange={(e) => setClueContentInput(e.target.value)}
+                                placeholder="Nội dung manh mối cần theo dõi..."
+                                aria-label="Nội dung manh mối"
+                              />
+                              <input
+                                type="text"
+                                className="search-input"
+                                value={clueQuoteInput}
+                                onChange={(e) => setClueQuoteInput(e.target.value)}
+                                placeholder="Câu gốc bằng chứng trong đoạn..."
+                                aria-label="Câu gốc bằng chứng"
+                              />
+                              <button
+                                type="submit"
+                                className="primary-button"
+                                disabled={!clueContentInput.trim() || busyAction !== null}
+                              >
+                                {busyAction === `clue-${para.id}` ? 'Đang lưu...' : 'Lưu manh mối'}
+                              </button>
+                            </form>
+                          )}
+                        </div>
                       )
                     })}
                   </div>
                 )}
               </section>
             )}
+
+            <section className="panel-card">
+              <div className="reader-header">
+                <h2>
+                  Manh mối ({clues.filter((c) => c.status === clueFilter).length})
+                </h2>
+                <div className="button-group">
+                  <button
+                    type="button"
+                    className={clueFilter === 'pending' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('pending')}
+                  >
+                    Đang chờ ({clues.filter((c) => c.status === 'pending').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={clueFilter === 'resolved' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('resolved')}
+                  >
+                    Đã trả ({clues.filter((c) => c.status === 'resolved').length})
+                  </button>
+                </div>
+              </div>
+
+              {clues.filter((c) => c.status === clueFilter).length === 0 ? (
+                <p className="panel-desc">
+                  {clueFilter === 'pending'
+                    ? 'Không có manh mối nào đang chờ. Bạn có thể mở một chương gốc và bấm "Đánh dấu manh mối" ở từng đoạn.'
+                    : 'Chưa có manh mối nào được đánh dấu đã trả.'}
+                </p>
+              ) : (
+                <ul className="chapter-list">
+                  {clues
+                    .filter((c) => c.status === clueFilter)
+                    .map((clue) => (
+                      <li key={clue.id} className="chapter-row">
+                        <div className="chapter-meta">
+                          <strong>{clue.content}</strong>
+                          <span className="chapter-sub">
+                            {clue.planted_chapter !== null
+                              ? `Gieo ở chương ${clue.planted_chapter}`
+                              : 'Gieo thủ công'}
+                            {clue.paragraph_position !== null
+                              ? `, đoạn ${clue.paragraph_position}`
+                              : ''}
+                            {clue.resolved_chapter !== null
+                              ? ` · Đã trả ở chương ${clue.resolved_chapter}`
+                              : ''}
+                          </span>
+                          {clue.quote_text && (
+                            <span className="clue-quote">“{clue.quote_text}”</span>
+                          )}
+                        </div>
+                        <div className="button-group">
+                          {clue.chapter_id && (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={busyAction !== null}
+                              onClick={() =>
+                                handleOpenChapter(clue.chapter_id!, clue.paragraph_id)
+                              }
+                            >
+                              Xem câu gốc
+                            </button>
+                          )}
+                          {clue.status === 'pending' && (
+                            <>
+                              <input
+                                type="number"
+                                min={1}
+                                className="chapter-num-input"
+                                placeholder="Ch. trả"
+                                aria-label="Số chương trả manh mối"
+                                value={resolveInputs[clue.id] ?? ''}
+                                onChange={(e) =>
+                                  setResolveInputs((prev) => ({
+                                    ...prev,
+                                    [clue.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="primary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleResolveClue(clue.id)}
+                              >
+                                Đánh dấu đã trả
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </section>
 
             <section className="panel-card">
               <h2>Nhân vật và tên gọi khác ({characters.length})</h2>

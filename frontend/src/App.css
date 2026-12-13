@@ -397,6 +397,45 @@ body {
   }
 }
 
+.reader-para-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.reader-para-text {
+  margin: 0;
+  flex: 1 1 280px;
+}
+
+.compact-button {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+.clue-mark-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+
+.clue-quote {
+  font-size: 0.9rem;
+  color: #334155;
+  font-style: italic;
+}
+
+.chapter-num-input {
+  width: 84px;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
 @media (max-width: 640px) {
   .stats-grid {
     grid-template-columns: 1fr;

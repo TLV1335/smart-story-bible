@@ -6,14 +6,16 @@ import re
 import sqlite3
 import uuid
 from collections import defaultdict, deque
+from typing import Any
 
 from app.schemas import (
     CharacterChapterHit,
     CharacterDetailResponse,
+    CharacterSummary,
     ChapterDetailResponse,
     ChapterImportResponse,
-    CharacterSummary,
     ChapterSummaryItem,
+    ClueItem,
     CoMentionItem,
     ParagraphItem,
     SearchHit,
@@ -652,6 +654,148 @@ def get_character_detail(
         chapters=chapter_hits,
         co_mentions=co_mentions,
     )
+
+
+def _row_to_clue(row: sqlite3.Row) -> ClueItem:
+    data: dict[str, Any] = dict(row)
+    return ClueItem(
+        id=data["id"],
+        story_id=data["story_id"],
+        content=data["content"],
+        planted_chapter=data["planted_chapter"],
+        resolved_chapter=data["resolved_chapter"],
+        status=data["status"],
+        chapter_id=data["chapter_id"],
+        paragraph_id=data["paragraph_id"],
+        paragraph_position=data["paragraph_position"],
+        quote_text=data["quote_text"],
+    )
+
+
+def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = None) -> list[ClueItem]:
+    if status in ("pending", "resolved"):
+        rows = conn.execute(
+            """
+            SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
+                   chapter_id, paragraph_id, paragraph_position, quote_text
+            FROM clues
+            WHERE story_id = ? AND status = ?
+            ORDER BY COALESCE(planted_chapter, 0) ASC, created_at ASC, id ASC
+            """,
+            (story_id, status),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
+                   chapter_id, paragraph_id, paragraph_position, quote_text
+            FROM clues
+            WHERE story_id = ?
+            ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
+                     COALESCE(planted_chapter, 0) ASC,
+                     created_at ASC,
+                     id ASC
+            """,
+            (story_id,),
+        ).fetchall()
+    return [_row_to_clue(row) for row in rows]
+
+
+def create_clue(
+    conn: sqlite3.Connection,
+    story_id: str,
+    chapter_id: str,
+    paragraph_id: str,
+    content: str,
+    quote_text: str,
+) -> ClueItem | None:
+    clean_content = content.strip()
+    if not clean_content:
+        raise ValueError("Nội dung manh mối không được để trống.")
+
+    row = conn.execute(
+        """
+        SELECT c.number AS chapter_number, p.position AS paragraph_position, p.content AS paragraph_content
+        FROM paragraphs p
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE p.id = ? AND p.chapter_id = ? AND p.story_id = ? AND c.story_id = ?
+        """,
+        (paragraph_id, chapter_id, story_id, story_id),
+    ).fetchone()
+    if row is None:
+        return None
+
+    para_content = row["paragraph_content"]
+    clean_quote = quote_text.strip() or para_content
+    if normalize_for_match(clean_quote) not in normalize_for_match(para_content):
+        raise ValueError("Câu gốc làm bằng chứng không tồn tại trong đoạn văn đã chọn.")
+
+    clue_id = str(uuid.uuid4())
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO clues (
+                id, story_id, content, planted_chapter, status,
+                chapter_id, paragraph_id, paragraph_position, quote_text
+            )
+            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+            """,
+            (
+                clue_id,
+                story_id,
+                clean_content,
+                int(row["chapter_number"]),
+                chapter_id,
+                paragraph_id,
+                int(row["paragraph_position"]),
+                clean_quote,
+            ),
+        )
+    created = conn.execute(
+        """
+        SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
+               chapter_id, paragraph_id, paragraph_position, quote_text
+        FROM clues
+        WHERE id = ?
+        """,
+        (clue_id,),
+    ).fetchone()
+    assert created is not None
+    return _row_to_clue(created)
+
+
+def resolve_clue(
+    conn: sqlite3.Connection,
+    story_id: str,
+    clue_id: str,
+    resolved_chapter: int,
+) -> ClueItem | None:
+    if resolved_chapter < 1:
+        raise ValueError("Số chương trả manh mối phải từ 1 trở lên.")
+
+    existing = conn.execute(
+        "SELECT id FROM clues WHERE id = ? AND story_id = ?",
+        (clue_id, story_id),
+    ).fetchone()
+    if existing is None:
+        return None
+
+    with conn:
+        conn.execute(
+            "UPDATE clues SET status = 'resolved', resolved_chapter = ? WHERE id = ? AND story_id = ?",
+            (resolved_chapter, clue_id, story_id),
+        )
+    updated = conn.execute(
+        """
+        SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
+               chapter_id, paragraph_id, paragraph_position, quote_text
+        FROM clues
+        WHERE id = ?
+        """,
+        (clue_id,),
+    ).fetchone()
+    assert updated is not None
+    return _row_to_clue(updated)
 
 
 def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
