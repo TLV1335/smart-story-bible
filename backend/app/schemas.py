@@ -152,6 +152,7 @@ class CharacterDetailResponse(BaseModel):
     total_mentions: int
     chapters: list[CharacterChapterHit]
     co_mentions: list[CoMentionItem]
+    facts: list["FactItem"] = []
 
 
 class ClueCreateRequest(BaseModel):
@@ -181,3 +182,59 @@ class ClueItem(BaseModel):
 class ClueListResponse(BaseModel):
     story_id: str
     clues: list[ClueItem]
+
+
+class FactEvidenceInput(BaseModel):
+    chapter_number: int
+    paragraph_position: int
+    quote_text: str
+
+
+class FactImportItem(BaseModel):
+    subject: str
+    relation: str
+    object: str = ""
+    start_chapter: int | None = None
+    end_chapter: int | None = None
+    scene_context: str = "main"
+    certainty: str = "confirmed"
+    evidence: FactEvidenceInput
+
+
+class FactImportRequest(BaseModel):
+    facts: list[FactImportItem]
+    only_first_5_chapters: bool = False
+
+
+class RejectedFactItem(BaseModel):
+    index: int
+    subject: str
+    relation: str
+    reason: str
+
+
+class FactItem(BaseModel):
+    id: str
+    subject: str
+    relation: str
+    object: str
+    start_chapter: int
+    end_chapter: int | None
+    scene_context: str
+    certainty: str
+    chapter_id: str
+    chapter_number: int
+    paragraph_id: str | None
+    paragraph_position: int | None
+    quote_text: str
+    evidence_status: str
+
+
+class FactImportResponse(BaseModel):
+    story_id: str
+    accepted_count: int
+    skipped_count: int
+    rejected_count: int
+    deferred_count: int
+    accepted: list[FactItem]
+    rejected: list[RejectedFactItem]

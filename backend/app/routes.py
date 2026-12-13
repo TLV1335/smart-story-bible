@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+import json
+
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from pydantic import ValidationError
 
 from app.db import get_connection
 from app.repositories import (
@@ -12,6 +15,7 @@ from app.repositories import (
     get_character_detail,
     get_story_overview,
     import_chapters,
+    import_facts,
     list_chapters,
     list_characters,
     list_clues,
@@ -39,6 +43,8 @@ from app.schemas import (
     ClueItem,
     ClueListResponse,
     ClueResolveRequest,
+    FactImportRequest,
+    FactImportResponse,
     HealthResponse,
     SearchResponse,
     StoryListResponse,
@@ -325,5 +331,48 @@ def resolve_story_clue(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy manh mối trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/facts/import", response_model=FactImportResponse)
+def import_story_facts(
+    story_id: str,
+    payload: FactImportRequest,
+    request: Request,
+) -> FactImportResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return import_facts(conn, story_id, payload.facts, payload.only_first_5_chapters)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/facts/import-file", response_model=FactImportResponse)
+async def import_story_facts_file(
+    story_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    only_first_5_chapters: bool = Form(default=False),
+) -> FactImportResponse:
+    raw = await file.read()
+    try:
+        parsed_json = json.loads(raw.decode("utf-8-sig"))
+        payload = FactImportRequest.model_validate(parsed_json)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail="Tệp JSON dữ kiện không đúng định dạng.") from exc
+
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return import_facts(
+            conn,
+            story_id,
+            payload.facts,
+            only_first_5_chapters or payload.only_first_5_chapters,
+        )
     finally:
         conn.close()

@@ -17,7 +17,11 @@ from app.schemas import (
     ChapterSummaryItem,
     ClueItem,
     CoMentionItem,
+    FactImportItem,
+    FactImportResponse,
+    FactItem,
     ParagraphItem,
+    RejectedFactItem,
     SearchHit,
     SearchResponse,
     StoryOverview,
@@ -643,6 +647,8 @@ def get_character_detail(
         key=lambda item: (-item.shared_paragraphs, -item.shared_chapters, item.primary_name)
     )
 
+    character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases])
+
     return CharacterDetailResponse(
         id=character_id,
         story_id=story_id,
@@ -653,6 +659,7 @@ def get_character_detail(
         total_mentions=total_mentions,
         chapters=chapter_hits,
         co_mentions=co_mentions,
+        facts=character_facts,
     )
 
 
@@ -796,6 +803,237 @@ def resolve_clue(
     ).fetchone()
     assert updated is not None
     return _row_to_clue(updated)
+
+
+def _row_to_fact(row: sqlite3.Row) -> FactItem:
+    data: dict[str, Any] = dict(row)
+    return FactItem(
+        id=data["id"],
+        subject=data["subject_name"],
+        relation=data["predicate"],
+        object=data["object_name"],
+        start_chapter=int(data["start_chapter"]),
+        end_chapter=data["end_chapter"],
+        scene_context=data["scene_context"],
+        certainty=data["certainty"],
+        chapter_id=data["chapter_id"],
+        chapter_number=int(data["chapter_number"]),
+        paragraph_id=data["paragraph_id"],
+        paragraph_position=data["paragraph_position"],
+        quote_text=data["quote_text"],
+        evidence_status=data["evidence_status"],
+    )
+
+
+def list_facts_for_character(
+    conn: sqlite3.Connection,
+    story_id: str,
+    names: list[str],
+) -> list[FactItem]:
+    norm_names = {normalize_for_match(n).lower() for n in names if n.strip()}
+    if not norm_names:
+        return []
+
+    rows = conn.execute(
+        """
+        SELECT
+            f.id,
+            f.subject_name,
+            f.predicate,
+            f.object_name,
+            f.start_chapter,
+            f.end_chapter,
+            f.scene_context,
+            f.certainty,
+            e.chapter_id,
+            c.number AS chapter_number,
+            e.paragraph_id,
+            p.position AS paragraph_position,
+            e.quote_text,
+            e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.story_id = ? AND c.story_id = ?
+        ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
+        """,
+        (story_id, story_id),
+    ).fetchall()
+
+    matched: list[FactItem] = []
+    for row in rows:
+        data: dict[str, Any] = dict(row)
+        subj = normalize_for_match(data["subject_name"]).lower()
+        obj = normalize_for_match(data["object_name"]).lower()
+        if subj in norm_names or obj in norm_names:
+            matched.append(_row_to_fact(row))
+    return matched
+
+
+def import_facts(
+    conn: sqlite3.Connection,
+    story_id: str,
+    items: list[FactImportItem],
+    only_first_5_chapters: bool = False,
+) -> FactImportResponse:
+    accepted: list[FactItem] = []
+    rejected: list[RejectedFactItem] = []
+    skipped_count = 0
+    deferred_count = 0
+
+    with conn:
+        for idx, item in enumerate(items, start=1):
+            chap_num = item.evidence.chapter_number
+            para_pos = item.evidence.paragraph_position
+            quote_raw = item.evidence.quote_text.strip()
+
+            if only_first_5_chapters and chap_num > 5:
+                deferred_count += 1
+                continue
+
+            if not item.subject.strip() or not item.relation.strip():
+                rejected.append(
+                    RejectedFactItem(
+                        index=idx,
+                        subject=item.subject,
+                        relation=item.relation,
+                        reason="Thiếu chủ thể hoặc quan hệ của dữ kiện.",
+                    )
+                )
+                continue
+
+            if not quote_raw:
+                rejected.append(
+                    RejectedFactItem(
+                        index=idx,
+                        subject=item.subject,
+                        relation=item.relation,
+                        reason="Thiếu câu gốc làm bằng chứng.",
+                    )
+                )
+                continue
+
+            para_row = conn.execute(
+                """
+                SELECT c.id AS chapter_id, p.id AS paragraph_id, p.content AS content
+                FROM paragraphs p
+                JOIN chapters c ON c.id = p.chapter_id
+                WHERE c.story_id = ? AND p.story_id = ? AND c.number = ? AND p.position = ?
+                """,
+                (story_id, story_id, chap_num, para_pos),
+            ).fetchone()
+
+            if para_row is None:
+                rejected.append(
+                    RejectedFactItem(
+                        index=idx,
+                        subject=item.subject,
+                        relation=item.relation,
+                        reason=f"Không tìm thấy chương {chap_num}, đoạn {para_pos} trong truyện đang chọn.",
+                    )
+                )
+                continue
+
+            para_data: dict[str, Any] = dict(para_row)
+            if normalize_for_match(quote_raw) not in normalize_for_match(para_data["content"]):
+                rejected.append(
+                    RejectedFactItem(
+                        index=idx,
+                        subject=item.subject,
+                        relation=item.relation,
+                        reason=f"Câu trích không tồn tại trong chương {chap_num}, đoạn {para_pos}.",
+                    )
+                )
+                continue
+
+            duplicate = conn.execute(
+                """
+                SELECT 1
+                FROM facts f
+                JOIN evidences e ON e.id = f.evidence_id
+                WHERE f.story_id = ?
+                  AND f.subject_name = ?
+                  AND f.predicate = ?
+                  AND f.object_name = ?
+                  AND e.chapter_id = ?
+                  AND e.paragraph_id = ?
+                  AND e.quote_text = ?
+                LIMIT 1
+                """,
+                (
+                    story_id,
+                    item.subject.strip(),
+                    item.relation.strip(),
+                    item.object.strip(),
+                    para_data["chapter_id"],
+                    para_data["paragraph_id"],
+                    quote_raw,
+                ),
+            ).fetchone()
+            if duplicate is not None:
+                skipped_count += 1
+                continue
+
+            ev_id = str(uuid.uuid4())
+            fact_id = str(uuid.uuid4())
+            start_chap = item.start_chapter if item.start_chapter is not None else chap_num
+            conn.execute(
+                """
+                INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status)
+                VALUES (?, ?, ?, ?, ?, 'valid')
+                """,
+                (ev_id, story_id, para_data["chapter_id"], para_data["paragraph_id"], quote_raw),
+            )
+            conn.execute(
+                """
+                INSERT INTO facts (
+                    id, story_id, subject_name, predicate, object_name,
+                    start_chapter, end_chapter, scene_context, certainty, evidence_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fact_id,
+                    story_id,
+                    item.subject.strip(),
+                    item.relation.strip(),
+                    item.object.strip(),
+                    start_chap,
+                    item.end_chapter,
+                    item.scene_context,
+                    item.certainty,
+                    ev_id,
+                ),
+            )
+            accepted.append(
+                FactItem(
+                    id=fact_id,
+                    subject=item.subject.strip(),
+                    relation=item.relation.strip(),
+                    object=item.object.strip(),
+                    start_chapter=start_chap,
+                    end_chapter=item.end_chapter,
+                    scene_context=item.scene_context,
+                    certainty=item.certainty,
+                    chapter_id=para_data["chapter_id"],
+                    chapter_number=chap_num,
+                    paragraph_id=para_data["paragraph_id"],
+                    paragraph_position=para_pos,
+                    quote_text=quote_raw,
+                    evidence_status="valid",
+                )
+            )
+
+    return FactImportResponse(
+        story_id=story_id,
+        accepted_count=len(accepted),
+        skipped_count=skipped_count,
+        rejected_count=len(rejected),
+        deferred_count=deferred_count,
+        accepted=accepted,
+        rejected=rejected,
+    )
 
 
 def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
