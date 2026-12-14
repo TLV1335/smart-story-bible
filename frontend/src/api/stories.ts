@@ -1787,6 +1787,105 @@ export async function setCustomFieldValue(
   })
 }
 
+export interface AgentTokenItem {
+  id: string
+  story_id: string
+  agent_name: string
+  token_prefix: string
+  can_read: number
+  can_write: number
+  revoked: number
+  created_at: string
+  last_used_at: string
+  raw_token?: string
+}
+
+export interface AgentAuditLogItem {
+  id: string
+  story_id: string
+  agent_name: string
+  token_id: string
+  action: string
+  resource_type: string
+  resource_id: string
+  status: string
+  summary: string
+  created_at: string
+}
+
+export interface WritingLogItem {
+  id: string
+  story_id: string
+  log_date: string
+  words_written: number
+  note: string
+}
+
+export interface WritingGoalsResponse {
+  story_id: string
+  daily_word_target: number
+  arc_word_target: number
+  today_words: number
+  daily_progress_pct: number
+  current_streak: number
+  total_story_words: number
+  arc_progress_pct: number
+  recent_logs: WritingLogItem[]
+}
+
+export async function fetchAgentTokens(storyId: string): Promise<{ items: AgentTokenItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ items: AgentTokenItem[] }>(`/api/stories/${safeStoryId}/agent-tokens`)
+}
+
+export async function createAgentToken(
+  storyId: string,
+  agentName: string,
+  canRead: boolean,
+  canWrite: boolean,
+): Promise<AgentTokenItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<AgentTokenItem>(`/api/stories/${safeStoryId}/agent-tokens`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agent_name: agentName, can_read: canRead, can_write: canWrite }),
+  })
+}
+
+export async function revokeAgentToken(storyId: string, tokenId: string): Promise<{ revoked: boolean }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeTokenId = assertSafeIdentifier(tokenId, 'mã')
+  return requestJson<{ revoked: boolean }>(`/api/stories/${safeStoryId}/agent-tokens/${safeTokenId}/revoke`, {
+    method: 'POST',
+  })
+}
+
+export async function fetchAgentLogs(storyId: string): Promise<{ items: AgentAuditLogItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ items: AgentAuditLogItem[] }>(`/api/stories/${safeStoryId}/agent-logs`)
+}
+
+export async function fetchWritingGoals(storyId: string): Promise<WritingGoalsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WritingGoalsResponse>(`/api/stories/${safeStoryId}/writing-goals`)
+}
+
+export async function updateWritingGoals(
+  storyId: string,
+  dailyWordTarget: number,
+  arcWordTarget: number,
+): Promise<WritingGoalsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WritingGoalsResponse>(`/api/stories/${safeStoryId}/writing-goals`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      daily_word_target: Math.max(100, Math.trunc(dailyWordTarget)),
+      arc_word_target: Math.max(500, Math.trunc(arcWordTarget)),
+    }),
+  })
+}
+
 export async function fetchFamilyFactionGraph(
   storyId: string,
   category?: string,
@@ -1953,5 +2052,21 @@ export async function deleteCalendarEvent(storyId: string, eventId: string): Pro
   const safeEventId = assertSafeIdentifier(eventId, 'sự kiện')
   return requestJson<{ deleted: boolean }>(`/api/stories/${safeStoryId}/calendar/events/${safeEventId}`, {
     method: 'DELETE',
+  })
+}
+
+export async function logWritingSession(
+  storyId: string,
+  wordsWritten: number,
+  note: string,
+): Promise<WritingGoalsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WritingGoalsResponse>(`/api/stories/${safeStoryId}/writing-goals/logs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      words_written: Math.max(0, Math.trunc(wordsWritten)),
+      note,
+    }),
   })
 }

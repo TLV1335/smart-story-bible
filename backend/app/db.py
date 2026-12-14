@@ -245,6 +245,34 @@ CREATE TABLE IF NOT EXISTS quick_notes (
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS agent_tokens (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_prefix TEXT NOT NULL,
+    can_read INTEGER NOT NULL DEFAULT 1,
+    can_write INTEGER NOT NULL DEFAULT 0,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_used_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS agent_audit_logs (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    token_id TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    resource_type TEXT NOT NULL DEFAULT '',
+    resource_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'allowed',
+    summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS series (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -353,6 +381,14 @@ CREATE TABLE IF NOT EXISTS world_calendars (
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS writing_goals (
+    story_id TEXT PRIMARY KEY,
+    daily_word_target INTEGER NOT NULL DEFAULT 1000,
+    arc_word_target INTEGER NOT NULL DEFAULT 30000,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS calendar_events (
     id TEXT PRIMARY KEY,
     story_id TEXT NOT NULL,
@@ -376,6 +412,18 @@ CREATE TABLE IF NOT EXISTS story_snapshots (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS writing_logs (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    log_date TEXT NOT NULL,
+    words_written INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    UNIQUE(story_id, log_date)
+);
+
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);

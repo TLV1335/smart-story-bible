@@ -6,7 +6,7 @@ import hmac
 import html
 import json
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import ValidationError
 
@@ -89,6 +89,18 @@ from app.worldbuilding import (
     set_custom_field_value,
     update_world_calendar,
     upsert_series_entity_state,
+)
+from app.gateway_and_goals import (
+    create_agent_token,
+    gateway_read_snapshot,
+    gateway_write_note,
+    get_writing_goals,
+    list_agent_logs,
+    list_agent_tokens,
+    log_writing_session,
+    revoke_agent_token,
+    update_writing_goals,
+    verify_agent_access,
 )
 from app.timeline import (
     create_arc,
@@ -247,6 +259,10 @@ from app.schemas import (
     SeriesEntityCreateRequest,
     SeriesEntityStateRequest,
     WorldCalendarUpdateRequest,
+    AgentGatewayNoteRequest,
+    AgentTokenCreateRequest,
+    WritingGoalsUpdateRequest,
+    WritingLogCreateRequest,
 )
 from app.text_processing import (
     detect_suspect_chapters,
@@ -1689,6 +1705,18 @@ def get_series_list(request: Request):
         conn.close()
 
 
+# --- P2-B: Agent Gateway (#89) & Writing Goals (#90) ---
+
+
+@router.get("/stories/{story_id}/agent-tokens")
+def get_agent_tokens_route(story_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return {"items": list_agent_tokens(conn, story_id)}
+    finally:
+        conn.close()
+
+
 @router.post("/series")
 def post_create_series(payload: SeriesCreateRequest, request: Request):
     if not payload.title.strip():
@@ -1836,6 +1864,23 @@ def post_create_custom_field(
         conn.close()
 
 
+@router.post("/stories/{story_id}/agent-tokens")
+def post_create_agent_token(story_id: str, payload: AgentTokenCreateRequest, request: Request):
+    if not payload.agent_name.strip():
+        raise HTTPException(status_code=400, detail="Tên agent không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_agent_token(
+            conn,
+            story_id,
+            payload.agent_name,
+            can_read=payload.can_read,
+            can_write=payload.can_write,
+        )
+    finally:
+        conn.close()
+
+
 @router.delete("/stories/{story_id}/custom-fields/{field_id}")
 def delete_custom_field_route(story_id: str, field_id: str, request: Request):
     conn = get_connection(request.app.state.db_path)
@@ -1844,6 +1889,17 @@ def delete_custom_field_route(story_id: str, field_id: str, request: Request):
         if not deleted:
             raise HTTPException(status_code=404, detail="Không tìm thấy trường dữ liệu.")
         return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/agent-tokens/{token_id}/revoke")
+def post_revoke_agent_token(story_id: str, token_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not revoke_agent_token(conn, story_id, token_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy mã truy cập agent.")
+        return {"revoked": True}
     finally:
         conn.close()
 
@@ -1994,5 +2050,98 @@ def delete_calendar_event_route(story_id: str, event_id: str, request: Request):
         if not delete_calendar_event(conn, story_id, event_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy sự kiện lịch.")
         return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/agent-logs")
+def get_agent_logs_route(story_id: str, request: Request, limit: int = Query(default=50, ge=1, le=200)):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return {"items": list_agent_logs(conn, story_id, limit=limit)}
+    finally:
+        conn.close()
+
+
+@public_router.get("/gateway/stories/{story_id}/snapshot")
+def gateway_snapshot_route(
+    story_id: str,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "read")
+        return gateway_read_snapshot(conn, story_id, token_record)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/notes")
+def gateway_write_note_route(
+    story_id: str,
+    payload: AgentGatewayNoteRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    if not payload.title.strip() or not payload.note_text.strip():
+        raise HTTPException(status_code=400, detail="Tiêu đề và nội dung ghi chú không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write")
+        return gateway_write_note(
+            conn,
+            story_id,
+            token_record,
+            payload.title,
+            payload.note_text,
+            planted_chapter=payload.planted_chapter,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/writing-goals")
+def get_writing_goals_route(story_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_writing_goals(conn, story_id)
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/writing-goals")
+def put_writing_goals_route(story_id: str, payload: WritingGoalsUpdateRequest, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return update_writing_goals(
+            conn,
+            story_id,
+            payload.daily_word_target,
+            payload.arc_word_target,
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/writing-goals/logs")
+def post_writing_log_route(story_id: str, payload: WritingLogCreateRequest, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return log_writing_session(
+            conn,
+            story_id,
+            payload.words_written,
+            log_date=payload.log_date,
+            note=payload.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()

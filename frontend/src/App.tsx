@@ -56,6 +56,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { AgentGatewayAndGoalsPanel } from './components/AgentGatewayAndGoalsPanel'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
@@ -2243,6 +2244,7 @@ export function App() {
               storyId={selectedStoryId}
               onRolledBack={() => loadStoryDetails(selectedStoryId)}
             />
+            <AgentGatewayAndGoalsPanel storyId={selectedStoryId} />
             <DropboxBackupPanel />
               </>
             )}
