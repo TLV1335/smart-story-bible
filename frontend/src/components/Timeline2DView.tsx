@@ -54,11 +54,18 @@ function supports3DStage(): boolean {
 interface Timeline2DViewProps {
   storyId: string
   chapters: ChapterSummaryItem[]
+  milestoneChapter?: number | null
 }
 
-export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
+export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline2DViewProps) {
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null)
   const [chapterInput, setChapterInput] = useState<number | undefined>(undefined)
+
+  useEffect(() => {
+    if (milestoneChapter !== undefined) {
+      setChapterInput(milestoneChapter ?? undefined)
+    }
+  }, [milestoneChapter])
   const [arcIdInput, setArcIdInput] = useState<string | undefined>(undefined)
   const [factionFilter, setFactionFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')

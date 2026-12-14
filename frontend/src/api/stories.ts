@@ -445,11 +445,13 @@ export async function updateCharacterAliases(
 export async function fetchCharacterDetail(
   storyId: string,
   characterId: string,
+  atChapter?: number | null,
 ): Promise<CharacterDetailResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  const suffix = atChapter != null ? `?at_chapter=${encodeURIComponent(String(atChapter))}` : ''
   return requestJson<CharacterDetailResponse>(
-    `/api/stories/${safeStoryId}/characters/${safeCharId}`,
+    `/api/stories/${safeStoryId}/characters/${safeCharId}${suffix}`,
   )
 }
 
@@ -669,9 +671,13 @@ export interface CharacterNetworkResponse {
   edges: NetworkEdgeItem[]
 }
 
-export async function fetchCharacterNetwork(storyId: string): Promise<CharacterNetworkResponse> {
+export async function fetchCharacterNetwork(
+  storyId: string,
+  atChapter?: number | null,
+): Promise<CharacterNetworkResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network`)
+  const suffix = atChapter != null ? `?at_chapter=${encodeURIComponent(String(atChapter))}` : ''
+  return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network${suffix}`)
 }
 
 export interface StoryArcItem {

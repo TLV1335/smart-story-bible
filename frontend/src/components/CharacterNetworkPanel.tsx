@@ -3,9 +3,10 @@ import { fetchCharacterNetwork, type CharacterNetworkResponse } from '../api/sto
 
 interface CharacterNetworkPanelProps {
   storyId: string
+  atChapter?: number | null
 }
 
-export function CharacterNetworkPanel({ storyId }: CharacterNetworkPanelProps) {
+export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPanelProps) {
   const [network, setNetwork] = useState<CharacterNetworkResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -14,11 +15,11 @@ export function CharacterNetworkPanel({ storyId }: CharacterNetworkPanelProps) {
     if (!storyId) return
     setLoading(true)
     setError(null)
-    void fetchCharacterNetwork(storyId)
+    void fetchCharacterNetwork(storyId, atChapter)
       .then((res) => setNetwork(res))
       .catch((e) => setError(e instanceof Error ? e.message : 'Không tải được mạng quan hệ.'))
       .finally(() => setLoading(false))
-  }, [storyId])
+  }, [storyId, atChapter])
 
   const nodePositions = useMemo(() => {
     const map = new Map<string, { x: number; y: number }>()

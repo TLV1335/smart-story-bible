@@ -22,7 +22,11 @@ CHANGE_METHOD = (
 )
 
 
-def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> CharacterNetworkResponse:
+def analyze_character_network(
+    conn: sqlite3.Connection,
+    story_id: str,
+    at_chapter: int | None = None,
+) -> CharacterNetworkResponse:
     story_row = conn.execute("SELECT id FROM stories WHERE id = ?", (story_id,)).fetchone()
     if story_row is None:
         raise ValueError("Không tìm thấy truyện được chọn.")
@@ -51,12 +55,18 @@ def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> Charac
         if eid in canonical_chars:
             name_to_canonical[str(adata["alias_name"]).strip().lower()] = (eid, canonical_chars[eid])
 
+    chapter_clause = ""
+    params: list[Any] = [story_id]
+    if at_chapter is not None:
+        chapter_clause = " AND f.start_chapter <= ? AND (f.end_chapter IS NULL OR f.end_chapter >= ?)"
+        params.extend([at_chapter, at_chapter])
+
     fact_rows = conn.execute(
-        "SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text "
-        "FROM facts f JOIN evidences e ON e.id = f.evidence_id "
-        "WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main' "
-        "ORDER BY f.start_chapter ASC, f.created_at ASC",
-        (story_id,),
+        f"SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text "
+        f"FROM facts f JOIN evidences e ON e.id = f.evidence_id "
+        f"WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main'{chapter_clause} "
+        f"ORDER BY f.start_chapter ASC, f.created_at ASC",
+        tuple(params),
     ).fetchall()
 
     pair_steps: dict[tuple[str, str], list[NetworkStepItem]] = {}

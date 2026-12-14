@@ -379,10 +379,11 @@ def read_story_character(
     story_id: str,
     character_id: str,
     request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
 ) -> CharacterDetailResponse:
     conn = get_connection(request.app.state.db_path)
     try:
-        detail = get_character_detail(conn, story_id, character_id)
+        detail = get_character_detail(conn, story_id, character_id, at_chapter=at_chapter)
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
         return detail
@@ -702,10 +703,14 @@ def review_story_fact(
 
 
 @router.get("/stories/{story_id}/network", response_model=CharacterNetworkResponse)
-def get_story_character_network(story_id: str, request: Request) -> CharacterNetworkResponse:
+def get_story_character_network(
+    story_id: str,
+    request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
+) -> CharacterNetworkResponse:
     conn = get_connection(request.app.state.db_path)
     try:
-        return analyze_character_network(conn, story_id)
+        return analyze_character_network(conn, story_id, at_chapter=at_chapter)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:

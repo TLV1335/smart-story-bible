@@ -596,6 +596,7 @@ def get_character_detail(
     conn: sqlite3.Connection,
     story_id: str,
     character_id: str,
+    at_chapter: int | None = None,
 ) -> CharacterDetailResponse | None:
     chars = _load_story_characters(conn, story_id)
     target = next((c for c in chars if c[0] == character_id), None)
@@ -609,16 +610,28 @@ def get_character_detail(
     }
     name_by_id = {cid: pname for cid, pname, _ in chars}
 
-    para_rows = conn.execute(
-        """
-        SELECT c.id AS chapter_id, c.number AS chapter_number, c.title AS chapter_title, p.content AS content
-        FROM paragraphs p
-        JOIN chapters c ON c.id = p.chapter_id
-        WHERE p.story_id = ? AND c.story_id = ?
-        ORDER BY c.number ASC, p.position ASC
-        """,
-        (story_id, story_id),
-    ).fetchall()
+    if at_chapter is not None:
+        para_rows = conn.execute(
+            """
+            SELECT c.id AS chapter_id, c.number AS chapter_number, c.title AS chapter_title, p.content AS content
+            FROM paragraphs p
+            JOIN chapters c ON c.id = p.chapter_id
+            WHERE p.story_id = ? AND c.story_id = ? AND c.number <= ?
+            ORDER BY c.number ASC, p.position ASC
+            """,
+            (story_id, story_id, at_chapter),
+        ).fetchall()
+    else:
+        para_rows = conn.execute(
+            """
+            SELECT c.id AS chapter_id, c.number AS chapter_number, c.title AS chapter_title, p.content AS content
+            FROM paragraphs p
+            JOIN chapters c ON c.id = p.chapter_id
+            WHERE p.story_id = ? AND c.story_id = ?
+            ORDER BY c.number ASC, p.position ASC
+            """,
+            (story_id, story_id),
+        ).fetchall()
 
     chapter_counts: dict[str, int] = defaultdict(int)
     chapter_meta: dict[str, tuple[int, str]] = {}
@@ -685,8 +698,8 @@ def get_character_detail(
         key=lambda item: (-item.shared_paragraphs, -item.shared_chapters, item.primary_name)
     )
 
-    character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases])
-    knowledge_items = list_character_knowledge(conn, story_id, character_id)
+    character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases], at_chapter=at_chapter)
+    knowledge_items = list_character_knowledge(conn, story_id, character_id, at_chapter=at_chapter)
 
     return CharacterDetailResponse(
         id=character_id,
@@ -947,13 +960,20 @@ def list_facts_for_character(
     conn: sqlite3.Connection,
     story_id: str,
     names: list[str],
+    at_chapter: int | None = None,
 ) -> list[FactItem]:
     norm_names = {normalize_for_match(n).lower() for n in names if n.strip()}
     if not norm_names:
         return []
 
+    chapter_clause = ""
+    params: list[Any] = [story_id, story_id]
+    if at_chapter is not None:
+        chapter_clause = " AND f.start_chapter <= ? AND (f.end_chapter IS NULL OR f.end_chapter >= ?)"
+        params.extend([at_chapter, at_chapter])
+
     rows = conn.execute(
-        """
+        f"""
         SELECT
             f.id,
             f.subject_name,
@@ -976,10 +996,10 @@ def list_facts_for_character(
         JOIN evidences e ON e.id = f.evidence_id
         JOIN chapters c ON c.id = e.chapter_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.story_id = ? AND c.story_id = ? AND f.review_status = 'approved'
+        WHERE f.story_id = ? AND c.story_id = ? AND f.review_status = 'approved'{chapter_clause}
         ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
         """,
-        (story_id, story_id),
+        tuple(params),
     ).fetchall()
 
     matched: list[FactItem] = []
@@ -1281,9 +1301,14 @@ def list_character_knowledge(
     conn: sqlite3.Connection,
     story_id: str,
     character_id: str,
+    at_chapter: int | None = None,
 ) -> list[KnowledgeItem]:
+    chapter_clause = " AND k.known_from_chapter <= ?" if at_chapter is not None else ""
+    params: list[Any] = [story_id, character_id]
+    if at_chapter is not None:
+        params.append(at_chapter)
     rows = conn.execute(
-        """
+        f"""
         SELECT
             k.id,
             k.story_id,
@@ -1298,10 +1323,10 @@ def list_character_knowledge(
         FROM character_knowledge k
         JOIN evidences e ON e.id = k.evidence_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE k.story_id = ? AND k.character_id = ?
+        WHERE k.story_id = ? AND k.character_id = ?{chapter_clause}
         ORDER BY k.known_from_chapter ASC, COALESCE(p.position, 0) ASC, k.created_at ASC
         """,
-        (story_id, character_id),
+        tuple(params),
     ).fetchall()
     return [_row_to_knowledge(row) for row in rows]
 
