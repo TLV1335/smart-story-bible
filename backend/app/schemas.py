@@ -362,12 +362,18 @@ class NetworkStepItem(BaseModel):
     start_chapter: int
     relation: str
     quote_text: str
+    subject_name: str = ""
+    object_name: str = ""
 
 
 class NetworkEdgeItem(BaseModel):
     source_name: str
     target_name: str
     latest_relation: str
+    short_label: str = ""
+    is_directed: bool = False
+    direction_source: str | None = None
+    direction_target: str | None = None
     change_count: int
     fact_count: int
     is_most_changed: bool

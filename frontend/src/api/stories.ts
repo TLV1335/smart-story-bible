@@ -647,12 +647,18 @@ export interface NetworkStepItem {
   start_chapter: number
   relation: string
   quote_text: string
+  subject_name?: string
+  object_name?: string
 }
 
 export interface NetworkEdgeItem {
   source_name: string
   target_name: string
   latest_relation: string
+  short_label?: string
+  is_directed?: boolean
+  direction_source?: string | null
+  direction_target?: string | null
   change_count: number
   fact_count: number
   is_most_changed: boolean
