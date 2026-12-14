@@ -56,6 +56,7 @@ import {
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { Timeline2DView } from './components/Timeline2DView'
+import { WorldbuildingP2Panel } from './components/WorldbuildingP2Panel'
 import './App.css'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -114,7 +115,7 @@ export function App() {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'overview' | 'timeline'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'worldbuilding'>('overview')
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
   const [loginUsername, setLoginUsername] = useState('tacgia')
@@ -807,10 +808,25 @@ export function App() {
               >
                 Dòng thời gian
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'worldbuilding'}
+                className={activeTab === 'worldbuilding' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('worldbuilding')}
+              >
+                Sổ tay mở rộng
+              </button>
             </div>
 
             {activeTab === 'timeline' ? (
               <Timeline2DView storyId={selectedStoryId} chapters={chapters} />
+            ) : activeTab === 'worldbuilding' ? (
+              <WorldbuildingP2Panel
+                storyId={selectedStoryId}
+                storyTitle={stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId}
+                characters={characters}
+              />
             ) : (
               <>
 

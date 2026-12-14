@@ -28,6 +28,27 @@ from app.backup import create_backup, export_story_facts_json
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
+from app.worldbuilding import (
+    apply_genre_template,
+    attach_book_to_series,
+    build_family_faction_graph,
+    create_calendar_event,
+    create_custom_field,
+    create_relationship,
+    create_series,
+    create_series_entity,
+    delete_calendar_event,
+    delete_custom_field,
+    delete_relationship,
+    get_series_handbook,
+    get_world_calendar,
+    list_custom_fields,
+    list_genre_templates,
+    list_series,
+    set_custom_field_value,
+    update_world_calendar,
+    upsert_series_entity_state,
+)
 from app.timeline import (
     create_arc,
     create_character_location,
@@ -124,6 +145,16 @@ from app.schemas import (
     StoryOverview,
     SuspectChapterItem,
     VectorIndexResponse,
+    CalendarEventCreateRequest,
+    CustomFieldCreateRequest,
+    CustomFieldTemplateApplyRequest,
+    CustomFieldValueRequest,
+    RelationshipCreateRequest,
+    SeriesAttachBookRequest,
+    SeriesCreateRequest,
+    SeriesEntityCreateRequest,
+    SeriesEntityStateRequest,
+    WorldCalendarUpdateRequest,
 )
 from app.text_processing import (
     detect_suspect_chapters,
@@ -928,5 +959,326 @@ def read_character_avatar(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+# --- P2-A: Series Handbook (#85), Custom Fields (#86), Family/Faction (#87), World Calendar (#88) ---
+
+
+@router.get("/series")
+def get_series_list(request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return {"items": list_series(conn)}
+    finally:
+        conn.close()
+
+
+@router.post("/series")
+def post_create_series(payload: SeriesCreateRequest, request: Request):
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Tên bộ truyện không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_series(conn, payload.title, payload.description)
+    finally:
+        conn.close()
+
+
+@router.post("/series/{series_id}/books/{story_id}")
+def post_attach_book_to_series(
+    series_id: str,
+    story_id: str,
+    payload: SeriesAttachBookRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = attach_book_to_series(conn, series_id, story_id, payload.book_order)
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ truyện hoặc tập truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.get("/series/{series_id}/handbook")
+def get_series_handbook_route(
+    series_id: str,
+    request: Request,
+    story_id: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = get_series_handbook(conn, series_id, story_id=story_id)
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.post("/series/{series_id}/entities")
+def post_series_entity(
+    series_id: str,
+    payload: SeriesEntityCreateRequest,
+    request: Request,
+):
+    if not payload.canonical_name.strip():
+        raise HTTPException(status_code=400, detail="Tên thực thể không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = create_series_entity(
+            conn,
+            series_id,
+            payload.canonical_name,
+            payload.entity_type,
+            payload.shared_summary,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.put("/series/{series_id}/entities/{entity_id}/state")
+def put_series_entity_state(
+    series_id: str,
+    entity_id: str,
+    payload: SeriesEntityStateRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = upsert_series_entity_state(
+            conn,
+            series_id,
+            entity_id,
+            payload.story_id,
+            payload.status_label,
+            payload.notes,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thực thể hoặc tập truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/custom-fields/templates")
+def get_custom_field_templates_route(story_id: str):
+    _ = story_id
+    return {"items": list_genre_templates()}
+
+
+@router.post("/stories/{story_id}/custom-fields/apply-template")
+def post_apply_custom_field_template(
+    story_id: str,
+    payload: CustomFieldTemplateApplyRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        created = apply_genre_template(conn, story_id, payload.template_key)
+        return {"created": created, "count": len(created)}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/custom-fields")
+def get_custom_fields_route(
+    story_id: str,
+    request: Request,
+    target_type: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_custom_fields(conn, story_id, target_type=target_type)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/custom-fields")
+def post_create_custom_field(
+    story_id: str,
+    payload: CustomFieldCreateRequest,
+    request: Request,
+):
+    if not payload.field_label.strip():
+        raise HTTPException(status_code=400, detail="Tên trường không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_custom_field(
+            conn,
+            story_id,
+            payload.target_type,
+            payload.field_label,
+            payload.field_type,
+            payload.options,
+        )
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/custom-fields/{field_id}")
+def delete_custom_field_route(story_id: str, field_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        deleted = delete_custom_field(conn, story_id, field_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Không tìm thấy trường dữ liệu.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/custom-fields/values")
+def put_custom_field_value_route(
+    story_id: str,
+    payload: CustomFieldValueRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = set_custom_field_value(
+            conn,
+            story_id,
+            payload.definition_id,
+            payload.target_type,
+            payload.target_id,
+            payload.value_text,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy định nghĩa trường.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/family-faction-graph")
+def get_family_faction_graph_route(
+    story_id: str,
+    request: Request,
+    category: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return build_family_faction_graph(conn, story_id, category=category)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/relationships")
+def post_create_relationship(
+    story_id: str,
+    payload: RelationshipCreateRequest,
+    request: Request,
+):
+    if not payload.relation_label.strip():
+        raise HTTPException(status_code=400, detail="Nhãn quan hệ không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_relationship(
+            conn,
+            story_id,
+            payload.source_id,
+            payload.target_id,
+            payload.relation_category,
+            payload.relation_label,
+            payload.evidence_quote,
+        )
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/relationships/{rel_id}")
+def delete_relationship_route(story_id: str, rel_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not delete_relationship(conn, story_id, rel_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy quan hệ.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/calendar")
+def get_world_calendar_route(
+    story_id: str,
+    request: Request,
+    year_number: int = Query(default=1, ge=1),
+    month_index: int = Query(default=1, ge=1),
+    day_of_month: int = Query(default=1, ge=1),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_world_calendar(
+            conn,
+            story_id,
+            year_number=year_number,
+            month_index=month_index,
+            day_of_month=day_of_month,
+        )
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/calendar")
+def put_world_calendar_route(
+    story_id: str,
+    payload: WorldCalendarUpdateRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return update_world_calendar(
+            conn,
+            story_id,
+            payload.era_name,
+            payload.months,
+            payload.days_per_month,
+            payload.seasons,
+            payload.moon_cycle_days,
+            payload.moon_phase_names,
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/calendar/events")
+def post_calendar_event_route(
+    story_id: str,
+    payload: CalendarEventCreateRequest,
+    request: Request,
+):
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Tên sự kiện không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_calendar_event(
+            conn,
+            story_id,
+            payload.title,
+            payload.event_type,
+            payload.month_index,
+            payload.day_of_month,
+            payload.year_number,
+            payload.character_id,
+            payload.notes,
+            payload.recurring,
+        )
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/calendar/events/{event_id}")
+def delete_calendar_event_route(story_id: str, event_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not delete_calendar_event(conn, story_id, event_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy sự kiện lịch.")
+        return {"deleted": True}
     finally:
         conn.close()

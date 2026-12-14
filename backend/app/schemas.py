@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class HealthResponse(BaseModel):
@@ -593,3 +593,70 @@ class ChapterTreeResponse(BaseModel):
     story_id: str
     total_chapters: int
     groups: list[ChapterTreeGroup]
+
+
+class SeriesCreateRequest(BaseModel):
+    title: str
+    description: str = ""
+
+
+class SeriesAttachBookRequest(BaseModel):
+    book_order: int = 1
+
+
+class SeriesEntityCreateRequest(BaseModel):
+    canonical_name: str
+    entity_type: str = "character"
+    shared_summary: str = ""
+
+
+class SeriesEntityStateRequest(BaseModel):
+    story_id: str
+    status_label: str
+    notes: str = ""
+
+
+class CustomFieldTemplateApplyRequest(BaseModel):
+    template_key: str
+
+
+class CustomFieldCreateRequest(BaseModel):
+    target_type: str = "character"
+    field_label: str
+    field_type: str = "text"
+    options: list[str] = Field(default_factory=list)
+
+
+class CustomFieldValueRequest(BaseModel):
+    definition_id: str
+    target_type: str = "character"
+    target_id: str
+    value_text: str = ""
+
+
+class RelationshipCreateRequest(BaseModel):
+    source_id: str
+    target_id: str
+    relation_category: str = "alliance"
+    relation_label: str
+    evidence_quote: str = ""
+
+
+class WorldCalendarUpdateRequest(BaseModel):
+    era_name: str = "Kỷ Nguyên Mới"
+    months: list[str] = Field(default_factory=list)
+    days_per_month: int = 30
+    seasons: list[str] = Field(default_factory=list)
+    moon_cycle_days: int = 28
+    moon_phase_names: list[str] = Field(default_factory=list)
+
+
+class CalendarEventCreateRequest(BaseModel):
+    title: str
+    event_type: str = "festival"
+    month_index: int = 1
+    day_of_month: int = 1
+    year_number: int = 1
+    character_id: str = ""
+    notes: str = ""
+    recurring: bool = True
