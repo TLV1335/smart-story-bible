@@ -1,0 +1,3 @@
+# Công cụ lập bản đồ mã nguồn cho agent (chạy cục bộ, không dùng cho runtime ứng dụng)
+# Chọn graphifyy==0.9.130 từ kho chính thức Graphify-Labs/graphify vì hỗ trợ AST cục bộ không cần API key.
+graphifyy==0.9.130

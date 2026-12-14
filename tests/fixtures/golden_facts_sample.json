@@ -1,0 +1,53 @@
+{
+  "description": "Tập chương mẫu giả lập và dữ kiện chuẩn duyệt tay để đo chất lượng rút dữ kiện (không chứa dữ liệu truyện thật).",
+  "chapters": [
+    {
+      "chapter_number": 1,
+      "paragraphs": [
+        {
+          "position": 1,
+          "content": "Đêm mưa tầm tã, Lâm Phong bước vào quán trọ Thanh Phong và trao cho Tô Mộc một mảnh ngọc vỡ."
+        },
+        {
+          "position": 2,
+          "content": "Tô Mộc cất mảnh ngọc vào tay áo rồi dặn Lâm Phong giữ kín tung tích."
+        }
+      ]
+    },
+    {
+      "chapter_number": 2,
+      "paragraphs": [
+        {
+          "position": 1,
+          "content": "Sáng hôm sau, Hạ Vũ mang mật thư từ Đỉnh Vân Sơn tới báo tin cho Lâm Phong."
+        }
+      ]
+    }
+  ],
+  "golden_facts": [
+    {
+      "subject": "Lâm Phong",
+      "relation": "trao mảnh ngọc",
+      "object": "Tô Mộc",
+      "chapter_number": 1,
+      "paragraph_position": 1,
+      "quote_text": "Lâm Phong bước vào quán trọ Thanh Phong và trao cho Tô Mộc một mảnh ngọc vỡ."
+    },
+    {
+      "subject": "Tô Mộc",
+      "relation": "cất giữ",
+      "object": "mảnh ngọc",
+      "chapter_number": 1,
+      "paragraph_position": 2,
+      "quote_text": "Tô Mộc cất mảnh ngọc vào tay áo"
+    },
+    {
+      "subject": "Hạ Vũ",
+      "relation": "mang mật thư",
+      "object": "Lâm Phong",
+      "chapter_number": 2,
+      "paragraph_position": 1,
+      "quote_text": "Hạ Vũ mang mật thư từ Đỉnh Vân Sơn tới báo tin cho Lâm Phong."
+    }
+  ]
+}
