@@ -268,6 +268,9 @@ function assertSafeIdentifier(value: string, label: string): string {
 function buildApiUrl(path: string): string {
   const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  if (!normalizedPath.startsWith('/api/') || normalizedPath.includes('..') || normalizedPath.includes('//')) {
+    throw new Error('Đường dẫn máy chủ không hợp lệ.')
+  }
   return safeBase ? `${safeBase}${normalizedPath}` : normalizedPath
 }
 
@@ -663,8 +666,10 @@ export async function fetchTimeline(
 ): Promise<TimelineResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const search = new URLSearchParams()
-  if (params.chapter !== undefined) search.set('chapter', String(params.chapter))
-  if (params.arcId) search.set('arc_id', params.arcId)
+  if (params.chapter !== undefined && Number.isFinite(params.chapter)) {
+    search.set('chapter', String(Math.trunc(params.chapter)))
+  }
+  if (params.arcId) search.set('arc_id', assertSafeIdentifier(params.arcId, 'phần truyện'))
   if (params.faction) search.set('faction', params.faction)
   if (params.status) search.set('status', params.status)
   if (params.q) search.set('q', params.q)

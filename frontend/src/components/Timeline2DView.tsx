@@ -138,7 +138,7 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     [timeline],
   )
 
-  async function handleMapClick(e: MouseEvent<HTMLDivElement>) {
+  async function handleMapClick(e: MouseEvent<HTMLButtonElement>) {
     if (!editingLocId) return
     const rect = e.currentTarget.getBoundingClientRect()
     const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100))
@@ -458,10 +458,15 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
         </aside>
 
         <div className="timeline-map-area">
-          <div
-            className={editingLocId ? 'map-canvas editing' : 'map-canvas'}
-            onClick={handleMapClick}
-          >
+          <div className={editingLocId ? 'map-canvas editing' : 'map-canvas'}>
+            {editingLocId && (
+              <button
+                type="button"
+                className="map-edit-overlay"
+                aria-label="Chọn tọa độ mới trên bản đồ"
+                onClick={handleMapClick}
+              />
+            )}
             {/* Vệt đường đi mờ từ chương trước */}
             <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
               {timeline.characters.map((c) => {
