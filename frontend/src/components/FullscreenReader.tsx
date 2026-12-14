@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { ChapterDetailResponse } from '../api/stories'
 
 interface FullscreenReaderProps {
@@ -6,7 +6,7 @@ interface FullscreenReaderProps {
   chapter: ChapterDetailResponse
   highlightedParagraphId: string | null
   theme: 'light' | 'dark'
-  onToggleTheme: () => void
+  onToggleTheme: (event: MouseEvent<HTMLButtonElement>) => void
   onNavigateChapter: (chapterId: string) => void
   onClose: () => void
   onMarkClue: (paragraphId: string, content: string) => void
