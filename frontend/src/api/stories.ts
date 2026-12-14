@@ -682,24 +682,17 @@ export async function fetchTimeline(
   params: { chapter?: number; arcId?: string; faction?: string; status?: string; q?: string } = {},
 ): Promise<TimelineResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  const parts: string[] = []
-  if (params.chapter !== undefined && Number.isFinite(params.chapter)) {
-    parts.push(`chapter=${encodeURIComponent(String(Math.trunc(params.chapter)))}`)
-  }
-  if (params.arcId) {
-    parts.push(`arc_id=${encodeURIComponent(assertSafeIdentifier(params.arcId, 'phần truyện'))}`)
-  }
-  if (params.faction) {
-    parts.push(`faction=${encodeURIComponent(params.faction)}`)
-  }
-  if (params.status && ['alive', 'dead', 'missing'].includes(params.status)) {
-    parts.push(`status=${encodeURIComponent(params.status)}`)
-  }
-  if (params.q) {
-    parts.push(`q=${encodeURIComponent(params.q)}`)
-  }
-  const qs = parts.join('&')
-  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline${qs ? `?${qs}` : ''}`)
+  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chapter: params.chapter ?? null,
+      arc_id: params.arcId ?? null,
+      faction: params.faction ?? '',
+      status: params.status ?? '',
+      q: params.q ?? '',
+    }),
+  })
 }
 
 export async function createLocation(
