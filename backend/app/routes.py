@@ -32,6 +32,7 @@ from app.timeline import (
     create_arc,
     create_character_location,
     create_location,
+    get_chapter_tree,
     get_character_avatar_path,
     get_timeline,
     review_character_location,
@@ -95,6 +96,7 @@ from app.schemas import (
     ChapterPreviewItem,
     ChapterPreviewResponse,
     ChapterSummaryItem,
+    ChapterTreeResponse,
     ClueCreateRequest,
     ClueItem,
     ClueListResponse,
@@ -725,6 +727,21 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)
+def read_story_chapter_tree(
+    story_id: str,
+    request: Request,
+    q: str = Query(default=""),
+) -> ChapterTreeResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_chapter_tree(conn, story_id, q=q)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @router.get("/stories/{story_id}/timeline", response_model=TimelineResponse)
