@@ -432,6 +432,18 @@ def get_timeline(
             if prev_rows:
                 prev_loc = dict(prev_rows[0])
 
+        trail_rows = conn.execute(
+            "SELECT cl.location_id FROM character_locations cl "
+            "WHERE cl.story_id = ? AND cl.character_id = ? AND cl.review_status = 'approved' AND cl.from_chapter <= ? "
+            "ORDER BY cl.from_chapter ASC, cl.created_at ASC",
+            (story_id, char_id, selected_chapter),
+        ).fetchall()
+        trail_ids: list[str] = []
+        for tr in trail_rows:
+            lid = str(dict(tr)["location_id"])
+            if not trail_ids or trail_ids[-1] != lid:
+                trail_ids.append(lid)
+
         know_rows = conn.execute(
             "SELECT knowledge_content FROM character_knowledge "
             "WHERE story_id = ? AND character_id = ? AND known_from_chapter <= ? "
@@ -465,6 +477,7 @@ def get_timeline(
                 quote_text=str(current_loc["quote_text"]) if current_loc else "",
                 previous_location_id=str(prev_loc["location_id"]) if prev_loc else None,
                 previous_location_name=str(prev_loc["location_name"]) if prev_loc else None,
+                trail_location_ids=trail_ids,
                 known_facts=known_facts,
                 related_clues=related_clues,
             )

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type PointerEvent, type WheelEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type PointerEvent } from 'react'
 import {
   createCharacterLocation,
   createLocation,
@@ -54,17 +54,25 @@ function supports3DStage(): boolean {
 interface Timeline2DViewProps {
   storyId: string
   chapters: ChapterSummaryItem[]
+  milestoneChapter?: number | null
 }
 
-export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
+export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline2DViewProps) {
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null)
   const [chapterInput, setChapterInput] = useState<number | undefined>(undefined)
+
+  useEffect(() => {
+    if (milestoneChapter !== undefined) {
+      setChapterInput(milestoneChapter ?? undefined)
+    }
+  }, [milestoneChapter])
   const [arcIdInput, setArcIdInput] = useState<string | undefined>(undefined)
   const [factionFilter, setFactionFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [searchText, setSearchText] = useState('')
   const [selectedChar, setSelectedChar] = useState<TimelineCharacterItem | null>(null)
   const [selectedLocId, setSelectedLocId] = useState<string | null>(null)
+  const [focusedParentLocId, setFocusedParentLocId] = useState<string | null>(null)
   const [editingLocId, setEditingLocId] = useState<string | null>(null)
   const [showAddLocation, setShowAddLocation] = useState(false)
   const [showAddMove, setShowAddMove] = useState(false)
@@ -81,6 +89,12 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
   const [zoomScale, setZoomScale] = useState(1)
   const [panX, setPanX] = useState(0)
   const [panY, setPanY] = useState(0)
+  const stageViewportRef = useRef<HTMLDivElement | null>(null)
+  const mapCanvasRef = useRef<HTMLDivElement | null>(null)
+  const rafIdRef = useRef<number | null>(null)
+  const is3DRef = useRef(is3D)
+  is3DRef.current = is3D
+  const viewRef = useRef({ panX: 0, panY: 0, zoomScale: 1, rotateDeg: 0, tiltDeg: 28 })
   const dragRef = useRef<{
     startX: number
     startY: number
@@ -90,6 +104,17 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     baseTilt: number
     ctrl: boolean
   } | null>(null)
+
+  const applyCanvasTransform = useCallback(
+    (v: { panX: number; panY: number; zoomScale: number; rotateDeg: number; tiltDeg: number }, mode3d: boolean) => {
+      const canvas = mapCanvasRef.current
+      if (!canvas) return
+      canvas.style.transform = mode3d
+        ? `translate3d(${v.panX}px, ${v.panY}px, 0) perspective(950px) rotateX(${v.tiltDeg}deg) rotateZ(${v.rotateDeg}deg) scale(${v.zoomScale})`
+        : `translate3d(${v.panX}px, ${v.panY}px, 0) rotate(${v.rotateDeg}deg) scale(${v.zoomScale})`
+    },
+    [],
+  )
 
   // Form thêm địa điểm
   const [newLocName, setNewLocName] = useState('')
@@ -276,13 +301,14 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     const target = e.target as HTMLElement
     if (target.closest('button')) return
     e.currentTarget.setPointerCapture(e.pointerId)
+    mapCanvasRef.current?.classList.add('interacting')
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      basePanX: panX,
-      basePanY: panY,
-      baseRot: rotateDeg,
-      baseTilt: tiltDeg,
+      basePanX: viewRef.current.panX,
+      basePanY: viewRef.current.panY,
+      baseRot: viewRef.current.rotateDeg,
+      baseTilt: viewRef.current.tiltDeg,
       ctrl: e.ctrlKey,
     }
   }
@@ -293,29 +319,71 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     const dx = e.clientX - d.startX
     const dy = e.clientY - d.startY
     if (d.ctrl || e.ctrlKey) {
-      setRotateDeg(Math.max(-60, Math.min(60, d.baseRot + dx * 0.25)))
-      if (is3D) {
-        setTiltDeg(Math.max(5, Math.min(55, d.baseTilt - dy * 0.2)))
+      viewRef.current.rotateDeg = Math.max(-60, Math.min(60, d.baseRot + dx * 0.25))
+      if (is3DRef.current) {
+        viewRef.current.tiltDeg = Math.max(5, Math.min(55, d.baseTilt - dy * 0.2))
       }
     } else {
-      setPanX(Math.max(-420, Math.min(420, d.basePanX + dx)))
-      setPanY(Math.max(-320, Math.min(320, d.basePanY + dy)))
+      viewRef.current.panX = Math.max(-420, Math.min(420, d.basePanX + dx))
+      viewRef.current.panY = Math.max(-320, Math.min(320, d.basePanY + dy))
+    }
+    if (rafIdRef.current === null) {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null
+        applyCanvasTransform(viewRef.current, is3DRef.current)
+      })
     }
   }
 
   function handleStagePointerUp(e: PointerEvent<HTMLDivElement>) {
     if (!dragRef.current) return
     dragRef.current = null
+    mapCanvasRef.current?.classList.remove('interacting')
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    setPanX(viewRef.current.panX)
+    setPanY(viewRef.current.panY)
+    setRotateDeg(viewRef.current.rotateDeg)
+    setTiltDeg(viewRef.current.tiltDeg)
   }
 
-  function handleStageWheel(e: WheelEvent<HTMLDivElement>) {
-    e.preventDefault()
-    const delta = e.deltaY < 0 ? 0.1 : -0.1
-    setZoomScale((prev) => Number(Math.max(0.6, Math.min(2.4, prev + delta)).toFixed(2)))
-  }
+  const hasTimeline = timeline !== null
+  useEffect(() => {
+    const viewport = stageViewportRef.current
+    if (!viewport || !hasTimeline) return
+    let wheelTimer: number | null = null
+    const handleNativeWheel = (e: globalThis.WheelEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const factor = e.deltaMode === 1 ? 16 : 1
+      const dy = e.deltaY * factor
+      const delta = Math.max(-0.18, Math.min(0.18, -dy * 0.0012))
+      if (delta === 0) return
+      viewRef.current.zoomScale = Number(Math.max(0.6, Math.min(2.4, viewRef.current.zoomScale + delta)).toFixed(3))
+      mapCanvasRef.current?.classList.add('interacting')
+      if (rafIdRef.current === null) {
+        rafIdRef.current = requestAnimationFrame(() => {
+          rafIdRef.current = null
+          applyCanvasTransform(viewRef.current, is3DRef.current)
+        })
+      }
+      if (wheelTimer !== null) window.clearTimeout(wheelTimer)
+      wheelTimer = window.setTimeout(() => {
+        mapCanvasRef.current?.classList.remove('interacting')
+        setZoomScale(Number(viewRef.current.zoomScale.toFixed(2)))
+      }, 120)
+    }
+    viewport.addEventListener('wheel', handleNativeWheel, { passive: false })
+    return () => {
+      viewport.removeEventListener('wheel', handleNativeWheel)
+      if (wheelTimer !== null) window.clearTimeout(wheelTimer)
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current)
+        rafIdRef.current = null
+      }
+    }
+  }, [applyCanvasTransform, hasTimeline])
 
   if (!timeline) {
     return <section className="panel-card"><p>Đang tải dòng thời gian...</p></section>
@@ -338,6 +406,7 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
             type="button"
             className="secondary-btn"
             onClick={() => {
+              viewRef.current = { panX: 0, panY: 0, zoomScale: 1, rotateDeg: 0, tiltDeg: 28 }
               setTiltDeg(28)
               setRotateDeg(0)
               setZoomScale(1)
@@ -643,21 +712,32 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
         </aside>
 
         <div className="timeline-map-area">
+          {focusedParentLocId && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              <span className="badge-tag">
+                Đang phóng vào: {locationById.get(focusedParentLocId)?.name ?? focusedParentLocId}
+              </span>
+              <button type="button" className="secondary-btn" onClick={() => setFocusedParentLocId(null)}>
+                ← Quay ra toàn bản đồ
+              </button>
+            </div>
+          )}
           <div
+            ref={stageViewportRef}
             className="map-stage-3d-viewport"
             role="region"
             aria-label="Bản đồ dòng thời gian"
             onPointerDown={handleStagePointerDown}
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerUp}
-            onWheel={handleStageWheel}
           >
             <div
+              ref={mapCanvasRef}
               className={`${editingLocId ? 'map-canvas editing' : 'map-canvas'}${is3D ? ' mode-3d' : ''}${animateMoves ? ' animated' : ''}`}
               style={{
                 transform: is3D
-                  ? `translate(${panX}px, ${panY}px) perspective(950px) rotateX(${tiltDeg}deg) rotateZ(${rotateDeg}deg) scale(${zoomScale})`
-                  : `translate(${panX}px, ${panY}px) rotate(${rotateDeg}deg) scale(${zoomScale})`,
+                  ? `translate3d(${panX}px, ${panY}px, 0) perspective(950px) rotateX(${tiltDeg}deg) rotateZ(${rotateDeg}deg) scale(${zoomScale})`
+                  : `translate3d(${panX}px, ${panY}px, 0) rotate(${rotateDeg}deg) scale(${zoomScale})`,
               }}
             >
               {editingLocId && (
@@ -668,20 +748,24 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                   onClick={handleMapClick}
                 />
               )}
-              {/* Vệt đường đi mờ từ chương trước */}
+              {/* Vệt đường đi mờ qua các chương trước theo mốc chương */}
               <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
                 {timeline.characters.map((c) => {
-                  if (!c.current_location_id || !c.previous_location_id) return null
-                  const cur = locationById.get(c.current_location_id)
-                  const prev = locationById.get(c.previous_location_id)
-                  if (!cur || !prev) return null
+                  const trailIds =
+                    c.trail_location_ids && c.trail_location_ids.length >= 2
+                      ? c.trail_location_ids
+                      : c.previous_location_id && c.current_location_id
+                        ? [c.previous_location_id, c.current_location_id]
+                        : []
+                  const pts = trailIds
+                    .map((lid) => locationById.get(lid))
+                    .filter((loc): loc is NonNullable<typeof loc> => Boolean(loc))
+                  if (pts.length < 2) return null
                   return (
-                    <line
+                    <polyline
                       key={`trail-${c.character_id}`}
-                      x1={prev.map_x}
-                      y1={prev.map_y}
-                      x2={cur.map_x}
-                      y2={cur.map_y}
+                      fill="none"
+                      points={pts.map((p) => `${p.map_x},${p.map_y}`).join(' ')}
                       stroke="#94a3b8"
                       strokeWidth="0.7"
                       strokeDasharray="2 1.5"
@@ -691,8 +775,13 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                 })}
               </svg>
 
-              {timeline.locations.map((loc) => {
+              {timeline.locations
+                .filter((loc) =>
+                  focusedParentLocId ? loc.parent_id === focusedParentLocId : true,
+                )
+                .map((loc) => {
                 const charsHere = charsByLocation.get(loc.id) ?? []
+                const hasChildren = timeline.locations.some((child) => child.parent_id === loc.id)
                 return (
                   <div
                     key={loc.id}
@@ -707,6 +796,19 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                       <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
                       <strong>{loc.name}</strong>
                     </button>
+                    {hasChildren && !focusedParentLocId && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', marginTop: '0.2rem' }}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setFocusedParentLocId(loc.id)
+                        }}
+                      >
+                        Phóng vào khu vực
+                      </button>
+                    )}
                     <div className="zone-tokens">
                       {charsHere.map((c) => (
                         <button

@@ -7,6 +7,7 @@ import {
   dismissContradiction,
   fetchAuthStatus,
   fetchChapterDetail,
+  fetchChapterQueueStatus,
   loginAccount,
   logoutAccount,
   fetchCharacterDetail,
@@ -25,6 +26,7 @@ import {
   indexStoryVectors,
   previewChapters,
   resolveClue,
+  resumeChapterQueue,
   retryChapter,
   reviewFact,
   runContradictionsCheck,
@@ -37,6 +39,7 @@ import {
   type ChapterDetailResponse,
   type ChapterImportResponse,
   type ChapterPreviewResponse,
+  type ChapterQueueStatusResponse,
   type ChapterSummaryItem,
   type CharacterDetailResponse,
   type CharacterSummary,
@@ -53,9 +56,22 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { AgentGatewayAndGoalsPanel } from './components/AgentGatewayAndGoalsPanel'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
+import { DropboxBackupPanel } from './components/DropboxBackupPanel'
+import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
+import { ExportAndVersionsPanel } from './components/ExportAndVersionsPanel'
+import { FastReviewQueuePanel } from './components/FastReviewQueuePanel'
+import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
+import { FullscreenReader } from './components/FullscreenReader'
+import { ImportBatchesPanel } from './components/ImportBatchesPanel'
+import { LinkedParagraphText } from './components/LinkedParagraphText'
+import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
+import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
+import { WorldbuildingP2Panel } from './components/WorldbuildingP2Panel'
 import './App.css'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -65,12 +81,20 @@ const STATUS_LABELS: Record<string, string> = {
   error: 'Gặp lỗi',
 }
 
+const CONTRADICTION_RULE_LABELS: Record<string, string> = {
+  dead_character_reappears: 'Đã chết nhưng xuất hiện lại',
+  two_places_same_time: 'Ở hai nơi cùng một mốc chương',
+  realm_regression: 'Cảnh giới tụt bất thường',
+}
+
 export function App() {
   const [stories, setStories] = useState<StorySummary[]>([])
   const [selectedStoryId, setSelectedStoryId] = useState<string>('')
   const [overview, setOverview] = useState<StoryOverview | null>(null)
   const [chapters, setChapters] = useState<ChapterSummaryItem[]>([])
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [chapterFirst5Only, setChapterFirst5Only] = useState(false)
+  const [chapterQueueStatus, setChapterQueueStatus] = useState<ChapterQueueStatusResponse | null>(null)
   const [preview, setPreview] = useState<ChapterPreviewResponse | null>(null)
   const [importResult, setImportResult] = useState<ChapterImportResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -85,6 +109,7 @@ export function App() {
   const [newCharName, setNewCharName] = useState('')
   const [newCharAliases, setNewCharAliases] = useState('')
   const [activeCharacter, setActiveCharacter] = useState<CharacterDetailResponse | null>(null)
+  const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
   const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
   const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
@@ -102,24 +127,43 @@ export function App() {
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
-  const [reviewFilter, setReviewFilter] = useState<'pending' | 'approved' | 'rejected'>('pending')
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
   const [contradictions, setContradictions] = useState<ContradictionAlertItem[]>([])
   const [contradictionFilter, setContradictionFilter] = useState<'open' | 'dismissed'>('open')
   const [contradictionNotice, setContradictionNotice] = useState<string | null>(null)
   const [dismissReasons, setDismissReasons] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
+  const [selectedInlineEntityId, setSelectedInlineEntityId] = useState<string | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'overview' | 'timeline'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'worldbuilding' | 'settings'>('overview')
+  const [milestoneChapter, setMilestoneChapter] = useState<number | null>(null)
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
   const [loginUsername, setLoginUsername] = useState('tacgia')
   const [loginPassword, setLoginPassword] = useState('')
   const [serverOffline, setServerOffline] = useState(false)
+  const [isFullscreenReader, setIsFullscreenReader] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('ssb:theme') === 'dark' ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
+  })
+
+  useEffect(() => {
+    const safeTheme = theme === 'dark' ? 'dark' : 'light'
+    document.documentElement.dataset.theme = safeTheme
+    try {
+      localStorage.setItem('ssb:theme', safeTheme)
+    } catch {
+      // Bỏ qua nếu bị chặn
+    }
+  }, [theme])
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
@@ -137,6 +181,12 @@ export function App() {
           fetchEmbeddingStatus().catch(() => null),
         ])
       setEmbeddingStatus(embStatus)
+      try {
+        const qSt = await fetchChapterQueueStatus(storyId)
+        setChapterQueueStatus(qSt)
+      } catch {
+        setChapterQueueStatus(null)
+      }
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
@@ -268,12 +318,27 @@ export function App() {
     setBusyAction('import')
     setErrorMessage(null)
     try {
-      const result = await importChapters(selectedStoryId, selectedFiles)
+      const result = await importChapters(selectedStoryId, selectedFiles, chapterFirst5Only)
       setImportResult(result)
       setPreview(null)
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không nhập được chương truyện.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleResumeChapterQueue() {
+    if (!selectedStoryId) return
+    setBusyAction('resume-queue')
+    setErrorMessage(null)
+    try {
+      const result = await resumeChapterQueue(selectedStoryId, 50)
+      setImportResult(result)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không chạy tiếp được hàng đợi chương.')
     } finally {
       setBusyAction(null)
     }
@@ -308,7 +373,11 @@ export function App() {
     }
   }
 
-  async function handleOpenChapter(chapterId: string, paragraphId: string | null = null) {
+  async function handleOpenChapter(
+    chapterId: string,
+    paragraphId: string | null = null,
+    openFullscreen = true,
+  ) {
     if (!selectedStoryId) return
     setBusyAction(`open-${chapterId}`)
     setErrorMessage(null)
@@ -317,18 +386,21 @@ export function App() {
       setActiveTab('overview')
       setActiveChapter(detail)
       setHighlightedParagraphId(paragraphId)
+      setIsFullscreenReader(openFullscreen)
       try {
         localStorage.setItem(`ssb:lastChapter:${selectedStoryId}`, chapterId)
       } catch {
         // Bỏ qua nếu trình duyệt chặn bộ nhớ cục bộ
       }
-      window.setTimeout(() => {
-        if (paragraphId) {
-          document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        } else {
-          document.getElementById('chapter-reader-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        }
-      }, 60)
+      if (!openFullscreen) {
+        window.setTimeout(() => {
+          if (paragraphId) {
+            document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          } else {
+            document.getElementById('chapter-reader-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+        }, 60)
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
     } finally {
@@ -372,7 +444,7 @@ export function App() {
     setBusyAction(`char-${characterId}`)
     setErrorMessage(null)
     try {
-      const detail = await fetchCharacterDetail(selectedStoryId, characterId)
+      const detail = await fetchCharacterDetail(selectedStoryId, characterId, milestoneChapter)
       setActiveCharacter(detail)
       setEditAliasesInput(detail.aliases.join(', '))
     } catch (err) {
@@ -603,9 +675,9 @@ export function App() {
     }
   }
 
-  async function handleDismissContradiction(alertId: string) {
+  async function handleDismissContradiction(alertId: string, overrideReason?: string) {
     if (!selectedStoryId) return
-    const reason = (dismissReasons[alertId] ?? '').trim()
+    const reason = (overrideReason ?? dismissReasons[alertId] ?? '').trim()
     if (!reason) {
       setErrorMessage('Vui lòng nhập lý do trước khi bỏ qua cảnh báo.')
       return
@@ -679,6 +751,14 @@ export function App() {
               ))
             )}
           </select>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label="Chuyển chế độ sáng tối"
+          >
+            {theme === 'dark' ? 'Chế độ sáng' : 'Chế độ tối'}
+          </button>
           {authStatus?.auth_enabled && authStatus.authenticated && (
             <button
               type="button"
@@ -807,10 +887,77 @@ export function App() {
               >
                 Dòng thời gian
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'worldbuilding'}
+                className={activeTab === 'worldbuilding' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('worldbuilding')}
+              >
+                Sổ tay mở rộng
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'settings'}
+                className={activeTab === 'settings' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('settings')}
+              >
+                Cài đặt
+              </button>
             </div>
 
+            {chapters.length > 0 && (
+              <div className="milestone-bar" role="region" aria-label="Mốc chương hiệu lực">
+                <label htmlFor="milestone-slider" className="milestone-label">
+                  <strong>Mốc chương hiệu lực:</strong>{' '}
+                  {milestoneChapter !== null ? `Đến Chương ${milestoneChapter}` : 'Toàn bộ truyện'}
+                </label>
+                <input
+                  id="milestone-slider"
+                  type="range"
+                  min={1}
+                  max={Math.max(1, ...chapters.map((c) => c.number))}
+                  value={milestoneChapter ?? Math.max(1, ...chapters.map((c) => c.number))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value)
+                    setMilestoneChapter(val)
+                    if (activeCharacter && selectedStoryId) {
+                      void fetchCharacterDetail(selectedStoryId, activeCharacter.id, val)
+                        .then((d) => setActiveCharacter(d))
+                        .catch(() => {})
+                    }
+                  }}
+                />
+                {milestoneChapter !== null && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => {
+                      setMilestoneChapter(null)
+                      if (activeCharacter && selectedStoryId) {
+                        void fetchCharacterDetail(selectedStoryId, activeCharacter.id, null)
+                          .then((d) => setActiveCharacter(d))
+                          .catch(() => {})
+                      }
+                    }}
+                  >
+                    Xem đến cuối
+                  </button>
+                )}
+              </div>
+            )}
+
             {activeTab === 'timeline' ? (
-              <Timeline2DView storyId={selectedStoryId} chapters={chapters} />
+              <Timeline2DView storyId={selectedStoryId} chapters={chapters} milestoneChapter={milestoneChapter} />
+            ) : activeTab === 'worldbuilding' ? (
+              <WorldbuildingP2Panel
+                storyId={selectedStoryId}
+                storyTitle={stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId}
+                characters={characters}
+              />
+            ) : activeTab === 'settings' ? (
+              <SystemSettingsPage onStorageMoved={() => void checkConnection()} />
             ) : (
               <>
 
@@ -1064,9 +1211,19 @@ export function App() {
                   <div className="button-group">
                     <button
                       type="button"
+                      className="primary-button"
+                      onClick={() => setIsFullscreenReader(true)}
+                    >
+                      Đọc toàn văn
+                    </button>
+                    <button
+                      type="button"
                       className="secondary-button"
                       disabled={!activeChapter.prev_chapter_id || busyAction !== null}
-                      onClick={() => activeChapter.prev_chapter_id && void handleOpenChapter(activeChapter.prev_chapter_id)}
+                      onClick={() =>
+                        activeChapter.prev_chapter_id &&
+                        void handleOpenChapter(activeChapter.prev_chapter_id, null, false)
+                      }
                     >
                       ← Chương trước
                     </button>
@@ -1105,7 +1262,12 @@ export function App() {
                         >
                           <div className="reader-para-row">
                             <p className="reader-para-text">
-                              <span className="para-num">[{para.position}]</span> {para.content}
+                              <span className="para-num">[{para.position}]</span>{' '}
+                              <LinkedParagraphText
+                                text={para.content}
+                                entityLinks={activeChapter.entity_links ?? []}
+                                onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
+                              />
                               {para.has_clue && <span className="para-tag clue">Manh mối</span>}
                               {para.has_fact && <span className="para-tag fact">Dữ kiện</span>}
                             </p>
@@ -1533,6 +1695,71 @@ export function App() {
                         ))}
                       </ul>
                     )}
+
+                    <h3 style={{ marginTop: '1rem' }}>
+                      Liên kết ngược chi tiết ({(activeCharacter.backlinks ?? []).length})
+                    </h3>
+                    <div className="button-group" style={{ marginBottom: '0.5rem' }}>
+                      <button
+                        type="button"
+                        className={backlinkFilter === 'all' ? 'primary-button' : 'secondary-button'}
+                        onClick={() => setBacklinkFilter('all')}
+                      >
+                        Tất cả
+                      </button>
+                      <button
+                        type="button"
+                        className={backlinkFilter === 'present' ? 'primary-button' : 'secondary-button'}
+                        onClick={() => setBacklinkFilter('present')}
+                      >
+                        Có mặt thật
+                      </button>
+                      <button
+                        type="button"
+                        className={backlinkFilter === 'mentioned_only' ? 'primary-button' : 'secondary-button'}
+                        onClick={() => setBacklinkFilter('mentioned_only')}
+                      >
+                        Chỉ nhắc tên
+                      </button>
+                    </div>
+                    {(activeCharacter.backlinks ?? []).filter(
+                      (b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter,
+                    ).length === 0 ? (
+                      <p className="panel-desc">Chưa có liên kết ngược nào khớp bộ lọc.</p>
+                    ) : (
+                      <ul className="chapter-list">
+                        {(activeCharacter.backlinks ?? [])
+                          .filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
+                          .map((b) => (
+                            <li key={`${b.paragraph_id}`} className="chapter-row">
+                              <div className="chapter-meta">
+                                <span>
+                                  <strong>
+                                    Chương {b.chapter_number}, đoạn {b.paragraph_position}
+                                  </strong>{' '}
+                                  <span className="badge-tag">
+                                    {b.presence_type === 'present' ? 'Có mặt thật' : 'Chỉ nhắc tên'}
+                                  </span>
+                                  {b.location_name && (
+                                    <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                                      {b.location_name}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="clue-quote">“{b.excerpt}”</span>
+                              </div>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => void handleOpenChapter(b.chapter_id, b.paragraph_id)}
+                              >
+                                Mở đoạn gốc
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
                   </div>
 
                   <div>
@@ -1684,53 +1911,56 @@ export function App() {
                 <ul className="chapter-list">
                   {contradictions
                     .filter((a) => a.status === contradictionFilter)
-                    .map((alert) => (
-                      <li key={alert.id} className="chapter-row">
-                        <div className="chapter-meta">
-                          <strong>{alert.title}</strong>
-                          <span className="clue-quote">
-                            Bằng chứng 1 (Ch. {alert.evidence_a.chapter_number}, đoạn{' '}
-                            {alert.evidence_a.paragraph_position ?? '?'}): “
-                            {alert.evidence_a.quote_text}”
-                          </span>
-                          <span className="clue-quote">
-                            Bằng chứng 2 (Ch. {alert.evidence_b.chapter_number}, đoạn{' '}
-                            {alert.evidence_b.paragraph_position ?? '?'}): “
-                            {alert.evidence_b.quote_text}”
-                          </span>
-                          {alert.dismiss_reason && (
-                            <span className="chapter-sub">Lý do bỏ qua: {alert.dismiss_reason}</span>
-                          )}
-                        </div>
-                        <div className="button-group">
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(
-                                alert.evidence_a.chapter_id,
-                                alert.evidence_a.paragraph_id,
-                              )
-                            }
-                          >
-                            Xem bằng chứng 1
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(
-                                alert.evidence_b.chapter_id,
-                                alert.evidence_b.paragraph_id,
-                              )
-                            }
-                          >
-                            Xem bằng chứng 2
-                          </button>
+                    .map((alert) => {
+                      const [olderEv, newerEv] =
+                        alert.evidence_a.chapter_number <= alert.evidence_b.chapter_number
+                          ? [alert.evidence_a, alert.evidence_b]
+                          : [alert.evidence_b, alert.evidence_a]
+                      return (
+                        <li key={alert.id} className="chapter-row contradiction-card-row">
+                          <div className="chapter-meta" style={{ width: '100%' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                              <span className="badge-tag contradiction-type-badge">
+                                Loại lỗi: {CONTRADICTION_RULE_LABELS[alert.rule_type] ?? alert.rule_type}
+                              </span>
+                              <strong>{alert.title}</strong>
+                            </div>
+                            <div className="contradiction-compare-grid">
+                              <div className="contradiction-quote-box">
+                                <div className="contradiction-quote-head">
+                                  <strong>Câu cũ (Ch. {olderEv.chapter_number}, đoạn {olderEv.paragraph_position ?? '?'})</strong>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => handleOpenChapter(olderEv.chapter_id, olderEv.paragraph_id)}
+                                  >
+                                    Mở câu cũ
+                                  </button>
+                                </div>
+                                <blockquote className="network-step-quote">“{olderEv.quote_text}”</blockquote>
+                              </div>
+                              <div className="contradiction-quote-box">
+                                <div className="contradiction-quote-head">
+                                  <strong>Câu mới (Ch. {newerEv.chapter_number}, đoạn {newerEv.paragraph_position ?? '?'})</strong>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => handleOpenChapter(newerEv.chapter_id, newerEv.paragraph_id)}
+                                  >
+                                    Mở câu mới
+                                  </button>
+                                </div>
+                                <blockquote className="network-step-quote">“{newerEv.quote_text}”</blockquote>
+                              </div>
+                            </div>
+                            {alert.dismiss_reason && (
+                              <span className="chapter-sub">Lý do bỏ qua: {alert.dismiss_reason}</span>
+                            )}
+                          </div>
                           {alert.status === 'open' && (
-                            <>
+                            <div className="button-group" style={{ flexWrap: 'wrap', width: '100%' }}>
                               <input
                                 type="text"
                                 className="search-input"
@@ -1752,123 +1982,39 @@ export function App() {
                               >
                                 Bỏ qua (hợp lý)
                               </button>
-                            </>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </section>
-
-            <section className="panel-card">
-              <div className="reader-header">
-                <h2>
-                  Hàng chờ duyệt dữ kiện mơ hồ (
-                  {reviewQueue.filter((f) => f.review_status === reviewFilter).length})
-                </h2>
-                <div className="button-group">
-                  <button
-                    type="button"
-                    className={reviewFilter === 'pending' ? 'primary-button' : 'secondary-button'}
-                    onClick={() => setReviewFilter('pending')}
-                  >
-                    Chờ duyệt ({reviewQueue.filter((f) => f.review_status === 'pending').length})
-                  </button>
-                  <button
-                    type="button"
-                    className={reviewFilter === 'approved' ? 'primary-button' : 'secondary-button'}
-                    onClick={() => setReviewFilter('approved')}
-                  >
-                    Đã duyệt ({reviewQueue.filter((f) => f.review_status === 'approved').length})
-                  </button>
-                  <button
-                    type="button"
-                    className={reviewFilter === 'rejected' ? 'primary-button' : 'secondary-button'}
-                    onClick={() => setReviewFilter('rejected')}
-                  >
-                    Đã bỏ ({reviewQueue.filter((f) => f.review_status === 'rejected').length})
-                  </button>
-                </div>
-              </div>
-
-              {reviewQueue.filter((f) => f.review_status === reviewFilter).length === 0 ? (
-                <p className="panel-desc">
-                  {reviewFilter === 'pending'
-                    ? 'Không có dữ kiện mơ hồ nào đang chờ duyệt.'
-                    : 'Chưa có mục nào ở trạng thái này.'}
-                </p>
-              ) : (
-                <ul className="chapter-list">
-                  {reviewQueue
-                    .filter((f) => f.review_status === reviewFilter)
-                    .map((fact) => (
-                      <li key={fact.id} className="chapter-row">
-                        <div className="chapter-meta">
-                          <strong>
-                            {fact.subject} — {fact.relation}
-                            {fact.object ? ` — ${fact.object}` : ''}
-                          </strong>
-                          <span className="chapter-sub">
-                            Chương {fact.chapter_number}
-                            {fact.paragraph_position !== null
-                              ? `, đoạn ${fact.paragraph_position}`
-                              : ''}{' '}
-                            · Mức chắc chắn: {fact.certainty === 'inferred' ? 'Suy luận' : 'Chưa chắc'}
-                            {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
-                          </span>
-                          <span className="clue-quote">“{fact.quote_text}”</span>
-                        </div>
-                        <div className="button-group">
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(fact.chapter_id, fact.paragraph_id)
-                            }
-                          >
-                            Xem câu gốc
-                          </button>
-                          {fact.review_status === 'pending' && (
-                            <>
-                              <input
-                                type="text"
-                                className="search-input"
-                                placeholder="Ghi chú duyệt (tùy chọn)..."
-                                aria-label="Ghi chú duyệt dữ kiện"
-                                value={reviewNotes[fact.id] ?? ''}
-                                onChange={(e) =>
-                                  setReviewNotes((prev) => ({
-                                    ...prev,
-                                    [fact.id]: e.target.value,
-                                  }))
-                                }
-                              />
                               <button
                                 type="button"
                                 className="primary-button"
                                 disabled={busyAction !== null}
-                                onClick={() => handleReviewFact(fact.id, 'approved')}
+                                onClick={() => handleDismissContradiction(alert.id, 'Cố ý phục bút')}
                               >
-                                Duyệt
+                                Cố ý bỏ qua (phục bút)
                               </button>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => handleReviewFact(fact.id, 'rejected')}
-                              >
-                                Bỏ
-                              </button>
-                            </>
+                            </div>
                           )}
-                        </div>
-                      </li>
-                    ))}
+                        </li>
+                      )
+                    })}
                 </ul>
               )}
             </section>
+
+            <FastReviewQueuePanel
+              storyId={selectedStoryId}
+              reviewQueue={reviewQueue}
+              characters={characters}
+              busyAction={busyAction}
+              reviewNotes={reviewNotes}
+              onChangeNote={(factId, note) =>
+                setReviewNotes((prev) => ({
+                  ...prev,
+                  [factId]: note,
+                }))
+              }
+              onReviewFact={(factId, decision) => void handleReviewFact(factId, decision)}
+              onOpenChapter={(chapId, paraId) => void handleOpenChapter(chapId, paraId)}
+              onReloadStory={() => loadStoryDetails(selectedStoryId)}
+            />
 
             <section className="panel-card">
               <h2>Nạp dữ kiện do Muse rút (tệp JSON)</h2>
@@ -1956,6 +2102,15 @@ export function App() {
                   }}
                 />
 
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.92rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={chapterFirst5Only}
+                    onChange={(e) => setChapterFirst5Only(e.target.checked)}
+                  />
+                  <span>Chạy thử 5 chương đầu trước (phần còn lại giữ trong hàng đợi)</span>
+                </label>
+
                 <div className="button-group">
                   <button
                     type="button"
@@ -1997,6 +2152,27 @@ export function App() {
                     </div>
                   ) : (
                     <p className="ok-note">Chưa thấy dấu hiệu tách nhầm chương.</p>
+                  )}
+                </div>
+              )}
+
+              {chapterQueueStatus && (chapterQueueStatus.queued > 0 || chapterQueueStatus.pending > 0 || chapterQueueStatus.error > 0) && (
+                <div className="report-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <span>
+                    <strong>Hàng đợi xử lý chương (lưu bền vững):</strong> Đã xong{' '}
+                    <strong>{chapterQueueStatus.done}</strong>/{chapterQueueStatus.total} · Đang chờ{' '}
+                    <strong>{chapterQueueStatus.queued + chapterQueueStatus.pending}</strong> · Lỗi{' '}
+                    <strong>{chapterQueueStatus.error}</strong>
+                  </span>
+                  {(chapterQueueStatus.queued > 0 || chapterQueueStatus.pending > 0) && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleResumeChapterQueue()}
+                    >
+                      {busyAction === 'resume-queue' ? 'Đang chạy tiếp...' : 'Tiếp tục chạy hàng đợi'}
+                    </button>
                   )}
                 </div>
               )}
@@ -2059,14 +2235,62 @@ export function App() {
                 </ul>
               )}
             </section>
-            <CharacterNetworkPanel storyId={selectedStoryId} />
+            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
+            <ForeshadowingGapsPanel storyId={selectedStoryId} />
+            <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
+            <StoryHealthAndPlotPanel
+              storyId={selectedStoryId}
+              activeChapterId={activeChapter?.id ?? null}
+              onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
+            />
+            <ConsistencyAndCandidatesPanel
+              storyId={selectedStoryId}
+              characters={characters}
+              onReloadStory={() => loadStoryDetails(selectedStoryId)}
+            />
+            <ExportAndVersionsPanel
+              storyId={selectedStoryId}
+              onRolledBack={() => loadStoryDetails(selectedStoryId)}
+            />
+            <AgentGatewayAndGoalsPanel storyId={selectedStoryId} />
+            <DropboxBackupPanel />
               </>
             )}
           </section>
           {activeTab === 'overview' && <div className="workspace-spacer" aria-hidden="true" />}
           </div>
         )}
+        {selectedInlineEntityId && activeChapter && (
+          <EntitySlideOverDrawer
+            storyId={selectedStoryId}
+            entityId={selectedInlineEntityId}
+            atChapter={activeChapter.number}
+            onClose={() => setSelectedInlineEntityId(null)}
+          />
+        )}
       </main>
+
+      {isFullscreenReader && activeChapter && (
+        <FullscreenReader
+          storyTitle={
+            overview?.title ?? stories.find((s) => s.id === selectedStoryId)?.title ?? 'Truyện đang chọn'
+          }
+          chapter={activeChapter}
+          highlightedParagraphId={highlightedParagraphId}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onNavigateChapter={(cid) => void handleOpenChapter(cid, null, true)}
+          onClose={() => setIsFullscreenReader(false)}
+          onMarkClue={(paraId, content) => {
+            setMarkingParagraphId(paraId)
+            setClueContentInput('')
+            setClueQuoteInput(content)
+            window.setTimeout(() => {
+              document.getElementById(`para-${paraId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }, 60)
+          }}
+        />
+      )}
     </div>
   )
 }

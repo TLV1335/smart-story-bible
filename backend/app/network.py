@@ -22,7 +22,11 @@ CHANGE_METHOD = (
 )
 
 
-def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> CharacterNetworkResponse:
+def analyze_character_network(
+    conn: sqlite3.Connection,
+    story_id: str,
+    at_chapter: int | None = None,
+) -> CharacterNetworkResponse:
     story_row = conn.execute("SELECT id FROM stories WHERE id = ?", (story_id,)).fetchone()
     if story_row is None:
         raise ValueError("Không tìm thấy truyện được chọn.")
@@ -51,12 +55,18 @@ def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> Charac
         if eid in canonical_chars:
             name_to_canonical[str(adata["alias_name"]).strip().lower()] = (eid, canonical_chars[eid])
 
+    chapter_clause = ""
+    params: list[Any] = [story_id]
+    if at_chapter is not None:
+        chapter_clause = " AND f.start_chapter <= ? AND (f.end_chapter IS NULL OR f.end_chapter >= ?)"
+        params.extend([at_chapter, at_chapter])
+
     fact_rows = conn.execute(
-        "SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text "
-        "FROM facts f JOIN evidences e ON e.id = f.evidence_id "
-        "WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main' "
-        "ORDER BY f.start_chapter ASC, f.created_at ASC",
-        (story_id,),
+        f"SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text "
+        f"FROM facts f JOIN evidences e ON e.id = f.evidence_id "
+        f"WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main'{chapter_clause} "
+        f"ORDER BY f.start_chapter ASC, f.created_at ASC",
+        tuple(params),
     ).fetchall()
 
     pair_steps: dict[tuple[str, str], list[NetworkStepItem]] = {}
@@ -80,6 +90,8 @@ def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> Charac
             start_chapter=int(fdata["start_chapter"]),
             relation=relation,
             quote_text=str(fdata["quote_text"]),
+            subject_name=subj_name,
+            object_name=obj_name,
         )
         pair_steps.setdefault(pair_key, []).append(step)
         neighbors.setdefault(subj_name, set()).add(obj_name)
@@ -121,18 +133,41 @@ def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> Charac
     if edges_raw and edges_raw[0][2] > 0:
         most_changed_pair = f"{edges_raw[0][0][0]} — {edges_raw[0][0][1]}"
 
-    edges = [
-        NetworkEdgeItem(
-            source_name=pair_key[0],
-            target_name=pair_key[1],
-            latest_relation=latest_rel,
-            change_count=changes,
-            fact_count=len(steps),
-            is_most_changed=(most_changed_pair == f"{pair_key[0]} — {pair_key[1]}"),
-            steps=steps,
+    edges = []
+    for pair_key, latest_rel, changes, steps in edges_raw:
+        a_to_b = [s for s in steps if s.subject_name == pair_key[0]]
+        b_to_a = [s for s in steps if s.subject_name == pair_key[1]]
+        is_directed = False
+        direction_source: str | None = None
+        direction_target: str | None = None
+        short_label = latest_rel
+        if a_to_b and not b_to_a:
+            is_directed = True
+            direction_source, direction_target = pair_key[0], pair_key[1]
+        elif b_to_a and not a_to_b:
+            is_directed = True
+            direction_source, direction_target = pair_key[1], pair_key[0]
+        elif a_to_b and b_to_a:
+            rel_ab = a_to_b[-1].relation
+            rel_ba = b_to_a[-1].relation
+            if rel_ab.lower() != rel_ba.lower():
+                short_label = f"{rel_ab}/{rel_ba}"
+
+        edges.append(
+            NetworkEdgeItem(
+                source_name=pair_key[0],
+                target_name=pair_key[1],
+                latest_relation=latest_rel,
+                short_label=short_label,
+                is_directed=is_directed,
+                direction_source=direction_source,
+                direction_target=direction_target,
+                change_count=changes,
+                fact_count=len(steps),
+                is_most_changed=(most_changed_pair == f"{pair_key[0]} — {pair_key[1]}"),
+                steps=steps,
+            )
         )
-        for pair_key, latest_rel, changes, steps in edges_raw
-    ]
 
     return CharacterNetworkResponse(
         story_id=story_id,

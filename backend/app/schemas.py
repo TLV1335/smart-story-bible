@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class HealthResponse(BaseModel):
@@ -76,12 +76,51 @@ class ChapterImportResponse(BaseModel):
     suspects: list[SuspectChapterItem]
 
 
+class ChapterQueueStatusResponse(BaseModel):
+    story_id: str
+    total: int
+    done: int
+    queued: int
+    pending: int
+    error: int
+
+
 class ParagraphItem(BaseModel):
     id: str
     position: int
     content: str
     has_clue: bool = False
     has_fact: bool = False
+
+
+class ChapterEntityMatchItem(BaseModel):
+    entity_id: str
+    primary_name: str
+    kind: str
+    aliases: list[str] = []
+
+
+class EntityProfileFactItem(BaseModel):
+    subject_name: str
+    predicate: str
+    object_name: str
+    start_chapter: int
+    quote_text: str
+
+
+class ChapterEntityProfileResponse(BaseModel):
+    story_id: str
+    entity_id: str
+    primary_name: str
+    kind: str
+    aliases: list[str]
+    faction: str = ""
+    life_status: str = ""
+    current_location: str | None = None
+    at_chapter: int
+    latest_quote: str | None = None
+    latest_quote_chapter: int | None = None
+    recent_facts: list[EntityProfileFactItem] = []
 
 
 class ChapterDetailResponse(BaseModel):
@@ -93,6 +132,7 @@ class ChapterDetailResponse(BaseModel):
     prev_chapter_id: str | None = None
     next_chapter_id: str | None = None
     paragraphs: list[ParagraphItem]
+    entity_links: list[ChapterEntityMatchItem] = []
 
 
 class SearchHit(BaseModel):
@@ -148,6 +188,17 @@ class CoMentionItem(BaseModel):
     shared_chapters: int
 
 
+class CharacterBacklinkItem(BaseModel):
+    chapter_id: str
+    chapter_number: int
+    chapter_title: str
+    paragraph_id: str
+    paragraph_position: int
+    excerpt: str
+    presence_type: Literal["present", "mentioned_only"]
+    location_name: str | None = None
+
+
 class CharacterDetailResponse(BaseModel):
     id: str
     story_id: str
@@ -160,6 +211,7 @@ class CharacterDetailResponse(BaseModel):
     co_mentions: list[CoMentionItem]
     facts: list["FactItem"] = []
     knowledge: list["KnowledgeItem"] = []
+    backlinks: list[CharacterBacklinkItem] = []
 
 
 class ClueCreateRequest(BaseModel):
@@ -184,6 +236,13 @@ class ClueItem(BaseModel):
     paragraph_id: str | None
     paragraph_position: int | None
     quote_text: str
+    due_chapter: int | None = None
+    postpone_reason: str = ""
+
+
+class ClueDueUpdateRequest(BaseModel):
+    due_chapter: int | None = None
+    postpone_reason: str = ""
 
 
 class ClueListResponse(BaseModel):
@@ -221,6 +280,10 @@ class FactImportItem(BaseModel):
     end_chapter: int | None = None
     scene_context: str = "main"
     certainty: str = "confirmed"
+    world_truth: str = ""
+    character_knowledge_note: str = ""
+    reader_seen_note: str = ""
+    reader_seen_chapter: int | None = None
     evidence: FactEvidenceInput
 
 
@@ -254,11 +317,41 @@ class FactItem(BaseModel):
     review_status: str = "approved"
     review_note: str = ""
     reviewed_at: str = ""
+    world_truth: str = ""
+    character_knowledge_note: str = ""
+    reader_seen_note: str = ""
+    reader_seen_chapter: int | None = None
+    has_foreshadowing_gap: bool = False
+
+
+class FactKnowledgeLayersUpdateRequest(BaseModel):
+    world_truth: str = ""
+    character_knowledge_note: str = ""
+    reader_seen_note: str = ""
+    reader_seen_chapter: int | None = None
+
+
+class ForeshadowingGapResponse(BaseModel):
+    story_id: str
+    total_gaps: int
+    items: list[FactItem]
 
 
 class FactReviewRequest(BaseModel):
     decision: Literal["approved", "rejected"]
     note: str = ""
+
+
+class FactInlineUpdateRequest(BaseModel):
+    subject: str
+    relation: str
+    object: str = ""
+    certainty: str = "confirmed"
+
+
+class MergeCharacterAliasRequest(BaseModel):
+    alias_name: str
+    target_character_id: str
 
 
 class FactListResponse(BaseModel):
@@ -362,12 +455,18 @@ class NetworkStepItem(BaseModel):
     start_chapter: int
     relation: str
     quote_text: str
+    subject_name: str = ""
+    object_name: str = ""
 
 
 class NetworkEdgeItem(BaseModel):
     source_name: str
     target_name: str
     latest_relation: str
+    short_label: str = ""
+    is_directed: bool = False
+    direction_source: str | None = None
+    direction_target: str | None = None
     change_count: int
     fact_count: int
     is_most_changed: bool
@@ -484,6 +583,7 @@ class TimelineCharacterItem(BaseModel):
     paragraph_id: str | None
     quote_text: str
     previous_location_id: str | None
+    trail_location_ids: list[str] = []
     previous_location_name: str | None
     known_facts: list[str]
     related_clues: list[str]
@@ -593,3 +693,382 @@ class ChapterTreeResponse(BaseModel):
     story_id: str
     total_chapters: int
     groups: list[ChapterTreeGroup]
+
+
+class DropboxStatusResponse(BaseModel):
+    configured: bool
+    connected: bool
+    account_name: str = ""
+    account_email: str = ""
+    app_folder: str
+    last_backup_at: str | None = None
+    last_backup_file: str | None = None
+    last_backup_status: str = "never"
+    last_error: str | None = None
+    auto_interval_minutes: int = 0
+
+
+class DropboxAuthUrlResponse(BaseModel):
+    auth_url: str
+    state: str
+    redirect_uri: str = ""
+
+
+class DropboxExchangeRequest(BaseModel):
+    code: str
+    state: str
+
+
+class DropboxRunResponse(BaseModel):
+    status: str
+    dropbox_path: str
+    size_bytes: int
+    created_at: str
+
+
+class DropboxBackupItem(BaseModel):
+    name: str
+    path: str
+    size_bytes: int
+    modified_at: str
+
+
+class DropboxRestoreTestRequest(BaseModel):
+    dropbox_path: str
+
+
+class DropboxRestoreTestResponse(BaseModel):
+    restored_dir: str
+    db_path: str
+    facts_files: list[str]
+
+
+class DropboxScheduleRequest(BaseModel):
+    interval_minutes: int
+
+
+class SystemSettingsResponse(BaseModel):
+    storage_dir: str
+    db_path: str
+    server_port: int
+    tunnel_url: str
+    local_backup_interval_minutes: int
+    default_clue_threshold: int
+    autostart_enabled: bool
+    autostart_status: str
+    auth_enabled: bool
+    auth_username: str
+    password_configured: bool
+    auth_secret_configured: bool
+    session_ttl_hours: int
+    dropbox_configured: bool
+    dropbox_connected: bool
+
+
+class SystemSettingsUpdateRequest(BaseModel):
+    server_port: int | None = None
+    tunnel_url: str | None = None
+    local_backup_interval_minutes: int | None = None
+    default_clue_threshold: int | None = None
+    autostart_enabled: bool | None = None
+
+
+class StorageMoveRequest(BaseModel):
+    new_dir: str
+    confirm_move: bool = False
+
+
+class StorageMoveResponse(BaseModel):
+    old_db_path: str
+    new_db_path: str
+    storage_dir: str
+    backup_dir: str
+
+
+class ImportBatchItem(BaseModel):
+    id: str
+    story_id: str
+    batch_kind: str
+    actor: str
+    source_chapter_range: str
+    item_count: int
+    status: str
+    created_at: str
+    rolled_back_at: str = ""
+
+
+class ImportBatchListResponse(BaseModel):
+    story_id: str
+    batches: list[ImportBatchItem]
+
+
+class ImportBatchRollbackResponse(BaseModel):
+    batch_id: str
+    status: str
+    reverted_count: int
+
+
+class StoryThreadCreateRequest(BaseModel):
+    name: str
+    color: str = "#2563eb"
+
+
+class ThreadEntryCreateRequest(BaseModel):
+    chapter_number: int
+    summary: str
+    fact_id: str | None = None
+
+
+class ThreadEntryItem(BaseModel):
+    id: str
+    thread_id: str
+    chapter_number: int
+    summary: str
+    fact_id: str | None = None
+
+
+class StoryThreadItem(BaseModel):
+    id: str
+    name: str
+    color: str
+    is_cold: bool = False
+    cold_gap: int = 0
+    entries: list[ThreadEntryItem] = []
+
+
+class PlotGridResponse(BaseModel):
+    story_id: str
+    chapters: list[ChapterSummaryItem]
+    threads: list[StoryThreadItem]
+
+
+class QuickNoteCreateRequest(BaseModel):
+    content: str
+    chapter_id: str | None = None
+    paragraph_id: str | None = None
+
+
+class QuickNoteItem(BaseModel):
+    id: str
+    story_id: str
+    chapter_id: str | None = None
+    paragraph_id: str | None = None
+    chapter_number: int | None = None
+    content: str
+    created_at: str
+
+
+class ChapterSummaryCardResponse(BaseModel):
+    chapter_id: str
+    chapter_number: int
+    title: str
+    summary_lines: list[str]
+
+
+class AbsentCharacterItem(BaseModel):
+    character_id: str
+    primary_name: str
+    last_chapter: int | None
+    gap_chapters: int
+
+
+class ColdThreadItem(BaseModel):
+    thread_id: str
+    name: str
+    last_chapter: int | None
+    gap_chapters: int
+
+
+class StoryHealthDashboardResponse(BaseModel):
+    story_id: str
+    latest_chapter: int
+    overdue_clues: list[ClueItem]
+    absent_main_characters: list[AbsentCharacterItem]
+    cold_threads: list[ColdThreadItem]
+    pending_review_count: int
+    open_contradictions_count: int
+
+
+class RippleImpactResponse(BaseModel):
+    fact_id: str
+    affected_chapters: list[int]
+    affected_clues: list[str]
+    affected_characters: list[str]
+    affected_fact_ids: list[str]
+
+
+class CandidateCreateRequest(BaseModel):
+    candidate_name: str
+    chapter_number: int = 1
+    paragraph_id: str | None = None
+    quote_text: str = ""
+
+
+class CandidateResolveRequest(BaseModel):
+    decision: Literal["confirm", "merge", "ignore"]
+    target_character_id: str | None = None
+
+
+class CharacterCandidateItem(BaseModel):
+    id: str
+    story_id: str
+    candidate_name: str
+    chapter_number: int
+    paragraph_id: str | None = None
+    quote_text: str
+    status: str
+
+
+class StoryTimelineEventCreateRequest(BaseModel):
+    chapter_number: int
+    story_day: int
+    time_label: str = ""
+    character_name: str
+    location_name: str = ""
+    is_flashback: bool = False
+    birth_day: int | None = None
+    quote_text: str = ""
+
+
+class StoryTimelineEventItem(BaseModel):
+    id: str
+    chapter_number: int
+    story_day: int
+    time_label: str
+    character_name: str
+    location_name: str
+    is_flashback: bool
+    computed_age: int | None = None
+    quote_text: str
+
+
+class StoryTimelineCheckResponse(BaseModel):
+    story_id: str
+    main_events: list[StoryTimelineEventItem]
+    flashback_events: list[StoryTimelineEventItem]
+    time_alerts: list[str]
+
+
+class RuleBenchmarkResponse(BaseModel):
+    story_id: str
+    expected_contradictions: int
+    detected_open: int
+    detected_dismissed: int
+    recall_rate: float
+
+
+class StorySnapshotCreateRequest(BaseModel):
+    label: str = ""
+
+
+class StorySnapshotItem(BaseModel):
+    id: str
+    story_id: str
+    label: str
+    created_at: str
+
+
+class StorySnapshotDiffResponse(BaseModel):
+    snapshot_id: str
+    chapters_added: list[int]
+    chapters_removed: list[int]
+    chapters_changed: list[int]
+    facts_diff_count: int
+    clues_diff_count: int
+
+
+class StorySnapshotRollbackResponse(BaseModel):
+    snapshot_id: str
+    restored_chapters: int
+    restored_facts: int
+    restored_clues: int
+
+
+class SeriesCreateRequest(BaseModel):
+    title: str
+    description: str = ""
+
+
+class SeriesAttachBookRequest(BaseModel):
+    book_order: int = 1
+
+
+class SeriesEntityCreateRequest(BaseModel):
+    canonical_name: str
+    entity_type: str = "character"
+    shared_summary: str = ""
+
+
+class SeriesEntityStateRequest(BaseModel):
+    story_id: str
+    status_label: str
+    notes: str = ""
+
+
+class CustomFieldTemplateApplyRequest(BaseModel):
+    template_key: str
+
+
+class CustomFieldCreateRequest(BaseModel):
+    target_type: str = "character"
+    field_label: str
+    field_type: str = "text"
+    options: list[str] = Field(default_factory=list)
+
+
+class CustomFieldValueRequest(BaseModel):
+    definition_id: str
+    target_type: str = "character"
+    target_id: str
+    value_text: str = ""
+
+
+class RelationshipCreateRequest(BaseModel):
+    source_id: str
+    target_id: str
+    relation_category: str = "alliance"
+    relation_label: str
+    evidence_quote: str = ""
+
+
+class WorldCalendarUpdateRequest(BaseModel):
+    era_name: str = "Kỷ Nguyên Mới"
+    months: list[str] = Field(default_factory=list)
+    days_per_month: int = 30
+    seasons: list[str] = Field(default_factory=list)
+    moon_cycle_days: int = 28
+    moon_phase_names: list[str] = Field(default_factory=list)
+
+
+class CalendarEventCreateRequest(BaseModel):
+    title: str
+    event_type: str = "festival"
+    month_index: int = 1
+    day_of_month: int = 1
+    year_number: int = 1
+    character_id: str = ""
+    notes: str = ""
+    recurring: bool = True
+
+
+class AgentTokenCreateRequest(BaseModel):
+    agent_name: str
+    can_read: bool = True
+    can_write: bool = False
+
+
+class AgentGatewayNoteRequest(BaseModel):
+    title: str
+    note_text: str
+    planted_chapter: int = 1
+
+
+class WritingGoalsUpdateRequest(BaseModel):
+    daily_word_target: int = 1000
+    arc_word_target: int = 30000
+
+
+class WritingLogCreateRequest(BaseModel):
+    words_written: int
+    log_date: str | None = None
+    note: str = ""

@@ -62,6 +62,36 @@ export interface ParagraphItem {
   has_fact?: boolean
 }
 
+export interface ChapterEntityMatchItem {
+  entity_id: string
+  primary_name: string
+  kind: string
+  aliases: string[]
+}
+
+export interface EntityProfileFactItem {
+  subject_name: string
+  predicate: string
+  object_name: string
+  start_chapter: number
+  quote_text: string
+}
+
+export interface ChapterEntityProfileResponse {
+  story_id: string
+  entity_id: string
+  primary_name: string
+  kind: string
+  aliases: string[]
+  faction: string
+  life_status: string
+  current_location: string | null
+  at_chapter: number
+  latest_quote: string | null
+  latest_quote_chapter: number | null
+  recent_facts: EntityProfileFactItem[]
+}
+
 export interface ChapterDetailResponse {
   id: string
   story_id: string
@@ -71,6 +101,7 @@ export interface ChapterDetailResponse {
   prev_chapter_id?: string | null
   next_chapter_id?: string | null
   paragraphs: ParagraphItem[]
+  entity_links?: ChapterEntityMatchItem[]
 }
 
 export interface SearchHit {
@@ -130,6 +161,17 @@ export interface FactItem {
   review_status: 'pending' | 'approved' | 'rejected' | string
   review_note: string
   reviewed_at: string
+  world_truth?: string
+  character_knowledge_note?: string
+  reader_seen_note?: string
+  reader_seen_chapter?: number | null
+  has_foreshadowing_gap?: boolean
+}
+
+export interface ForeshadowingGapResponse {
+  story_id: string
+  total_gaps: number
+  items: FactItem[]
 }
 
 export interface RejectedFactItem {
@@ -170,6 +212,8 @@ export interface QaCitation {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  due_chapter?: number | null
+  postpone_reason?: string
 }
 
 export interface QaAnswerResponse {
@@ -211,6 +255,8 @@ export interface EvidenceRef {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  due_chapter?: number | null
+  postpone_reason?: string
 }
 
 export interface ContradictionAlertItem {
@@ -222,6 +268,17 @@ export interface ContradictionAlertItem {
   dismiss_reason: string
   evidence_a: EvidenceRef
   evidence_b: EvidenceRef
+}
+
+export interface CharacterBacklinkItem {
+  chapter_id: string
+  chapter_number: number
+  chapter_title: string
+  paragraph_id: string
+  paragraph_position: number
+  excerpt: string
+  presence_type: 'present' | 'mentioned_only'
+  location_name?: string | null
 }
 
 export interface CharacterDetailResponse {
@@ -236,6 +293,7 @@ export interface CharacterDetailResponse {
   co_mentions: CoMentionItem[]
   facts: FactItem[]
   knowledge: KnowledgeItem[]
+  backlinks?: CharacterBacklinkItem[]
 }
 
 export interface ClueItem {
@@ -249,6 +307,8 @@ export interface ClueItem {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  due_chapter?: number | null
+  postpone_reason?: string
 }
 
 export interface ForgottenClueItem extends ClueItem {
@@ -291,6 +351,12 @@ function assertSafeIdentifier(value: string, label: string): string {
     throw new Error(`Mã ${label} không hợp lệ.`)
   }
   return value
+}
+
+export function getApiOrigin(): string {
+  const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
+  if (!safeBase) return window.location.origin
+  return new URL(safeBase).origin
 }
 
 function buildApiUrl(path: string): string {
@@ -362,15 +428,43 @@ export async function previewChapters(
   })
 }
 
+export interface ChapterQueueStatusResponse {
+  story_id: string
+  total: number
+  done: number
+  queued: number
+  pending: number
+  error: number
+}
+
 export async function importChapters(
   storyId: string,
   files: File[],
+  onlyFirst5 = false,
 ): Promise<ChapterImportResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  return requestJson<ChapterImportResponse>(`/api/stories/${safeStoryId}/chapters/import`, {
+  const suffix = onlyFirst5 ? '?only_first_5=true' : ''
+  return requestJson<ChapterImportResponse>(`/api/stories/${safeStoryId}/chapters/import${suffix}`, {
     method: 'POST',
     body: buildFilesFormData(files),
   })
+}
+
+export async function fetchChapterQueueStatus(storyId: string): Promise<ChapterQueueStatusResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ChapterQueueStatusResponse>(`/api/stories/${safeStoryId}/chapters/queue-status`)
+}
+
+export async function resumeChapterQueue(
+  storyId: string,
+  limit = 50,
+): Promise<ChapterImportResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeLimit = Math.max(1, Math.min(300, Math.trunc(Number(limit) || 50)))
+  return requestJson<ChapterImportResponse>(
+    `/api/stories/${safeStoryId}/chapters/resume-queue?limit=${safeLimit}`,
+    { method: 'POST' },
+  )
 }
 
 export async function retryChapter(
@@ -442,14 +536,24 @@ export async function updateCharacterAliases(
   )
 }
 
+function normalizePositiveChapter(value?: number | null): number | null {
+  if (value === null || value === undefined) return null
+  const num = Number(value)
+  if (!Number.isFinite(num)) return null
+  return Math.max(1, Math.trunc(num))
+}
+
 export async function fetchCharacterDetail(
   storyId: string,
   characterId: string,
+  atChapter?: number | null,
 ): Promise<CharacterDetailResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  const safeChapter = normalizePositiveChapter(atChapter)
+  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
   return requestJson<CharacterDetailResponse>(
-    `/api/stories/${safeStoryId}/characters/${safeCharId}`,
+    `/api/stories/${safeStoryId}/characters/${safeCharId}${suffix}`,
   )
 }
 
@@ -647,12 +751,18 @@ export interface NetworkStepItem {
   start_chapter: number
   relation: string
   quote_text: string
+  subject_name?: string
+  object_name?: string
 }
 
 export interface NetworkEdgeItem {
   source_name: string
   target_name: string
   latest_relation: string
+  short_label?: string
+  is_directed?: boolean
+  direction_source?: string | null
+  direction_target?: string | null
   change_count: number
   fact_count: number
   is_most_changed: boolean
@@ -669,9 +779,14 @@ export interface CharacterNetworkResponse {
   edges: NetworkEdgeItem[]
 }
 
-export async function fetchCharacterNetwork(storyId: string): Promise<CharacterNetworkResponse> {
+export async function fetchCharacterNetwork(
+  storyId: string,
+  atChapter?: number | null,
+): Promise<CharacterNetworkResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network`)
+  const safeChapter = normalizePositiveChapter(atChapter)
+  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
+  return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network${suffix}`)
 }
 
 export interface StoryArcItem {
@@ -712,6 +827,7 @@ export interface TimelineCharacterItem {
   quote_text: string
   previous_location_id: string | null
   previous_location_name: string | null
+  trail_location_ids?: string[]
   known_facts: string[]
   related_clues: string[]
 }
@@ -925,4 +1041,1032 @@ export interface ChapterTreeResponse {
 export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
+}
+
+export interface DropboxStatusResponse {
+  configured: boolean
+  connected: boolean
+  account_name: string
+  account_email: string
+  app_folder: string
+  last_backup_at: string | null
+  last_backup_file: string | null
+  last_backup_status: string
+  last_error: string | null
+  auto_interval_minutes: number
+}
+
+export interface DropboxAuthUrlResponse {
+  auth_url: string
+  state: string
+  redirect_uri: string
+}
+
+export interface DropboxRunResponse {
+  status: string
+  dropbox_path: string
+  size_bytes: number
+  created_at: string
+}
+
+export interface DropboxBackupItem {
+  name: string
+  path: string
+  size_bytes: number
+  modified_at: string
+}
+
+export interface DropboxRestoreTestResponse {
+  restored_dir: string
+  db_path: string
+  facts_files: string[]
+}
+
+export async function fetchDropboxStatus(): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/status')
+}
+
+export async function fetchDropboxAuthUrl(): Promise<DropboxAuthUrlResponse> {
+  return requestJson<DropboxAuthUrlResponse>('/api/backup/dropbox/auth-url')
+}
+
+export async function exchangeDropboxCode(code: string, state: string): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/exchange', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, state }),
+  })
+}
+
+export async function disconnectDropbox(): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/disconnect', {
+    method: 'POST',
+  })
+}
+
+export async function runDropboxBackup(): Promise<DropboxRunResponse> {
+  return requestJson<DropboxRunResponse>('/api/backup/dropbox/run', {
+    method: 'POST',
+  })
+}
+
+export async function listDropboxBackups(): Promise<DropboxBackupItem[]> {
+  return requestJson<DropboxBackupItem[]>('/api/backup/dropbox/list')
+}
+
+export async function restoreDropboxTest(dropboxPath: string): Promise<DropboxRestoreTestResponse> {
+  return requestJson<DropboxRestoreTestResponse>('/api/backup/dropbox/restore-test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dropbox_path: dropboxPath }),
+  })
+}
+
+export async function updateDropboxSchedule(intervalMinutes: number): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ interval_minutes: intervalMinutes }),
+  })
+}
+
+export interface SystemSettingsResponse {
+  storage_dir: string
+  db_path: string
+  server_port: number
+  tunnel_url: string
+  local_backup_interval_minutes: number
+  default_clue_threshold: number
+  autostart_enabled: boolean
+  autostart_status: string
+  auth_enabled: boolean
+  auth_username: string
+  password_configured: boolean
+  auth_secret_configured: boolean
+  session_ttl_hours: number
+  dropbox_configured: boolean
+  dropbox_connected: boolean
+}
+
+export interface SystemSettingsUpdatePayload {
+  server_port?: number
+  tunnel_url?: string
+  local_backup_interval_minutes?: number
+  default_clue_threshold?: number
+  autostart_enabled?: boolean
+}
+
+export interface StorageMoveResponse {
+  old_db_path: string
+  new_db_path: string
+  storage_dir: string
+  backup_dir: string
+}
+
+export async function fetchSystemSettings(): Promise<SystemSettingsResponse> {
+  return requestJson<SystemSettingsResponse>('/api/settings')
+}
+
+export async function saveSystemSettings(payload: SystemSettingsUpdatePayload): Promise<SystemSettingsResponse> {
+  return requestJson<SystemSettingsResponse>('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function fetchForeshadowingGaps(storyId: string): Promise<ForeshadowingGapResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ForeshadowingGapResponse>(`/api/stories/${safeStoryId}/foreshadowing-gaps`)
+}
+
+export async function updateFactKnowledgeLayers(
+  storyId: string,
+  factId: string,
+  payload: {
+    world_truth: string
+    character_knowledge_note: string
+    reader_seen_note: string
+    reader_seen_chapter: number | null
+  },
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}/layers`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updateFactInline(
+  storyId: string,
+  factId: string,
+  payload: { subject: string; relation: string; object: string; certainty: string },
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function moveStoragePath(newDir: string, confirmMove: boolean): Promise<StorageMoveResponse> {
+  return requestJson<StorageMoveResponse>('/api/settings/storage-path', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ new_dir: newDir, confirm_move: confirmMove }),
+  })
+}
+
+export async function fetchEntityProfileAtChapter(
+  storyId: string,
+  entityId: string,
+  atChapter: number,
+): Promise<ChapterEntityProfileResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeEntityId = encodeURIComponent(entityId)
+  return requestJson<ChapterEntityProfileResponse>(
+    `/api/stories/${safeStoryId}/entities/${safeEntityId}/profile?at_chapter=${encodeURIComponent(String(atChapter))}`,
+  )
+}
+
+export interface ImportBatchItem {
+  id: string
+  story_id: string
+  batch_kind: string
+  actor: string
+  source_chapter_range: string
+  item_count: number
+  status: string
+  created_at: string
+  rolled_back_at: string
+}
+
+export interface ImportBatchListResponse {
+  story_id: string
+  batches: ImportBatchItem[]
+}
+
+export interface ImportBatchRollbackResponse {
+  batch_id: string
+  status: string
+  reverted_count: number
+}
+
+export async function fetchImportBatches(storyId: string): Promise<ImportBatchListResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ImportBatchListResponse>(`/api/stories/${safeStoryId}/import-batches`)
+}
+
+export async function rollbackImportBatch(
+  storyId: string,
+  batchId: string,
+): Promise<ImportBatchRollbackResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeBatchId = assertSafeIdentifier(batchId, 'lô nhập')
+  return requestJson<ImportBatchRollbackResponse>(
+    `/api/stories/${safeStoryId}/import-batches/${safeBatchId}/rollback`,
+    { method: 'POST' },
+  )
+}
+
+export async function mergeCharacterAlias(
+  storyId: string,
+  aliasName: string,
+  targetCharacterId: string,
+): Promise<{ target_character_id: string; target_name: string; merged_alias: string }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ target_character_id: string; target_name: string; merged_alias: string }>(
+    `/api/stories/${safeStoryId}/characters/merge-alias`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alias_name: aliasName, target_character_id: targetCharacterId }),
+    },
+  )
+}
+
+export interface CharacterCandidateItem {
+  id: string
+  story_id: string
+  candidate_name: string
+  chapter_number: number
+  paragraph_id?: string | null
+  quote_text: string
+  status: string
+}
+
+export interface StoryTimelineEventItem {
+  id: string
+  chapter_number: number
+  story_day: number
+  time_label: string
+  character_name: string
+  location_name: string
+  is_flashback: boolean
+  computed_age?: number | null
+  quote_text: string
+}
+
+export interface StoryTimelineCheckResponse {
+  story_id: string
+  main_events: StoryTimelineEventItem[]
+  flashback_events: StoryTimelineEventItem[]
+  time_alerts: string[]
+}
+
+export interface RuleBenchmarkResponse {
+  story_id: string
+  expected_contradictions: number
+  detected_open: number
+  detected_dismissed: number
+  recall_rate: number
+}
+
+export interface RippleImpactResponse {
+  fact_id: string
+  affected_chapters: number[]
+  affected_clues: string[]
+  affected_characters: string[]
+  affected_fact_ids: string[]
+}
+
+export async function fetchCharacterCandidates(storyId: string): Promise<CharacterCandidateItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterCandidateItem[]>(`/api/stories/${safeStoryId}/character-candidates`)
+}
+
+export async function scanCharacterCandidates(storyId: string): Promise<CharacterCandidateItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterCandidateItem[]>(`/api/stories/${safeStoryId}/character-candidates/scan`, {
+    method: 'POST',
+  })
+}
+
+export async function resolveCharacterCandidate(
+  storyId: string,
+  candidateId: string,
+  decision: 'confirm' | 'merge' | 'ignore',
+  targetCharacterId?: string,
+): Promise<CharacterCandidateItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCandId = assertSafeIdentifier(candidateId, 'ứng viên')
+  return requestJson<CharacterCandidateItem>(
+    `/api/stories/${safeStoryId}/character-candidates/${safeCandId}/resolve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, target_character_id: targetCharacterId ?? null }),
+    },
+  )
+}
+
+export interface ThreadEntryItem {
+  id: string
+  thread_id: string
+  chapter_number: number
+  summary: string
+  fact_id?: string | null
+}
+
+export interface StoryThreadItem {
+  id: string
+  name: string
+  color: string
+  is_cold: boolean
+  cold_gap: number
+  entries: ThreadEntryItem[]
+}
+
+export interface PlotGridResponse {
+  story_id: string
+  chapters: ChapterSummaryItem[]
+  threads: StoryThreadItem[]
+}
+
+export interface QuickNoteItem {
+  id: string
+  story_id: string
+  chapter_id?: string | null
+  paragraph_id?: string | null
+  chapter_number?: number | null
+  content: string
+  created_at: string
+}
+
+export interface ChapterSummaryCardResponse {
+  chapter_id: string
+  chapter_number: number
+  title: string
+  summary_lines: string[]
+}
+
+export interface StoryHealthDashboardResponse {
+  story_id: string
+  latest_chapter: number
+  overdue_clues: ClueItem[]
+  absent_main_characters: Array<{
+    character_id: string
+    primary_name: string
+    last_chapter: number | null
+    gap_chapters: number
+  }>
+  cold_threads: Array<{
+    thread_id: string
+    name: string
+    last_chapter: number | null
+    gap_chapters: number
+  }>
+  pending_review_count: number
+  open_contradictions_count: number
+}
+
+export async function updateClueDueChapter(
+  storyId: string,
+  clueId: string,
+  dueChapter: number | null,
+  postponeReason: string,
+): Promise<ClueItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeClueId = assertSafeIdentifier(clueId, 'manh mối')
+  return requestJson<ClueItem>(`/api/stories/${safeStoryId}/clues/${safeClueId}/due`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ due_chapter: dueChapter, postpone_reason: postponeReason }),
+  })
+}
+
+export async function fetchPlotGrid(storyId: string): Promise<PlotGridResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<PlotGridResponse>(`/api/stories/${safeStoryId}/plot-grid`)
+}
+
+export async function createStoryThread(storyId: string, name: string, color: string): Promise<StoryThreadItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryThreadItem>(`/api/stories/${safeStoryId}/threads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, color }),
+  })
+}
+
+export async function addThreadEntry(
+  storyId: string,
+  threadId: string,
+  chapterNumber: number,
+  summary: string,
+): Promise<ThreadEntryItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeThreadId = assertSafeIdentifier(threadId, 'tuyến truyện')
+  return requestJson<ThreadEntryItem>(`/api/stories/${safeStoryId}/threads/${safeThreadId}/entries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chapter_number: chapterNumber, summary }),
+  })
+}
+
+export async function fetchChapterSummaryCard(
+  storyId: string,
+  chapterId: string,
+): Promise<ChapterSummaryCardResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeChapId = assertSafeIdentifier(chapterId, 'chương')
+  return requestJson<ChapterSummaryCardResponse>(
+    `/api/stories/${safeStoryId}/chapters/${safeChapId}/summary-card`,
+  )
+}
+
+export async function fetchQuickNotes(storyId: string): Promise<QuickNoteItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<QuickNoteItem[]>(`/api/stories/${safeStoryId}/quick-notes`)
+}
+
+export async function createQuickNote(
+  storyId: string,
+  content: string,
+  chapterId?: string | null,
+): Promise<QuickNoteItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<QuickNoteItem>(`/api/stories/${safeStoryId}/quick-notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content, chapter_id: chapterId ?? null }),
+  })
+}
+
+export async function deleteQuickNote(storyId: string, noteId: string): Promise<void> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeNoteId = assertSafeIdentifier(noteId, 'ghi chú')
+  await requestJson<{ deleted: boolean }>(`/api/stories/${safeStoryId}/quick-notes/${safeNoteId}`, {
+    method: 'DELETE',
+  })
+}
+
+export interface SeriesBookSummary {
+  id: string
+  title: string
+  author: string
+  book_order: number
+}
+
+export interface SeriesItem {
+  id: string
+  title: string
+  description: string
+  books: SeriesBookSummary[]
+}
+
+export interface SeriesEntityStateItem {
+  id: string
+  series_entity_id: string
+  story_id: string
+  story_title: string
+  book_order: number
+  status_label: string
+  notes: string
+}
+
+export interface SeriesEntityItem {
+  id: string
+  series_id: string
+  canonical_name: string
+  entity_type: string
+  shared_summary: string
+  states: SeriesEntityStateItem[]
+}
+
+export interface SeriesHandbookResponse {
+  series: { id: string; title: string; description: string }
+  books: SeriesBookSummary[]
+  scoped_story_id: string
+  entities: SeriesEntityItem[]
+}
+
+export interface GenreTemplateItem {
+  key: string
+  label: string
+  field_count: number
+}
+
+export interface CustomFieldDefinition {
+  id: string
+  story_id: string
+  target_type: string
+  field_key: string
+  field_label: string
+  field_type: string
+  options: string[]
+  template_name: string
+}
+
+export interface CustomFieldValue {
+  id: string
+  definition_id: string
+  target_type: string
+  target_id: string
+  value_text: string
+}
+
+export interface CustomFieldsResponse {
+  definitions: CustomFieldDefinition[]
+  values: CustomFieldValue[]
+}
+
+export interface FamilyFactionNode {
+  id: string
+  name: string
+  kind: string
+  faction: string
+  life_status: string
+}
+
+export interface FamilyFactionEdge {
+  id: string
+  source_id: string
+  target_id: string
+  category: string
+  label: string
+  evidence_quote: string
+  origin: string
+}
+
+export interface FamilyFactionGraphResponse {
+  nodes: FamilyFactionNode[]
+  edges: FamilyFactionEdge[]
+  factions: Array<{ name: string; member_ids: string[] }>
+}
+
+export interface CalendarEventItem {
+  id: string
+  story_id: string
+  title: string
+  event_type: string
+  month_index: number
+  day_of_month: number
+  year_number: number
+  character_id: string
+  notes: string
+  recurring: number
+}
+
+export interface WorldCalendarResponse {
+  story_id: string
+  era_name: string
+  months: string[]
+  days_per_month: number
+  seasons: string[]
+  moon_cycle_days: number
+  moon_phase_names: string[]
+  selected_date: {
+    year_number: number
+    month_index: number
+    day_of_month: number
+    season: string
+    moon: { day_in_cycle: number; cycle_days: number; phase_name: string }
+  }
+  events: CalendarEventItem[]
+}
+
+export async function fetchSeriesList(): Promise<{ items: SeriesItem[] }> {
+  return requestJson<{ items: SeriesItem[] }>('/api/series')
+}
+
+export async function createSeries(title: string, description: string): Promise<SeriesItem> {
+  return requestJson<SeriesItem>('/api/series', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, description }),
+  })
+}
+
+export async function attachBookToSeries(
+  seriesId: string,
+  storyId: string,
+  bookOrder: number,
+): Promise<{ series_id: string; story_id: string; book_order: number }> {
+  const safeSeriesId = assertSafeIdentifier(seriesId, 'bộ truyện')
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson(`/api/series/${safeSeriesId}/books/${safeStoryId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ book_order: Math.max(1, Math.trunc(bookOrder)) }),
+  })
+}
+
+export async function fetchSeriesHandbook(
+  seriesId: string,
+  storyId?: string,
+): Promise<SeriesHandbookResponse> {
+  const safeSeriesId = assertSafeIdentifier(seriesId, 'bộ truyện')
+  const query = storyId ? `?story_id=${encodeURIComponent(storyId)}` : ''
+  return requestJson<SeriesHandbookResponse>(`/api/series/${safeSeriesId}/handbook${query}`)
+}
+
+export async function createSeriesEntity(
+  seriesId: string,
+  canonicalName: string,
+  entityType: string,
+  sharedSummary: string,
+): Promise<SeriesEntityItem> {
+  const safeSeriesId = assertSafeIdentifier(seriesId, 'bộ truyện')
+  return requestJson<SeriesEntityItem>(`/api/series/${safeSeriesId}/entities`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ canonical_name: canonicalName, entity_type: entityType, shared_summary: sharedSummary }),
+  })
+}
+
+export async function upsertSeriesEntityState(
+  seriesId: string,
+  entityId: string,
+  storyId: string,
+  statusLabel: string,
+  notes: string,
+): Promise<SeriesEntityStateItem> {
+  const safeSeriesId = assertSafeIdentifier(seriesId, 'bộ truyện')
+  const safeEntityId = assertSafeIdentifier(entityId, 'thực thể')
+  return requestJson<SeriesEntityStateItem>(`/api/series/${safeSeriesId}/entities/${safeEntityId}/state`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ story_id: storyId, status_label: statusLabel, notes }),
+  })
+}
+
+export async function fetchGenreTemplates(storyId: string): Promise<{ items: GenreTemplateItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ items: GenreTemplateItem[] }>(`/api/stories/${safeStoryId}/custom-fields/templates`)
+}
+
+export async function applyGenreTemplate(storyId: string, templateKey: string): Promise<{ count: number }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ count: number }>(`/api/stories/${safeStoryId}/custom-fields/apply-template`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ template_key: templateKey }),
+  })
+}
+
+export async function fetchCustomFields(storyId: string): Promise<CustomFieldsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CustomFieldsResponse>(`/api/stories/${safeStoryId}/custom-fields`)
+}
+
+export async function createCustomField(
+  storyId: string,
+  targetType: string,
+  fieldLabel: string,
+  fieldType: string,
+): Promise<CustomFieldDefinition> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CustomFieldDefinition>(`/api/stories/${safeStoryId}/custom-fields`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target_type: targetType, field_label: fieldLabel, field_type: fieldType }),
+  })
+}
+
+export async function deleteCustomField(storyId: string, fieldId: string): Promise<{ deleted: boolean }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFieldId = assertSafeIdentifier(fieldId, 'trường')
+  return requestJson<{ deleted: boolean }>(`/api/stories/${safeStoryId}/custom-fields/${safeFieldId}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function fetchStoryHealthDashboard(storyId: string): Promise<StoryHealthDashboardResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryHealthDashboardResponse>(`/api/stories/${safeStoryId}/health-dashboard`)
+}
+
+export async function fetchStoryTimelineEvents(storyId: string): Promise<StoryTimelineCheckResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryTimelineCheckResponse>(`/api/stories/${safeStoryId}/timeline-events`)
+}
+
+export async function addStoryTimelineEvent(
+  storyId: string,
+  payload: {
+    chapter_number: number
+    story_day: number
+    time_label: string
+    character_name: string
+    location_name: string
+    is_flashback: boolean
+    birth_day: number | null
+    quote_text: string
+  },
+): Promise<StoryTimelineEventItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryTimelineEventItem>(`/api/stories/${safeStoryId}/timeline-events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function setCustomFieldValue(
+  storyId: string,
+  definitionId: string,
+  targetType: string,
+  targetId: string,
+  valueText: string,
+): Promise<CustomFieldValue> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CustomFieldValue>(`/api/stories/${safeStoryId}/custom-fields/values`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      definition_id: definitionId,
+      target_type: targetType,
+      target_id: targetId,
+      value_text: valueText,
+    }),
+  })
+}
+
+export interface AgentTokenItem {
+  id: string
+  story_id: string
+  agent_name: string
+  token_prefix: string
+  can_read: number
+  can_write: number
+  revoked: number
+  created_at: string
+  last_used_at: string
+  raw_token?: string
+}
+
+export interface AgentAuditLogItem {
+  id: string
+  story_id: string
+  agent_name: string
+  token_id: string
+  action: string
+  resource_type: string
+  resource_id: string
+  status: string
+  summary: string
+  created_at: string
+}
+
+export interface WritingLogItem {
+  id: string
+  story_id: string
+  log_date: string
+  words_written: number
+  note: string
+}
+
+export interface WritingGoalsResponse {
+  story_id: string
+  daily_word_target: number
+  arc_word_target: number
+  today_words: number
+  daily_progress_pct: number
+  current_streak: number
+  total_story_words: number
+  arc_progress_pct: number
+  recent_logs: WritingLogItem[]
+}
+
+export async function fetchAgentTokens(storyId: string): Promise<{ items: AgentTokenItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ items: AgentTokenItem[] }>(`/api/stories/${safeStoryId}/agent-tokens`)
+}
+
+export async function createAgentToken(
+  storyId: string,
+  agentName: string,
+  canRead: boolean,
+  canWrite: boolean,
+): Promise<AgentTokenItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<AgentTokenItem>(`/api/stories/${safeStoryId}/agent-tokens`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agent_name: agentName, can_read: canRead, can_write: canWrite }),
+  })
+}
+
+export async function revokeAgentToken(storyId: string, tokenId: string): Promise<{ revoked: boolean }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeTokenId = assertSafeIdentifier(tokenId, 'mã')
+  return requestJson<{ revoked: boolean }>(`/api/stories/${safeStoryId}/agent-tokens/${safeTokenId}/revoke`, {
+    method: 'POST',
+  })
+}
+
+export async function fetchAgentLogs(storyId: string): Promise<{ items: AgentAuditLogItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ items: AgentAuditLogItem[] }>(`/api/stories/${safeStoryId}/agent-logs`)
+}
+
+export async function fetchWritingGoals(storyId: string): Promise<WritingGoalsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WritingGoalsResponse>(`/api/stories/${safeStoryId}/writing-goals`)
+}
+
+export async function updateWritingGoals(
+  storyId: string,
+  dailyWordTarget: number,
+  arcWordTarget: number,
+): Promise<WritingGoalsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WritingGoalsResponse>(`/api/stories/${safeStoryId}/writing-goals`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      daily_word_target: Math.max(100, Math.trunc(dailyWordTarget)),
+      arc_word_target: Math.max(500, Math.trunc(arcWordTarget)),
+    }),
+  })
+}
+
+export async function fetchFamilyFactionGraph(
+  storyId: string,
+  category?: string,
+): Promise<FamilyFactionGraphResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const query = category ? `?category=${encodeURIComponent(category)}` : ''
+  return requestJson<FamilyFactionGraphResponse>(`/api/stories/${safeStoryId}/family-faction-graph${query}`)
+}
+
+export async function createRelationshipEdge(
+  storyId: string,
+  sourceId: string,
+  targetId: string,
+  relationCategory: string,
+  relationLabel: string,
+  evidenceQuote: string,
+): Promise<FamilyFactionEdge> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<FamilyFactionEdge>(`/api/stories/${safeStoryId}/relationships`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      source_id: sourceId,
+      target_id: targetId,
+      relation_category: relationCategory,
+      relation_label: relationLabel,
+      evidence_quote: evidenceQuote,
+    }),
+  })
+}
+
+export async function fetchWorldCalendar(
+  storyId: string,
+  yearNumber = 1,
+  monthIndex = 1,
+  dayOfMonth = 1,
+): Promise<WorldCalendarResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const y = Math.max(1, Math.trunc(yearNumber))
+  const m = Math.max(1, Math.trunc(monthIndex))
+  const d = Math.max(1, Math.trunc(dayOfMonth))
+  return requestJson<WorldCalendarResponse>(
+    `/api/stories/${safeStoryId}/calendar?year_number=${y}&month_index=${m}&day_of_month=${d}`,
+  )
+}
+
+export async function updateWorldCalendar(
+  storyId: string,
+  payload: {
+    era_name: string
+    months: string[]
+    days_per_month: number
+    seasons: string[]
+    moon_cycle_days: number
+    moon_phase_names: string[]
+  },
+): Promise<WorldCalendarResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WorldCalendarResponse>(`/api/stories/${safeStoryId}/calendar`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function createCalendarEvent(
+  storyId: string,
+  payload: {
+    title: string
+    event_type: string
+    month_index: number
+    day_of_month: number
+    year_number: number
+    notes: string
+    recurring: boolean
+  },
+): Promise<CalendarEventItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CalendarEventItem>(`/api/stories/${safeStoryId}/calendar/events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function seedFlawedBenchmark(): Promise<RuleBenchmarkResponse> {
+  return requestJson<RuleBenchmarkResponse>('/api/stories/seed-flawed-benchmark', {
+    method: 'POST',
+  })
+}
+
+export async function fetchFactRippleImpact(storyId: string, factId: string): Promise<RippleImpactResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<RippleImpactResponse>(`/api/stories/${safeStoryId}/facts/${safeFactId}/ripple-impact`)
+}
+
+export interface StorySnapshotItem {
+  id: string
+  story_id: string
+  label: string
+  created_at: string
+}
+
+export interface StorySnapshotDiffResponse {
+  snapshot_id: string
+  chapters_added: number[]
+  chapters_removed: number[]
+  chapters_changed: number[]
+  facts_diff_count: number
+  clues_diff_count: number
+}
+
+export interface StorySnapshotRollbackResponse {
+  snapshot_id: string
+  restored_chapters: number
+  restored_facts: number
+  restored_clues: number
+}
+
+export function getStoryExportUrl(storyId: string, format: 'md' | 'docx'): string {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFormat = format === 'docx' ? 'docx' : 'md'
+  return buildApiUrl(`/api/stories/${safeStoryId}/export?format=${safeFormat}`)
+}
+
+export async function fetchStorySnapshots(storyId: string): Promise<StorySnapshotItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StorySnapshotItem[]>(`/api/stories/${safeStoryId}/snapshots`)
+}
+
+export async function createStorySnapshot(storyId: string, label: string): Promise<StorySnapshotItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StorySnapshotItem>(`/api/stories/${safeStoryId}/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label }),
+  })
+}
+
+export async function diffStorySnapshot(
+  storyId: string,
+  snapshotId: string,
+): Promise<StorySnapshotDiffResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeSnapId = assertSafeIdentifier(snapshotId, 'phiên bản')
+  return requestJson<StorySnapshotDiffResponse>(`/api/stories/${safeStoryId}/snapshots/${safeSnapId}/diff`)
+}
+
+export async function rollbackStorySnapshot(
+  storyId: string,
+  snapshotId: string,
+): Promise<StorySnapshotRollbackResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeSnapId = assertSafeIdentifier(snapshotId, 'phiên bản')
+  return requestJson<StorySnapshotRollbackResponse>(
+    `/api/stories/${safeStoryId}/snapshots/${safeSnapId}/rollback`,
+    { method: 'POST' },
+  )
+}
+
+export async function deleteCalendarEvent(storyId: string, eventId: string): Promise<{ deleted: boolean }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeEventId = assertSafeIdentifier(eventId, 'sự kiện')
+  return requestJson<{ deleted: boolean }>(`/api/stories/${safeStoryId}/calendar/events/${safeEventId}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function logWritingSession(
+  storyId: string,
+  wordsWritten: number,
+  note: string,
+): Promise<WritingGoalsResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<WritingGoalsResponse>(`/api/stories/${safeStoryId}/writing-goals/logs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      words_written: Math.max(0, Math.trunc(wordsWritten)),
+      note,
+    }),
+  })
 }

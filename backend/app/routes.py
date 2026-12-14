@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hmac
+import html
 import json
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import ValidationError
 
 from app.auth import (
@@ -25,9 +26,82 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.backup import create_backup, export_story_facts_json
+from app.consistency_p1b import (
+    add_story_timeline_event,
+    check_story_timeline_events,
+    create_character_candidate,
+    delete_fact_with_ripple,
+    get_fact_ripple_impact,
+    list_character_candidates,
+    resolve_character_candidate,
+    scan_character_candidates,
+    seed_flawed_benchmark_story,
+)
+from app.dropbox_backup import (
+    build_dropbox_auth_url,
+    disconnect_dropbox,
+    exchange_dropbox_code,
+    get_dropbox_status,
+    list_dropbox_backups,
+    restore_dropbox_backup_to_test_dir,
+    run_dropbox_backup,
+    update_dropbox_schedule,
+)
+from app.export_and_versions import (
+    create_story_snapshot,
+    diff_story_snapshot,
+    export_story_bundle,
+    list_story_snapshots,
+    rollback_story_snapshot,
+)
+from app.story_health import (
+    add_thread_entry,
+    create_quick_note,
+    create_story_thread,
+    delete_quick_note,
+    get_chapter_summary_card,
+    get_plot_grid,
+    get_story_health_dashboard,
+    list_quick_notes,
+    update_clue_due_chapter,
+)
+from app.system_settings import get_system_settings, move_storage_directory, update_system_settings
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
+from app.worldbuilding import (
+    apply_genre_template,
+    attach_book_to_series,
+    build_family_faction_graph,
+    create_calendar_event,
+    create_custom_field,
+    create_relationship,
+    create_series,
+    create_series_entity,
+    delete_calendar_event,
+    delete_custom_field,
+    delete_relationship,
+    get_series_handbook,
+    get_world_calendar,
+    list_custom_fields,
+    list_genre_templates,
+    list_series,
+    set_custom_field_value,
+    update_world_calendar,
+    upsert_series_entity_state,
+)
+from app.gateway_and_goals import (
+    create_agent_token,
+    gateway_read_snapshot,
+    gateway_write_note,
+    get_writing_goals,
+    list_agent_logs,
+    list_agent_tokens,
+    log_writing_session,
+    revoke_agent_token,
+    update_writing_goals,
+    verify_agent_access,
+)
 from app.timeline import (
     create_arc,
     create_character_location,
@@ -51,17 +125,26 @@ from app.repositories import (
     create_character,
     create_clue,
     get_chapter_detail,
+    get_chapter_queue_status,
     get_character_detail,
+    get_entity_profile_at_chapter,
     get_forgotten_clues,
     get_story_overview,
     import_chapters,
     import_facts,
     list_chapters,
     list_characters,
+    list_foreshadowing_gaps,
+    list_import_batches,
+    merge_character_alias,
+    rollback_import_batch,
+    update_fact_inline,
+    update_fact_knowledge_layers,
     list_clues,
     list_review_queue,
     list_stories,
     resolve_clue,
+    resume_chapter_queue,
     retry_chapter,
     review_fact,
     search_story_paragraphs,
@@ -90,14 +173,29 @@ from app.schemas import (
     StoryArcItem,
     TimelineQueryRequest,
     TimelineResponse,
+    CandidateCreateRequest,
+    CandidateResolveRequest,
     ChapterDetailResponse,
+    ChapterEntityProfileResponse,
     ChapterImportResponse,
     ChapterListResponse,
     ChapterPreviewItem,
     ChapterPreviewResponse,
+    ChapterQueueStatusResponse,
+    ChapterSummaryCardResponse,
     ChapterSummaryItem,
     ChapterTreeResponse,
+    CharacterCandidateItem,
+    DropboxAuthUrlResponse,
+    DropboxBackupItem,
+    DropboxExchangeRequest,
+    DropboxRestoreTestRequest,
+    DropboxRestoreTestResponse,
+    DropboxRunResponse,
+    DropboxScheduleRequest,
+    DropboxStatusResponse,
     ClueCreateRequest,
+    ClueDueUpdateRequest,
     ClueItem,
     ClueListResponse,
     ClueResolveRequest,
@@ -108,22 +206,63 @@ from app.schemas import (
     EmbeddingStatusResponse,
     FactImportRequest,
     FactImportResponse,
+    FactInlineUpdateRequest,
     FactItem,
+    FactKnowledgeLayersUpdateRequest,
     FactListResponse,
     FactReviewRequest,
     ForgottenCluesResponse,
+    ForeshadowingGapResponse,
     HealthResponse,
+    ImportBatchListResponse,
+    ImportBatchRollbackResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
+    MergeCharacterAliasRequest,
+    PlotGridResponse,
     QaAnswerResponse,
     QaRequest,
     QaSuggestionsResponse,
+    QuickNoteCreateRequest,
+    QuickNoteItem,
+    RippleImpactResponse,
+    RuleBenchmarkResponse,
     SearchResponse,
     SemanticSearchResponse,
+    StoryHealthDashboardResponse,
     StoryListResponse,
     StoryOverview,
+    StorageMoveRequest,
+    StorageMoveResponse,
+    StorySnapshotCreateRequest,
+    StorySnapshotDiffResponse,
+    StorySnapshotItem,
+    StorySnapshotRollbackResponse,
+    StoryThreadCreateRequest,
+    StoryThreadItem,
+    StoryTimelineCheckResponse,
+    StoryTimelineEventCreateRequest,
+    StoryTimelineEventItem,
     SuspectChapterItem,
+    SystemSettingsResponse,
+    SystemSettingsUpdateRequest,
+    ThreadEntryCreateRequest,
+    ThreadEntryItem,
     VectorIndexResponse,
+    CalendarEventCreateRequest,
+    CustomFieldCreateRequest,
+    CustomFieldTemplateApplyRequest,
+    CustomFieldValueRequest,
+    RelationshipCreateRequest,
+    SeriesAttachBookRequest,
+    SeriesCreateRequest,
+    SeriesEntityCreateRequest,
+    SeriesEntityStateRequest,
+    WorldCalendarUpdateRequest,
+    AgentGatewayNoteRequest,
+    AgentTokenCreateRequest,
+    WritingGoalsUpdateRequest,
+    WritingLogCreateRequest,
 )
 from app.text_processing import (
     detect_suspect_chapters,
@@ -278,13 +417,40 @@ async def import_story_chapters(
     story_id: str,
     request: Request,
     files: list[UploadFile] = File(...),
+    only_first_5: bool = Query(default=False),
 ) -> ChapterImportResponse:
     parsed = await _read_uploaded_chapters(files)
     conn = get_connection(request.app.state.db_path)
     try:
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
-        return import_chapters(conn, story_id, parsed)
+        return import_chapters(conn, story_id, parsed, only_first_5=only_first_5)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/chapters/queue-status", response_model=ChapterQueueStatusResponse)
+def read_story_chapter_queue_status(story_id: str, request: Request) -> ChapterQueueStatusResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return get_chapter_queue_status(conn, story_id)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/chapters/resume-queue", response_model=ChapterImportResponse)
+def post_resume_chapter_queue(
+    story_id: str,
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=300),
+) -> ChapterImportResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return resume_chapter_queue(conn, story_id, limit=limit)
     finally:
         conn.close()
 
@@ -309,6 +475,23 @@ def read_story_chapter(story_id: str, chapter_id: str, request: Request) -> Chap
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy chương trong truyện đang chọn.")
         return detail
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/entities/{entity_id}/profile", response_model=ChapterEntityProfileResponse)
+def read_story_entity_profile(
+    story_id: str,
+    entity_id: str,
+    request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
+) -> ChapterEntityProfileResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        profile = get_entity_profile_at_chapter(conn, story_id, entity_id, at_chapter=at_chapter)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thực thể trong truyện đang chọn.")
+        return profile
     finally:
         conn.close()
 
@@ -379,10 +562,11 @@ def read_story_character(
     story_id: str,
     character_id: str,
     request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
 ) -> CharacterDetailResponse:
     conn = get_connection(request.app.state.db_path)
     try:
-        detail = get_character_detail(conn, story_id, character_id)
+        detail = get_character_detail(conn, story_id, character_id, at_chapter=at_chapter)
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
         return detail
@@ -701,11 +885,95 @@ def review_story_fact(
         conn.close()
 
 
-@router.get("/stories/{story_id}/network", response_model=CharacterNetworkResponse)
-def get_story_character_network(story_id: str, request: Request) -> CharacterNetworkResponse:
+@router.put("/stories/{story_id}/facts/{fact_id}", response_model=FactItem)
+def put_story_fact_inline(
+    story_id: str,
+    fact_id: str,
+    payload: FactInlineUpdateRequest,
+    request: Request,
+) -> FactItem:
     conn = get_connection(request.app.state.db_path)
     try:
-        return analyze_character_network(conn, story_id)
+        updated = update_fact_inline(
+            conn,
+            story_id,
+            fact_id,
+            subject=payload.subject,
+            relation=payload.relation,
+            object_name=payload.object,
+            certainty=payload.certainty,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/characters/merge-alias")
+def post_merge_character_alias(
+    story_id: str,
+    payload: MergeCharacterAliasRequest,
+    request: Request,
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = merge_character_alias(conn, story_id, payload.alias_name, payload.target_character_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật đích trong truyện đang chọn.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}/layers", response_model=FactItem)
+def put_story_fact_layers(
+    story_id: str,
+    fact_id: str,
+    payload: FactKnowledgeLayersUpdateRequest,
+    request: Request,
+) -> FactItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_fact_knowledge_layers(
+            conn,
+            story_id,
+            fact_id,
+            world_truth=payload.world_truth,
+            character_knowledge_note=payload.character_knowledge_note,
+            reader_seen_note=payload.reader_seen_note,
+            reader_seen_chapter=payload.reader_seen_chapter,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/foreshadowing-gaps", response_model=ForeshadowingGapResponse)
+def get_story_foreshadowing_gaps(story_id: str, request: Request) -> ForeshadowingGapResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        items = list_foreshadowing_gaps(conn, story_id)
+        return ForeshadowingGapResponse(story_id=story_id, total_gaps=len(items), items=items)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/network", response_model=CharacterNetworkResponse)
+def get_story_character_network(
+    story_id: str,
+    request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
+) -> CharacterNetworkResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return analyze_character_network(conn, story_id, at_chapter=at_chapter)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
@@ -727,6 +995,499 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.get("/backup/dropbox/status", response_model=DropboxStatusResponse)
+def read_dropbox_status(request: Request) -> DropboxStatusResponse:
+    return DropboxStatusResponse(**get_dropbox_status(request.app.state.db_path))
+
+
+@router.get("/backup/dropbox/auth-url", response_model=DropboxAuthUrlResponse)
+def read_dropbox_auth_url(request: Request, redirect_uri: str | None = Query(default=None)) -> DropboxAuthUrlResponse:
+    try:
+        resolved_redirect = redirect_uri
+        if resolved_redirect is None:
+            resolved_redirect = str(request.url_for("dropbox_oauth_callback"))
+        return DropboxAuthUrlResponse(**build_dropbox_auth_url(redirect_uri=resolved_redirect))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/settings", response_model=SystemSettingsResponse)
+def read_system_settings(request: Request) -> SystemSettingsResponse:
+    return SystemSettingsResponse(**get_system_settings(request.app))
+
+
+@router.put("/settings", response_model=SystemSettingsResponse)
+def save_system_settings(payload: SystemSettingsUpdateRequest, request: Request) -> SystemSettingsResponse:
+    try:
+        updated = update_system_settings(
+            request.app,
+            server_port=payload.server_port,
+            tunnel_url=payload.tunnel_url,
+            local_backup_interval_minutes=payload.local_backup_interval_minutes,
+            default_clue_threshold=payload.default_clue_threshold,
+            autostart_enabled=payload.autostart_enabled,
+        )
+        return SystemSettingsResponse(**updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@public_router.get("/backup/dropbox/callback", name="dropbox_oauth_callback", response_class=HTMLResponse)
+def dropbox_oauth_callback(
+    request: Request,
+    code: str = Query(default=""),
+    state: str = Query(default=""),
+    error: str = Query(default=""),
+) -> HTMLResponse:
+    if error:
+        safe_err = html.escape(error)
+        return HTMLResponse(
+            f"<html><body><h3>Kết nối Dropbox bị hủy: {safe_err}</h3>"
+            "<p>Bạn có thể đóng cửa sổ này.</p></body></html>",
+            status_code=400,
+        )
+    if not code or not state:
+        return HTMLResponse(
+            "<html><body><h3>Thiếu mã xác thực Dropbox.</h3></body></html>",
+            status_code=400,
+        )
+    try:
+        exchange_dropbox_code(request.app.state.db_path, code=code, state=state)
+    except (ValueError, RuntimeError) as exc:
+        safe_msg = html.escape(str(exc))
+        return HTMLResponse(
+            f"<html><body><h3>Không kết nối được Dropbox: {safe_msg}</h3></body></html>",
+            status_code=400,
+        )
+    return HTMLResponse(
+        "<html><body><h3>Đã kết nối Dropbox thành công!</h3>"
+        "<p>Bạn có thể đóng cửa sổ này và quay lại Smart Story Bible.</p>"
+        "<script>if (window.opener) { window.opener.postMessage({ type: 'ssb-dropbox-connected' }, '*'); window.close(); }</script>"
+        "</body></html>"
+    )
+
+
+@router.post("/backup/dropbox/exchange", response_model=DropboxStatusResponse)
+def post_dropbox_exchange(payload: DropboxExchangeRequest, request: Request) -> DropboxStatusResponse:
+    try:
+        return DropboxStatusResponse(**exchange_dropbox_code(request.app.state.db_path, payload.code, payload.state))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup/dropbox/disconnect", response_model=DropboxStatusResponse)
+def post_dropbox_disconnect(request: Request) -> DropboxStatusResponse:
+    return DropboxStatusResponse(**disconnect_dropbox(request.app.state.db_path))
+
+
+@router.post("/backup/dropbox/run", response_model=DropboxRunResponse)
+def post_dropbox_run(request: Request) -> DropboxRunResponse:
+    try:
+        return DropboxRunResponse(**run_dropbox_backup(request.app.state.db_path))
+    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/backup/dropbox/list", response_model=list[DropboxBackupItem])
+def get_dropbox_backup_list(request: Request) -> list[DropboxBackupItem]:
+    try:
+        return [DropboxBackupItem(**item) for item in list_dropbox_backups(request.app.state.db_path)]
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup/dropbox/restore-test", response_model=DropboxRestoreTestResponse)
+def post_dropbox_restore_test(payload: DropboxRestoreTestRequest, request: Request) -> DropboxRestoreTestResponse:
+    try:
+        return DropboxRestoreTestResponse(
+            **restore_dropbox_backup_to_test_dir(request.app.state.db_path, payload.dropbox_path)
+        )
+    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup/dropbox/schedule", response_model=DropboxStatusResponse)
+def post_dropbox_schedule(payload: DropboxScheduleRequest, request: Request) -> DropboxStatusResponse:
+    try:
+        return DropboxStatusResponse(**update_dropbox_schedule(request.app.state.db_path, payload.interval_minutes))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/settings/storage-path", response_model=StorageMoveResponse)
+def post_move_storage_path(payload: StorageMoveRequest, request: Request) -> StorageMoveResponse:
+    try:
+        moved = move_storage_directory(request.app, payload.new_dir, confirm_move=payload.confirm_move)
+        return StorageMoveResponse(**moved)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/stories/{story_id}/import-batches", response_model=ImportBatchListResponse)
+def read_story_import_batches(story_id: str, request: Request) -> ImportBatchListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ImportBatchListResponse(story_id=story_id, batches=list_import_batches(conn, story_id))
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/export")
+def download_story_export(
+    story_id: str,
+    request: Request,
+    format: str = Query(default="md", pattern="^(md|docx)$"),
+) -> Response:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        content, media_type, filename = export_story_bundle(conn, story_id, fmt=format)
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/facts/{fact_id}/ripple-impact", response_model=RippleImpactResponse)
+def read_fact_ripple_impact(story_id: str, fact_id: str, request: Request) -> RippleImpactResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = get_fact_ripple_impact(conn, story_id, fact_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return res
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/snapshots", response_model=list[StorySnapshotItem])
+def read_story_snapshots(story_id: str, request: Request) -> list[StorySnapshotItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_story_snapshots(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/snapshots", response_model=StorySnapshotItem)
+def post_story_snapshot(
+    story_id: str,
+    payload: StorySnapshotCreateRequest,
+    request: Request,
+) -> StorySnapshotItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_story_snapshot(conn, story_id, payload.label)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/snapshots/{snapshot_id}/diff", response_model=StorySnapshotDiffResponse)
+def read_story_snapshot_diff(story_id: str, snapshot_id: str, request: Request) -> StorySnapshotDiffResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        diff = diff_story_snapshot(conn, story_id, snapshot_id)
+        if diff is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản đã chụp.")
+        return diff
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/snapshots/{snapshot_id}/rollback", response_model=StorySnapshotRollbackResponse)
+def post_rollback_story_snapshot(
+    story_id: str,
+    snapshot_id: str,
+    request: Request,
+) -> StorySnapshotRollbackResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = rollback_story_snapshot(conn, story_id, snapshot_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản đã chụp.")
+        return res
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/clues/{clue_id}/due", response_model=ClueItem)
+def put_story_clue_due(
+    story_id: str,
+    clue_id: str,
+    payload: ClueDueUpdateRequest,
+    request: Request,
+) -> ClueItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_clue_due_chapter(
+            conn, story_id, clue_id, due_chapter=payload.due_chapter, postpone_reason=payload.postpone_reason
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy manh mối trong truyện đang chọn.")
+        return updated
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/facts/{fact_id}", response_model=RippleImpactResponse)
+def delete_story_fact(story_id: str, fact_id: str, request: Request) -> RippleImpactResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = delete_fact_with_ripple(conn, story_id, fact_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return res
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/plot-grid", response_model=PlotGridResponse)
+def read_story_plot_grid(story_id: str, request: Request) -> PlotGridResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_plot_grid(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/seed-flawed-benchmark", response_model=RuleBenchmarkResponse)
+def post_seed_flawed_benchmark(request: Request) -> RuleBenchmarkResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return seed_flawed_benchmark_story(conn)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/character-candidates", response_model=list[CharacterCandidateItem])
+def read_character_candidates(story_id: str, request: Request) -> list[CharacterCandidateItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_character_candidates(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/import-batches/{batch_id}/rollback", response_model=ImportBatchRollbackResponse)
+def post_rollback_import_batch(story_id: str, batch_id: str, request: Request) -> ImportBatchRollbackResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = rollback_import_batch(conn, story_id, batch_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy lô nhập trong truyện đang chọn.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-candidates", response_model=CharacterCandidateItem)
+def post_character_candidate(
+    story_id: str,
+    payload: CandidateCreateRequest,
+    request: Request,
+) -> CharacterCandidateItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_character_candidate(
+            conn,
+            story_id,
+            candidate_name=payload.candidate_name,
+            chapter_number=payload.chapter_number,
+            paragraph_id=payload.paragraph_id,
+            quote_text=payload.quote_text,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-candidates/scan", response_model=list[CharacterCandidateItem])
+def post_scan_character_candidates(story_id: str, request: Request) -> list[CharacterCandidateItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return scan_character_candidates(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-candidates/{candidate_id}/resolve", response_model=CharacterCandidateItem)
+def post_resolve_character_candidate(
+    story_id: str,
+    candidate_id: str,
+    payload: CandidateResolveRequest,
+    request: Request,
+) -> CharacterCandidateItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = resolve_character_candidate(
+            conn,
+            story_id,
+            candidate_id,
+            decision=payload.decision,
+            target_character_id=payload.target_character_id,
+        )
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ứng viên nhân vật.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/threads", response_model=StoryThreadItem)
+def post_story_thread(story_id: str, payload: StoryThreadCreateRequest, request: Request) -> StoryThreadItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_story_thread(conn, story_id, payload.name, payload.color)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/timeline-events", response_model=StoryTimelineCheckResponse)
+def read_story_timeline_events(story_id: str, request: Request) -> StoryTimelineCheckResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return check_story_timeline_events(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/threads/{thread_id}/entries", response_model=ThreadEntryItem)
+def post_story_thread_entry(
+    story_id: str,
+    thread_id: str,
+    payload: ThreadEntryCreateRequest,
+    request: Request,
+) -> ThreadEntryItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return add_thread_entry(
+            conn, story_id, thread_id, chapter_number=payload.chapter_number, summary=payload.summary, fact_id=payload.fact_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/chapters/{chapter_id}/summary-card", response_model=ChapterSummaryCardResponse)
+def read_chapter_summary_card(story_id: str, chapter_id: str, request: Request) -> ChapterSummaryCardResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        card = get_chapter_summary_card(conn, story_id, chapter_id)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy chương trong truyện đang chọn.")
+        return card
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/quick-notes", response_model=list[QuickNoteItem])
+def read_story_quick_notes(story_id: str, request: Request) -> list[QuickNoteItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_quick_notes(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/quick-notes", response_model=QuickNoteItem)
+def post_story_quick_note(story_id: str, payload: QuickNoteCreateRequest, request: Request) -> QuickNoteItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_quick_note(
+            conn, story_id, content=payload.content, chapter_id=payload.chapter_id, paragraph_id=payload.paragraph_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/quick-notes/{note_id}")
+def delete_story_quick_note(story_id: str, note_id: str, request: Request) -> dict[str, bool]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not delete_quick_note(conn, story_id, note_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/health-dashboard", response_model=StoryHealthDashboardResponse)
+def read_story_health_dashboard(story_id: str, request: Request) -> StoryHealthDashboardResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_story_health_dashboard(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/timeline-events", response_model=StoryTimelineEventItem)
+def post_story_timeline_event(
+    story_id: str,
+    payload: StoryTimelineEventCreateRequest,
+    request: Request,
+) -> StoryTimelineEventItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return add_story_timeline_event(
+            conn,
+            story_id,
+            chapter_number=payload.chapter_number,
+            story_day=payload.story_day,
+            time_label=payload.time_label,
+            character_name=payload.character_name,
+            location_name=payload.location_name,
+            is_flashback=payload.is_flashback,
+            birth_day=payload.birth_day,
+            quote_text=payload.quote_text,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)
@@ -926,6 +1687,460 @@ def read_character_avatar(
         return FileResponse(path)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+# --- P2-A: Series Handbook (#85), Custom Fields (#86), Family/Faction (#87), World Calendar (#88) ---
+
+
+@router.get("/series")
+def get_series_list(request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return {"items": list_series(conn)}
+    finally:
+        conn.close()
+
+
+# --- P2-B: Agent Gateway (#89) & Writing Goals (#90) ---
+
+
+@router.get("/stories/{story_id}/agent-tokens")
+def get_agent_tokens_route(story_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return {"items": list_agent_tokens(conn, story_id)}
+    finally:
+        conn.close()
+
+
+@router.post("/series")
+def post_create_series(payload: SeriesCreateRequest, request: Request):
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Tên bộ truyện không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_series(conn, payload.title, payload.description)
+    finally:
+        conn.close()
+
+
+@router.post("/series/{series_id}/books/{story_id}")
+def post_attach_book_to_series(
+    series_id: str,
+    story_id: str,
+    payload: SeriesAttachBookRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = attach_book_to_series(conn, series_id, story_id, payload.book_order)
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ truyện hoặc tập truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.get("/series/{series_id}/handbook")
+def get_series_handbook_route(
+    series_id: str,
+    request: Request,
+    story_id: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = get_series_handbook(conn, series_id, story_id=story_id)
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.post("/series/{series_id}/entities")
+def post_series_entity(
+    series_id: str,
+    payload: SeriesEntityCreateRequest,
+    request: Request,
+):
+    if not payload.canonical_name.strip():
+        raise HTTPException(status_code=400, detail="Tên thực thể không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = create_series_entity(
+            conn,
+            series_id,
+            payload.canonical_name,
+            payload.entity_type,
+            payload.shared_summary,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bộ truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.put("/series/{series_id}/entities/{entity_id}/state")
+def put_series_entity_state(
+    series_id: str,
+    entity_id: str,
+    payload: SeriesEntityStateRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = upsert_series_entity_state(
+            conn,
+            series_id,
+            entity_id,
+            payload.story_id,
+            payload.status_label,
+            payload.notes,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thực thể hoặc tập truyện.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/custom-fields/templates")
+def get_custom_field_templates_route(story_id: str):
+    _ = story_id
+    return {"items": list_genre_templates()}
+
+
+@router.post("/stories/{story_id}/custom-fields/apply-template")
+def post_apply_custom_field_template(
+    story_id: str,
+    payload: CustomFieldTemplateApplyRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        created = apply_genre_template(conn, story_id, payload.template_key)
+        return {"created": created, "count": len(created)}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/custom-fields")
+def get_custom_fields_route(
+    story_id: str,
+    request: Request,
+    target_type: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_custom_fields(conn, story_id, target_type=target_type)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/custom-fields")
+def post_create_custom_field(
+    story_id: str,
+    payload: CustomFieldCreateRequest,
+    request: Request,
+):
+    if not payload.field_label.strip():
+        raise HTTPException(status_code=400, detail="Tên trường không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_custom_field(
+            conn,
+            story_id,
+            payload.target_type,
+            payload.field_label,
+            payload.field_type,
+            payload.options,
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/agent-tokens")
+def post_create_agent_token(story_id: str, payload: AgentTokenCreateRequest, request: Request):
+    if not payload.agent_name.strip():
+        raise HTTPException(status_code=400, detail="Tên agent không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_agent_token(
+            conn,
+            story_id,
+            payload.agent_name,
+            can_read=payload.can_read,
+            can_write=payload.can_write,
+        )
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/custom-fields/{field_id}")
+def delete_custom_field_route(story_id: str, field_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        deleted = delete_custom_field(conn, story_id, field_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Không tìm thấy trường dữ liệu.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/agent-tokens/{token_id}/revoke")
+def post_revoke_agent_token(story_id: str, token_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not revoke_agent_token(conn, story_id, token_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy mã truy cập agent.")
+        return {"revoked": True}
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/custom-fields/values")
+def put_custom_field_value_route(
+    story_id: str,
+    payload: CustomFieldValueRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        result = set_custom_field_value(
+            conn,
+            story_id,
+            payload.definition_id,
+            payload.target_type,
+            payload.target_id,
+            payload.value_text,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Không tìm thấy định nghĩa trường.")
+        return result
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/family-faction-graph")
+def get_family_faction_graph_route(
+    story_id: str,
+    request: Request,
+    category: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return build_family_faction_graph(conn, story_id, category=category)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/relationships")
+def post_create_relationship(
+    story_id: str,
+    payload: RelationshipCreateRequest,
+    request: Request,
+):
+    if not payload.relation_label.strip():
+        raise HTTPException(status_code=400, detail="Nhãn quan hệ không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_relationship(
+            conn,
+            story_id,
+            payload.source_id,
+            payload.target_id,
+            payload.relation_category,
+            payload.relation_label,
+            payload.evidence_quote,
+        )
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/relationships/{rel_id}")
+def delete_relationship_route(story_id: str, rel_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not delete_relationship(conn, story_id, rel_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy quan hệ.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/calendar")
+def get_world_calendar_route(
+    story_id: str,
+    request: Request,
+    year_number: int = Query(default=1, ge=1),
+    month_index: int = Query(default=1, ge=1),
+    day_of_month: int = Query(default=1, ge=1),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_world_calendar(
+            conn,
+            story_id,
+            year_number=year_number,
+            month_index=month_index,
+            day_of_month=day_of_month,
+        )
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/calendar")
+def put_world_calendar_route(
+    story_id: str,
+    payload: WorldCalendarUpdateRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return update_world_calendar(
+            conn,
+            story_id,
+            payload.era_name,
+            payload.months,
+            payload.days_per_month,
+            payload.seasons,
+            payload.moon_cycle_days,
+            payload.moon_phase_names,
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/calendar/events")
+def post_calendar_event_route(
+    story_id: str,
+    payload: CalendarEventCreateRequest,
+    request: Request,
+):
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="Tên sự kiện không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_calendar_event(
+            conn,
+            story_id,
+            payload.title,
+            payload.event_type,
+            payload.month_index,
+            payload.day_of_month,
+            payload.year_number,
+            payload.character_id,
+            payload.notes,
+            payload.recurring,
+        )
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/calendar/events/{event_id}")
+def delete_calendar_event_route(story_id: str, event_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not delete_calendar_event(conn, story_id, event_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy sự kiện lịch.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/agent-logs")
+def get_agent_logs_route(story_id: str, request: Request, limit: int = Query(default=50, ge=1, le=200)):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return {"items": list_agent_logs(conn, story_id, limit=limit)}
+    finally:
+        conn.close()
+
+
+@public_router.get("/gateway/stories/{story_id}/snapshot")
+def gateway_snapshot_route(
+    story_id: str,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "read")
+        return gateway_read_snapshot(conn, story_id, token_record)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/notes")
+def gateway_write_note_route(
+    story_id: str,
+    payload: AgentGatewayNoteRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    if not payload.title.strip() or not payload.note_text.strip():
+        raise HTTPException(status_code=400, detail="Tiêu đề và nội dung ghi chú không được để trống.")
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write")
+        return gateway_write_note(
+            conn,
+            story_id,
+            token_record,
+            payload.title,
+            payload.note_text,
+            planted_chapter=payload.planted_chapter,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/writing-goals")
+def get_writing_goals_route(story_id: str, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_writing_goals(conn, story_id)
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/writing-goals")
+def put_writing_goals_route(story_id: str, payload: WritingGoalsUpdateRequest, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return update_writing_goals(
+            conn,
+            story_id,
+            payload.daily_word_target,
+            payload.arc_word_target,
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/writing-goals/logs")
+def post_writing_log_route(story_id: str, payload: WritingLogCreateRequest, request: Request):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return log_writing_session(
+            conn,
+            story_id,
+            payload.words_written,
+            log_date=payload.log_date,
+            note=payload.note,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

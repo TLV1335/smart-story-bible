@@ -221,3 +221,54 @@ def test_review_cross_story_fact_returns_404(client_with_stories):
         json={"decision": "approved", "note": ""},
     )
     assert resp.status_code == 404
+
+
+def test_inline_fact_update_and_one_click_alias_merge(client_with_stories):
+    test_client = client_with_stories
+    c1 = test_client.post("/api/stories/truyen-a/characters", json={"primary_name": "Lâm Phong", "aliases": []}).json()
+    c2 = test_client.post("/api/stories/truyen-a/characters", json={"primary_name": "Hắc Y Nhân", "aliases": []}).json()
+    assert c1["id"] != c2["id"]
+
+    imp = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Hắc Y Nhân",
+                    "relation": "nghi ngờ",
+                    "object": "gián điệp",
+                    "start_chapter": 1,
+                    "certainty": "uncertain",
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 1,
+                        "quote_text": "Có lẽ Hắc Y Nhân chính là sư huynh năm xưa.",
+                    },
+                }
+            ]
+        },
+    ).json()
+    fact_id = imp["accepted"][0]["id"]
+
+    upd = test_client.put(
+        f"/api/stories/truyen-a/facts/{fact_id}",
+        json={
+            "subject": "Lâm Phong",
+            "relation": "biết",
+            "object": "mật mã cũ",
+            "certainty": "confirmed",
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["subject"] == "Lâm Phong"
+    assert upd.json()["certainty"] == "confirmed"
+
+    merged = test_client.post(
+        "/api/stories/truyen-a/characters/merge-alias",
+        json={"alias_name": "Hắc Y Nhân", "target_character_id": c1["id"]},
+    )
+    assert merged.status_code == 200
+    assert merged.json()["merged_alias"] == "Hắc Y Nhân"
+    chars = test_client.get("/api/stories/truyen-a/characters").json()["characters"]
+    assert len(chars) == 1
+    assert "Hắc Y Nhân" in chars[0]["aliases"]
