@@ -7,6 +7,7 @@ import {
   dismissContradiction,
   fetchAuthStatus,
   fetchChapterDetail,
+  fetchChapterQueueStatus,
   loginAccount,
   logoutAccount,
   fetchCharacterDetail,
@@ -25,6 +26,7 @@ import {
   indexStoryVectors,
   previewChapters,
   resolveClue,
+  resumeChapterQueue,
   retryChapter,
   reviewFact,
   runContradictionsCheck,
@@ -37,6 +39,7 @@ import {
   type ChapterDetailResponse,
   type ChapterImportResponse,
   type ChapterPreviewResponse,
+  type ChapterQueueStatusResponse,
   type ChapterSummaryItem,
   type CharacterDetailResponse,
   type CharacterSummary,
@@ -71,6 +74,8 @@ export function App() {
   const [overview, setOverview] = useState<StoryOverview | null>(null)
   const [chapters, setChapters] = useState<ChapterSummaryItem[]>([])
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [chapterFirst5Only, setChapterFirst5Only] = useState(false)
+  const [chapterQueueStatus, setChapterQueueStatus] = useState<ChapterQueueStatusResponse | null>(null)
   const [preview, setPreview] = useState<ChapterPreviewResponse | null>(null)
   const [importResult, setImportResult] = useState<ChapterImportResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -137,6 +142,12 @@ export function App() {
           fetchEmbeddingStatus().catch(() => null),
         ])
       setEmbeddingStatus(embStatus)
+      try {
+        const qSt = await fetchChapterQueueStatus(storyId)
+        setChapterQueueStatus(qSt)
+      } catch {
+        setChapterQueueStatus(null)
+      }
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
@@ -268,12 +279,27 @@ export function App() {
     setBusyAction('import')
     setErrorMessage(null)
     try {
-      const result = await importChapters(selectedStoryId, selectedFiles)
+      const result = await importChapters(selectedStoryId, selectedFiles, chapterFirst5Only)
       setImportResult(result)
       setPreview(null)
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không nhập được chương truyện.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleResumeChapterQueue() {
+    if (!selectedStoryId) return
+    setBusyAction('resume-queue')
+    setErrorMessage(null)
+    try {
+      const result = await resumeChapterQueue(selectedStoryId, 50)
+      setImportResult(result)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không chạy tiếp được hàng đợi chương.')
     } finally {
       setBusyAction(null)
     }
@@ -1956,6 +1982,15 @@ export function App() {
                   }}
                 />
 
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.92rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={chapterFirst5Only}
+                    onChange={(e) => setChapterFirst5Only(e.target.checked)}
+                  />
+                  <span>Chạy thử 5 chương đầu trước (phần còn lại giữ trong hàng đợi)</span>
+                </label>
+
                 <div className="button-group">
                   <button
                     type="button"
@@ -1997,6 +2032,27 @@ export function App() {
                     </div>
                   ) : (
                     <p className="ok-note">Chưa thấy dấu hiệu tách nhầm chương.</p>
+                  )}
+                </div>
+              )}
+
+              {chapterQueueStatus && (chapterQueueStatus.queued > 0 || chapterQueueStatus.pending > 0 || chapterQueueStatus.error > 0) && (
+                <div className="report-box" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <span>
+                    <strong>Hàng đợi xử lý chương (lưu bền vững):</strong> Đã xong{' '}
+                    <strong>{chapterQueueStatus.done}</strong>/{chapterQueueStatus.total} · Đang chờ{' '}
+                    <strong>{chapterQueueStatus.queued + chapterQueueStatus.pending}</strong> · Lỗi{' '}
+                    <strong>{chapterQueueStatus.error}</strong>
+                  </span>
+                  {(chapterQueueStatus.queued > 0 || chapterQueueStatus.pending > 0) && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleResumeChapterQueue()}
+                    >
+                      {busyAction === 'resume-queue' ? 'Đang chạy tiếp...' : 'Tiếp tục chạy hàng đợi'}
+                    </button>
                   )}
                 </div>
               )}

@@ -76,6 +76,15 @@ class ChapterImportResponse(BaseModel):
     suspects: list[SuspectChapterItem]
 
 
+class ChapterQueueStatusResponse(BaseModel):
+    story_id: str
+    total: int
+    done: int
+    queued: int
+    pending: int
+    error: int
+
+
 class ParagraphItem(BaseModel):
     id: str
     position: int

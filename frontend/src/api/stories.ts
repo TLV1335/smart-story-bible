@@ -362,15 +362,43 @@ export async function previewChapters(
   })
 }
 
+export interface ChapterQueueStatusResponse {
+  story_id: string
+  total: number
+  done: number
+  queued: number
+  pending: number
+  error: number
+}
+
 export async function importChapters(
   storyId: string,
   files: File[],
+  onlyFirst5 = false,
 ): Promise<ChapterImportResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  return requestJson<ChapterImportResponse>(`/api/stories/${safeStoryId}/chapters/import`, {
+  const suffix = onlyFirst5 ? '?only_first_5=true' : ''
+  return requestJson<ChapterImportResponse>(`/api/stories/${safeStoryId}/chapters/import${suffix}`, {
     method: 'POST',
     body: buildFilesFormData(files),
   })
+}
+
+export async function fetchChapterQueueStatus(storyId: string): Promise<ChapterQueueStatusResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ChapterQueueStatusResponse>(`/api/stories/${safeStoryId}/chapters/queue-status`)
+}
+
+export async function resumeChapterQueue(
+  storyId: string,
+  limit = 50,
+): Promise<ChapterImportResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeLimit = Math.max(1, Math.min(300, Math.trunc(Number(limit) || 50)))
+  return requestJson<ChapterImportResponse>(
+    `/api/stories/${safeStoryId}/chapters/resume-queue?limit=${safeLimit}`,
+    { method: 'POST' },
+  )
 }
 
 export async function retryChapter(
