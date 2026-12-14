@@ -759,3 +759,64 @@ body {
     min-height: 340px;
   }
 }
+
+.stage-3d-controls {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: #f1f5f9;
+  font-size: 0.85rem;
+}
+
+.stage-3d-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.map-stage-3d-viewport {
+  overflow: hidden;
+  padding: 1rem 0.5rem;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #e0f2fe 0%, #f8fafc 100%);
+}
+
+.map-canvas.mode-3d {
+  transform-style: preserve-3d;
+  transition: transform 0.25s ease;
+  box-shadow: 0 18px 36px rgba(15, 23, 42, 0.18);
+}
+
+.map-canvas.mode-3d .map-location-zone {
+  box-shadow: 0 10px 18px rgba(15, 23, 42, 0.16), 0 4px 0 #cbd5e1;
+}
+
+.map-location-zone.selected {
+  outline: 2px solid #1d4ed8;
+}
+
+.map-canvas.animated .char-token {
+  transition: transform 0.3s ease, opacity 0.25s ease, box-shadow 0.25s ease;
+}
+
+.char-token {
+  box-shadow: 0 4px 8px rgba(15, 23, 42, 0.15);
+}
+
+.arc-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.75rem;
+}
+
+.upload-avatar-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}

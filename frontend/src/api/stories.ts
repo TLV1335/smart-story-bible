@@ -644,6 +644,22 @@ export interface CharacterLocationEntry {
   quote_text: string
 }
 
+export interface ArcMovementItem {
+  character_id: string
+  character_name: string
+  location_name: string
+  chapter_number: number
+}
+
+export interface ArcSummary {
+  arc_name: string
+  start_chapter: number
+  end_chapter: number
+  entered: ArcMovementItem[]
+  left: ArcMovementItem[]
+  absent_characters: string[]
+}
+
 export interface TimelineResponse {
   story_id: string
   arcs: StoryArcItem[]
@@ -655,6 +671,7 @@ export interface TimelineResponse {
   locations: LocationItem[]
   characters: TimelineCharacterItem[]
   pending_locations: CharacterLocationEntry[]
+  arc_summary?: ArcSummary | null
 }
 
 export async function fetchTimeline(
@@ -731,4 +748,26 @@ export async function reviewCharacterLocation(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ decision }),
   })
+}
+
+export async function uploadCharacterAvatar(
+  storyId: string,
+  characterId: string,
+  file: File,
+): Promise<{ avatar_url: string }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  const form = new FormData()
+  form.append('file', file)
+  return requestJson<{ avatar_url: string }>(
+    `/api/stories/${safeStoryId}/characters/${safeCharId}/avatar`,
+    { method: 'POST', body: form },
+  )
+}
+
+export function resolveAssetUrl(path: string): string {
+  if (!path) return ''
+  if (path.startsWith('http://') || path.startsWith('https://')) return path
+  const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
+  return `${safeBase}${path}`
 }

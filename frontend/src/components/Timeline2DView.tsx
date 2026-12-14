@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type MouseEvent } from 'react'
 import {
   createCharacterLocation,
   createLocation,
   fetchChapterDetail,
   fetchTimeline,
+  resolveAssetUrl,
   reviewCharacterLocation,
   updateLocation,
+  uploadCharacterAvatar,
   type ChapterSummaryItem,
   type LocationItem,
   type ParagraphItem,
@@ -26,10 +28,27 @@ const LIFE_STATUS_LABELS: Record<string, string> = {
   missing: 'Mất tích',
 }
 
+const AVATAR_COLORS = ['#1d4ed8', '#0f766e', '#7c3aed', '#b45309', '#be123c', '#0369a1']
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/)
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+function getAvatarColor(name: string): string {
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) % AVATAR_COLORS.length
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length]
+}
+
+function supports3DStage(): boolean {
+  if (typeof window === 'undefined' || typeof CSS === 'undefined' || typeof CSS.supports !== 'function') {
+    return false
+  }
+  return CSS.supports('transform', 'perspective(600px) rotateX(20deg)')
 }
 
 interface Timeline2DViewProps {
@@ -45,9 +64,21 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
   const [statusFilter, setStatusFilter] = useState('')
   const [searchText, setSearchText] = useState('')
   const [selectedChar, setSelectedChar] = useState<TimelineCharacterItem | null>(null)
+  const [selectedLocId, setSelectedLocId] = useState<string | null>(null)
   const [editingLocId, setEditingLocId] = useState<string | null>(null)
   const [showAddLocation, setShowAddLocation] = useState(false)
   const [showAddMove, setShowAddMove] = useState(false)
+  const [showArcSummary, setShowArcSummary] = useState(false)
+  const [is3D, setIs3D] = useState<boolean>(() => supports3DStage())
+  const [animateMoves, setAnimateMoves] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    }
+    return true
+  })
+  const [tiltDeg, setTiltDeg] = useState(32)
+  const [rotateDeg, setRotateDeg] = useState(0)
+  const [zoomScale, setZoomScale] = useState(1)
 
   // Form thêm địa điểm
   const [newLocName, setNewLocName] = useState('')
@@ -213,6 +244,22 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     }
   }
 
+  async function handleAvatarUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file || !selectedChar) return
+    setBusy(true)
+    setErr(null)
+    try {
+      await uploadCharacterAvatar(storyId, selectedChar.character_id, file)
+      await loadTimeline()
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không tải lên được ảnh nhân vật.')
+    } finally {
+      setBusy(false)
+      e.target.value = ''
+    }
+  }
+
   if (!timeline) {
     return <section className="panel-card"><p>Đang tải dòng thời gian...</p></section>
   }
@@ -227,6 +274,15 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
           </p>
         </div>
         <div className="timeline-actions">
+          <button type="button" className="secondary-btn" onClick={() => setIs3D((v) => !v)}>
+            {is3D ? 'Chuyển sang bản đồ 2D' : 'Bật bản đồ 3D nhẹ'}
+          </button>
+          <button type="button" className="secondary-btn" onClick={() => setAnimateMoves((v) => !v)}>
+            {animateMoves ? 'Tắt animation' : 'Bật animation'}
+          </button>
+          <button type="button" className="secondary-btn" onClick={() => setShowArcSummary((v) => !v)}>
+            {showArcSummary ? 'Ẩn tóm tắt phần' : 'Tóm tắt phần truyện'}
+          </button>
           <button type="button" className="secondary-btn" onClick={() => setShowAddLocation((v) => !v)}>
             + Thêm địa điểm
           </button>
@@ -393,16 +449,71 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
         </form>
       )}
 
-      {/* Bố cục chính: Thanh bên trái (Hồ sơ nhân vật) + Bản đồ 2D */}
+      {showArcSummary && timeline.arc_summary && (
+        <div className="inline-form-card arc-summary-box">
+          <h3>
+            Tóm tắt {timeline.arc_summary.arc_name} (Chương {timeline.arc_summary.start_chapter}–{timeline.arc_summary.end_chapter})
+          </h3>
+          <div className="arc-summary-grid">
+            <div>
+              <strong>Vào địa điểm:</strong>
+              {timeline.arc_summary.entered.length > 0 ? (
+                <ul>
+                  {timeline.arc_summary.entered.map((m, idx) => (
+                    <li key={`in-${idx}`}>{m.character_name} → {m.location_name} (Ch.{m.chapter_number})</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted-text">Chưa có ghi nhận.</p>
+              )}
+            </div>
+            <div>
+              <strong>Rời địa điểm:</strong>
+              {timeline.arc_summary.left.length > 0 ? (
+                <ul>
+                  {timeline.arc_summary.left.map((m, idx) => (
+                    <li key={`out-${idx}`}>{m.character_name} rời {m.location_name} (Ch.{m.chapter_number})</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted-text">Chưa có ghi nhận.</p>
+              )}
+            </div>
+            <div>
+              <strong>Lâu chưa xuất hiện trong phần này:</strong>
+              {timeline.arc_summary.absent_characters.length > 0 ? (
+                <ul>
+                  {timeline.arc_summary.absent_characters.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted-text">Không có nhân vật vắng mặt.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bố cục chính: Thanh bên trái (Hồ sơ nhân vật) + Bản đồ 2D/3D */}
       <div className="timeline-workspace">
         <aside className="timeline-sidebar" aria-label="Hồ sơ nhân vật">
           {selectedChar ? (
             <div className="char-profile-card">
               <div className="char-profile-top">
                 {selectedChar.avatar_url ? (
-                  <img src={selectedChar.avatar_url} alt={selectedChar.primary_name} className="char-avatar-lg" />
+                  <img
+                    src={resolveAssetUrl(selectedChar.avatar_url)}
+                    alt={selectedChar.primary_name}
+                    className="char-avatar-lg"
+                  />
                 ) : (
-                  <div className="char-avatar-lg initials">{getInitials(selectedChar.primary_name)}</div>
+                  <div
+                    className="char-avatar-lg initials"
+                    style={{ background: getAvatarColor(selectedChar.primary_name), color: '#ffffff' }}
+                  >
+                    {getInitials(selectedChar.primary_name)}
+                  </div>
                 )}
                 <div>
                   <h3>{selectedChar.primary_name}</h3>
@@ -414,6 +525,13 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                   </span>
                   {selectedChar.faction && <span className="faction-pill">{selectedChar.faction}</span>}
                 </div>
+              </div>
+
+              <div className="profile-section">
+                <label className="upload-avatar-label">
+                  Tải ảnh 2D từ máy (lưu cục bộ):
+                  <input type="file" accept=".png,.jpg,.jpeg,.webp" onChange={handleAvatarUpload} disabled={busy} />
+                </label>
               </div>
 
               <div className="profile-section">
@@ -458,70 +576,124 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
         </aside>
 
         <div className="timeline-map-area">
-          <div
-            className={editingLocId ? 'map-canvas editing' : 'map-canvas'}
-            onClick={handleMapClick}
-          >
-            {/* Vệt đường đi mờ từ chương trước */}
-            <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
-              {timeline.characters.map((c) => {
-                if (!c.current_location_id || !c.previous_location_id) return null
-                const cur = locationById.get(c.current_location_id)
-                const prev = locationById.get(c.previous_location_id)
-                if (!cur || !prev) return null
+          {is3D && (
+            <div className="stage-3d-controls">
+              <label>
+                Góc nghiêng:
+                <input type="range" min={10} max={50} value={tiltDeg} onChange={(e) => setTiltDeg(Number(e.target.value))} />
+              </label>
+              <label>
+                Xoay:
+                <input type="range" min={-35} max={35} value={rotateDeg} onChange={(e) => setRotateDeg(Number(e.target.value))} />
+              </label>
+              <label>
+                Thu phóng:
+                <input type="range" min={0.8} max={1.35} step={0.05} value={zoomScale} onChange={(e) => setZoomScale(Number(e.target.value))} />
+              </label>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => {
+                  setTiltDeg(32)
+                  setRotateDeg(0)
+                  setZoomScale(1)
+                }}
+              >
+                Đặt lại góc nhìn
+              </button>
+            </div>
+          )}
+
+          <div className={is3D ? 'map-stage-3d-viewport' : ''}>
+            <div
+              className={`${editingLocId ? 'map-canvas editing' : 'map-canvas'}${is3D ? ' mode-3d' : ''}${animateMoves ? ' animated' : ''}`}
+              style={
+                is3D
+                  ? {
+                      transform: `perspective(900px) rotateX(${tiltDeg}deg) rotateZ(${rotateDeg}deg) scale(${zoomScale})`,
+                    }
+                  : undefined
+              }
+              onClick={handleMapClick}
+            >
+              {/* Vệt đường đi mờ từ chương trước */}
+              <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
+                {timeline.characters.map((c) => {
+                  if (!c.current_location_id || !c.previous_location_id) return null
+                  const cur = locationById.get(c.current_location_id)
+                  const prev = locationById.get(c.previous_location_id)
+                  if (!cur || !prev) return null
+                  return (
+                    <line
+                      key={`trail-${c.character_id}`}
+                      x1={prev.map_x}
+                      y1={prev.map_y}
+                      x2={cur.map_x}
+                      y2={cur.map_y}
+                      stroke="#94a3b8"
+                      strokeWidth="0.7"
+                      strokeDasharray="2 1.5"
+                      opacity="0.75"
+                    />
+                  )
+                })}
+              </svg>
+
+              {timeline.locations.map((loc) => {
+                const charsHere = charsByLocation.get(loc.id) ?? []
                 return (
-                  <line
-                    key={`trail-${c.character_id}`}
-                    x1={prev.map_x}
-                    y1={prev.map_y}
-                    x2={cur.map_x}
-                    y2={cur.map_y}
-                    stroke="#94a3b8"
-                    strokeWidth="0.7"
-                    strokeDasharray="2 1.5"
-                    opacity="0.75"
-                  />
+                  <div
+                    key={loc.id}
+                    className={`map-location-zone${selectedLocId === loc.id ? ' selected' : ''}`}
+                    style={{ left: `${loc.map_x}%`, top: `${loc.map_y}%`, borderColor: loc.color }}
+                    onClick={(ev) => {
+                      if (editingLocId) return
+                      ev.stopPropagation()
+                      setSelectedLocId((prev) => (prev === loc.id ? null : loc.id))
+                    }}
+                  >
+                    <div className="zone-header">
+                      <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
+                      <strong>{loc.name}</strong>
+                    </div>
+                    <div className="zone-tokens">
+                      {charsHere.map((c) => (
+                        <button
+                          key={c.character_id}
+                          type="button"
+                          className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
+                          style={is3D ? { transform: `rotateX(-${Math.min(28, tiltDeg * 0.6)}deg)` } : undefined}
+                          onClick={(ev) => {
+                            ev.stopPropagation()
+                            setSelectedChar(c)
+                          }}
+                          title={`${c.primary_name} (${LIFE_STATUS_LABELS[c.life_status] ?? c.life_status})`}
+                        >
+                          {c.avatar_url ? (
+                            <img src={resolveAssetUrl(c.avatar_url)} alt={c.primary_name} className="token-img" />
+                          ) : (
+                            <span className="token-initials" style={{ background: getAvatarColor(c.primary_name) }}>
+                              {getInitials(c.primary_name)}
+                            </span>
+                          )}
+                          <span className="token-name">{c.primary_name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )
               })}
-            </svg>
-
-            {timeline.locations.map((loc) => {
-              const charsHere = charsByLocation.get(loc.id) ?? []
-              return (
-                <div
-                  key={loc.id}
-                  className="map-location-zone"
-                  style={{ left: `${loc.map_x}%`, top: `${loc.map_y}%`, borderColor: loc.color }}
-                >
-                  <div className="zone-header">
-                    <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
-                    <strong>{loc.name}</strong>
-                  </div>
-                  <div className="zone-tokens">
-                    {charsHere.map((c) => (
-                      <button
-                        key={c.character_id}
-                        type="button"
-                        className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
-                        onClick={(ev) => {
-                          ev.stopPropagation()
-                          setSelectedChar(c)
-                        }}
-                        title={`${c.primary_name} (${LIFE_STATUS_LABELS[c.life_status] ?? c.life_status})`}
-                      >
-                        {c.avatar_url ? (
-                          <img src={c.avatar_url} alt={c.primary_name} className="token-img" />
-                        ) : (
-                          <span className="token-initials">{getInitials(c.primary_name)}</span>
-                        )}
-                        <span className="token-name">{c.primary_name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
+            </div>
           </div>
+
+          {selectedLocId && locationById.get(selectedLocId) && (
+            <div className="unknown-zone">
+              <strong>Đang tại {locationById.get(selectedLocId)?.name}:</strong>{' '}
+              {(charsByLocation.get(selectedLocId) ?? []).length > 0
+                ? (charsByLocation.get(selectedLocId) ?? []).map((c) => c.primary_name).join(', ')
+                : 'Chưa có nhân vật nào ở chương này.'}
+            </div>
+          )}
 
           <div className="unknown-zone">
             <h3>Chưa rõ ở đâu ({unknownChars.length})</h3>
@@ -536,7 +708,13 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                     className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
                     onClick={() => setSelectedChar(c)}
                   >
-                    <span className="token-initials">{getInitials(c.primary_name)}</span>
+                    {c.avatar_url ? (
+                      <img src={resolveAssetUrl(c.avatar_url)} alt={c.primary_name} className="token-img" />
+                    ) : (
+                      <span className="token-initials" style={{ background: getAvatarColor(c.primary_name) }}>
+                        {getInitials(c.primary_name)}
+                      </span>
+                    )}
                     <span className="token-name">{c.primary_name}</span>
                   </button>
                 ))}

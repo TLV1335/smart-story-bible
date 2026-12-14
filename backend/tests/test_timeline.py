@@ -133,3 +133,39 @@ def test_timeline_rejects_bad_quote_and_cross_story_and_edits_coords(tmp_path: P
     assert patch_loc.status_code == 200
     assert patch_loc.json()["map_x"] == 42.5
     assert patch_loc.json()["map_y"] == 55.0
+
+
+def test_timeline_arc_summary_and_character_avatar_upload(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    client.post("/api/stories/demo-seed")
+
+    # Kiểm tra tóm tắt phần 1 (chương 1-2)
+    res_arc1 = client.get("/api/stories/mau-giang-ho/timeline?arc_id=m1-arc1")
+    assert res_arc1.status_code == 200
+    summary1 = res_arc1.json()["arc_summary"]
+    assert summary1 is not None
+    assert summary1["arc_name"] == "Phần 1: Đêm mưa giang hồ"
+    assert any(item["character_name"] == "Lâm Phong" for item in summary1["entered"])
+    assert any(item["character_name"] == "Lâm Phong" for item in summary1["left"])
+
+    # Tải ảnh PNG nhỏ lên ngoài kho công khai (nằm trong tmp_path/avatars)
+    tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    up_res = client.post(
+        "/api/stories/mau-giang-ho/characters/m1-e1/avatar",
+        files={"file": ("lamphong.png", tiny_png, "image/png")},
+    )
+    assert up_res.status_code == 200
+    avatar_url = up_res.json()["avatar_url"]
+    assert avatar_url == "/api/stories/mau-giang-ho/characters/m1-e1/avatar"
+    assert (tmp_path / "avatars" / "mau-giang-ho" / "m1-e1.png").is_file()
+
+    get_res = client.get(avatar_url)
+    assert get_res.status_code == 200
+    assert get_res.content == tiny_png
+
+    # Từ chối định dạng không an toàn
+    bad_res = client.post(
+        "/api/stories/mau-giang-ho/characters/m1-e1/avatar",
+        files={"file": ("evil.svg", b"<svg></svg>", "image/svg+xml")},
+    )
+    assert bad_res.status_code == 400

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
+from pathlib import Path
 from typing import Any
 
 from .schemas import (
+    ArcMovementItem,
+    ArcSummary,
     CharacterLocationCreateRequest,
     CharacterLocationEntry,
     CharacterProfileUpdateRequest,
@@ -496,6 +500,51 @@ def get_timeline(
             )
         )
 
+    arc_summary: ArcSummary | None = None
+    if selected_arc is not None:
+        arc_start = selected_arc.start_chapter
+        arc_end = selected_arc.end_chapter if selected_arc.end_chapter is not None else max_chapter
+        move_rows = conn.execute(
+            "SELECT cl.character_id, e.primary_name AS character_name, l.name AS location_name, "
+            "cl.from_chapter, cl.to_chapter "
+            "FROM character_locations cl "
+            "JOIN entities e ON e.id = cl.character_id "
+            "JOIN locations l ON l.id = cl.location_id "
+            "WHERE cl.story_id = ? AND cl.review_status = 'approved'",
+            (story_id,),
+        ).fetchall()
+        entered: list[ArcMovementItem] = []
+        left: list[ArcMovementItem] = []
+        active_char_ids: set[str] = set()
+        for mrow in move_rows:
+            mdata: dict[str, Any] = dict(mrow)
+            cid = str(mdata["character_id"])
+            cname = str(mdata["character_name"])
+            lname = str(mdata["location_name"])
+            fc = int(mdata["from_chapter"])
+            tc = int(mdata["to_chapter"]) if mdata["to_chapter"] is not None else None
+            if arc_start <= fc <= arc_end:
+                entered.append(
+                    ArcMovementItem(character_id=cid, character_name=cname, location_name=lname, chapter_number=fc)
+                )
+            if tc is not None and arc_start <= tc <= arc_end:
+                left.append(
+                    ArcMovementItem(character_id=cid, character_name=cname, location_name=lname, chapter_number=tc)
+                )
+            if fc <= arc_end and (tc is None or tc >= arc_start):
+                active_char_ids.add(cid)
+        absent_characters = [
+            c.primary_name for c in characters if c.character_id not in active_char_ids
+        ]
+        arc_summary = ArcSummary(
+            arc_name=selected_arc.name,
+            start_chapter=arc_start,
+            end_chapter=arc_end,
+            entered=entered,
+            left=left,
+            absent_characters=absent_characters,
+        )
+
     return TimelineResponse(
         story_id=story_id,
         arcs=arcs,
@@ -507,7 +556,76 @@ def get_timeline(
         locations=locations,
         characters=characters,
         pending_locations=pending_locations,
+        arc_summary=arc_summary,
     )
+
+
+ALLOWED_AVATAR_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_AVATAR_BYTES = 2 * 1024 * 1024
+SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+def _avatar_dir(db_path: Path | str | None) -> Path:
+    base = Path(db_path).resolve().parent if db_path else Path(__file__).resolve().parents[2] / "private-data"
+    return base / "avatars"
+
+
+def save_character_avatar(
+    conn: sqlite3.Connection,
+    db_path: Path | str | None,
+    story_id: str,
+    character_id: str,
+    filename: str,
+    content: bytes,
+) -> str:
+    _require_story(conn, story_id)
+    if not SAFE_ID_RE.match(story_id) or not SAFE_ID_RE.match(character_id):
+        raise ValueError("Mã truyện hoặc nhân vật không hợp lệ.")
+    row = conn.execute(
+        "SELECT id FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (character_id, story_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy nhân vật trong truyện này.")
+    ext = Path(filename or "").suffix.lower()
+    if ext not in ALLOWED_AVATAR_EXTS:
+        raise ValueError("Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.")
+    if not content or len(content) > MAX_AVATAR_BYTES:
+        raise ValueError("Ảnh phải nhỏ hơn 2 MB và không được rỗng.")
+
+    target_dir = _avatar_dir(db_path) / story_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for old_ext in ALLOWED_AVATAR_EXTS:
+        old_file = target_dir / f"{character_id}{old_ext}"
+        if old_file.exists():
+            old_file.unlink()
+    target_file = target_dir / f"{character_id}{ext}"
+    target_file.write_bytes(content)
+
+    avatar_url = f"/api/stories/{story_id}/characters/{character_id}/avatar"
+    with conn:
+        conn.execute(
+            "UPDATE entities SET avatar_url = ? WHERE id = ? AND story_id = ?",
+            (avatar_url, character_id, story_id),
+        )
+    return avatar_url
+
+
+def get_character_avatar_path(
+    conn: sqlite3.Connection,
+    db_path: Path | str | None,
+    story_id: str,
+    character_id: str,
+) -> Path:
+    _require_story(conn, story_id)
+    if not SAFE_ID_RE.match(story_id) or not SAFE_ID_RE.match(character_id):
+        raise ValueError("Mã truyện hoặc nhân vật không hợp lệ.")
+    target_dir = _avatar_dir(db_path) / story_id
+    for ext in ALLOWED_AVATAR_EXTS:
+        candidate = target_dir / f"{character_id}{ext}"
+        if candidate.is_file():
+            return candidate
+    raise LookupError("Nhân vật chưa có ảnh đại diện.")
 
 
 def seed_demo_timeline(conn: sqlite3.Connection) -> None:

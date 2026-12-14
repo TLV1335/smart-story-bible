@@ -451,6 +451,22 @@ class TimelineCharacterItem(BaseModel):
     related_clues: list[str]
 
 
+class ArcMovementItem(BaseModel):
+    character_id: str
+    character_name: str
+    location_name: str
+    chapter_number: int
+
+
+class ArcSummary(BaseModel):
+    arc_name: str
+    start_chapter: int
+    end_chapter: int
+    entered: list[ArcMovementItem]
+    left: list[ArcMovementItem]
+    absent_characters: list[str]
+
+
 class TimelineResponse(BaseModel):
     story_id: str
     arcs: list[StoryArcItem]
@@ -462,3 +478,4 @@ class TimelineResponse(BaseModel):
     locations: list[LocationItem]
     characters: list[TimelineCharacterItem]
     pending_locations: list[CharacterLocationEntry]
+    arc_summary: ArcSummary | None = None

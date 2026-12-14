@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
 from app.contradictions import (
@@ -18,8 +19,10 @@ from app.timeline import (
     create_arc,
     create_character_location,
     create_location,
+    get_character_avatar_path,
     get_timeline,
     review_character_location,
+    save_character_avatar,
     update_character_profile,
     update_location,
 )
@@ -701,6 +704,51 @@ def review_story_character_location(
     try:
         review_character_location(conn, story_id, entry_id, payload.decision)
         return {"status": "ok"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/characters/{character_id}/avatar")
+async def upload_character_avatar(
+    story_id: str,
+    character_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        content = await file.read()
+        avatar_url = save_character_avatar(
+            conn,
+            request.app.state.db_path,
+            story_id,
+            character_id,
+            file.filename or "",
+            content,
+        )
+        return {"avatar_url": avatar_url}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/characters/{character_id}/avatar")
+def read_character_avatar(
+    story_id: str,
+    character_id: str,
+    request: Request,
+) -> FileResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        path = get_character_avatar_path(conn, request.app.state.db_path, story_id, character_id)
+        return FileResponse(path)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
