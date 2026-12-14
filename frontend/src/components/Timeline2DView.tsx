@@ -169,7 +169,7 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     [timeline],
   )
 
-  async function handleMapClick(e: MouseEvent<HTMLDivElement>) {
+  async function handleMapClick(e: MouseEvent<HTMLButtonElement>) {
     if (!editingLocId) return
     const rect = e.currentTarget.getBoundingClientRect()
     const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100))
@@ -614,8 +614,15 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                     }
                   : undefined
               }
-              onClick={handleMapClick}
             >
+              {editingLocId && (
+                <button
+                  type="button"
+                  className="map-edit-overlay"
+                  aria-label="Chọn tọa độ mới trên bản đồ"
+                  onClick={handleMapClick}
+                />
+              )}
               {/* Vệt đường đi mờ từ chương trước */}
               <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
                 {timeline.characters.map((c) => {
@@ -646,16 +653,15 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                     key={loc.id}
                     className={`map-location-zone${selectedLocId === loc.id ? ' selected' : ''}`}
                     style={{ left: `${loc.map_x}%`, top: `${loc.map_y}%`, borderColor: loc.color }}
-                    onClick={(ev) => {
-                      if (editingLocId) return
-                      ev.stopPropagation()
-                      setSelectedLocId((prev) => (prev === loc.id ? null : loc.id))
-                    }}
                   >
-                    <div className="zone-header">
+                    <button
+                      type="button"
+                      className="zone-header zone-header-btn"
+                      onClick={() => setSelectedLocId((prev) => (prev === loc.id ? null : loc.id))}
+                    >
                       <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
                       <strong>{loc.name}</strong>
-                    </div>
+                    </button>
                     <div className="zone-tokens">
                       {charsHere.map((c) => (
                         <button

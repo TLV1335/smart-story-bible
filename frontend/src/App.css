@@ -630,8 +630,18 @@ body {
 }
 
 .map-canvas.editing {
-  cursor: crosshair;
   outline: 2px dashed #2563eb;
+}
+
+.map-edit-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(37, 99, 235, 0.08);
+  border: 0;
+  cursor: crosshair;
+  z-index: 10;
 }
 
 .map-trails {
@@ -659,6 +669,15 @@ body {
   flex-direction: column;
   font-size: 0.85rem;
   margin-bottom: 0.3rem;
+}
+
+.zone-header-btn {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
 }
 
 .zone-level {
