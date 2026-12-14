@@ -368,3 +368,12 @@ class SemanticSearchResponse(BaseModel):
     query: str
     model_name: str
     results: list[SemanticHit]
+
+
+class EmbeddingStatusResponse(BaseModel):
+    ready: bool
+    model_name: str
+    size_label: str
+    license: str
+    install_command: str
+    message: str

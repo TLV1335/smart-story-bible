@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS contradiction_alerts (
 CREATE TABLE IF NOT EXISTS paragraph_vectors (
     paragraph_id TEXT PRIMARY KEY,
     story_id TEXT NOT NULL,
+    chapter_id TEXT NOT NULL DEFAULT '',
     model_name TEXT NOT NULL,
     vector_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -236,6 +237,14 @@ def _ensure_story_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE stories ADD COLUMN clue_threshold INTEGER NOT NULL DEFAULT 10")
 
 
+def _ensure_vector_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(paragraph_vectors)").fetchall()
+    }
+    if "chapter_id" not in existing:
+        conn.execute("ALTER TABLE paragraph_vectors ADD COLUMN chapter_id TEXT NOT NULL DEFAULT ''")
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -244,5 +253,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_chapter_columns(conn)
         _ensure_clue_columns(conn)
         _ensure_fact_columns(conn)
+        _ensure_vector_columns(conn)
     finally:
         conn.close()

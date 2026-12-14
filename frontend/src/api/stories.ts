@@ -627,3 +627,16 @@ export async function dismissContradiction(
     },
   )
 }
+
+export interface EmbeddingStatusResponse {
+  ready: boolean
+  model_name: string
+  size_label: string
+  license: string
+  install_command: string
+  message: string
+}
+
+export async function fetchEmbeddingStatus(): Promise<EmbeddingStatusResponse> {
+  return requestJson<EmbeddingStatusResponse>('/api/vectors/status')
+}

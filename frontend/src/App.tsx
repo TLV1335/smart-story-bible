@@ -12,6 +12,7 @@ import {
   fetchClues,
   fetchQaSuggestions,
   fetchContradictions,
+  fetchEmbeddingStatus,
   fetchForgottenClues,
   fetchReviewQueue,
   fetchStories,
@@ -37,6 +38,7 @@ import {
   type CharacterSummary,
   type ClueItem,
   type ContradictionAlertItem,
+  type EmbeddingStatusResponse,
   type FactImportResponse,
   type FactItem,
   type ForgottenCluesResponse,
@@ -104,11 +106,12 @@ export function App() {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList, clueList, queueList, suggestions, forgottenData, alertList] =
+      const [ov, chapList, charList, clueList, queueList, suggestions, forgottenData, alertList, embStatus] =
         await Promise.all([
           fetchStoryOverview(storyId),
           fetchChapters(storyId),
@@ -118,7 +121,9 @@ export function App() {
           fetchQaSuggestions(storyId),
           fetchForgottenClues(storyId),
           fetchContradictions(storyId),
+          fetchEmbeddingStatus().catch(() => null),
         ])
+      setEmbeddingStatus(embStatus)
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
@@ -779,6 +784,12 @@ export function App() {
                   {busyAction === 'semantic-search' ? 'Đang tìm...' : 'Tìm theo ý nghĩa'}
                 </button>
               </form>
+              {embeddingStatus && (
+                <p className="panel-desc" style={{ marginTop: '0.5rem' }}>
+                  Mô hình cục bộ: <strong>{embeddingStatus.model_name}</strong> ({embeddingStatus.size_label}, {embeddingStatus.license}) —{' '}
+                  {embeddingStatus.ready ? 'Đã sẵn sàng ngoại tuyến.' : embeddingStatus.message}
+                </p>
+              )}
 
               {semanticResult && (
                 <div className="report-box">

@@ -14,7 +14,12 @@ from app.contradictions import (
 )
 from app.db import get_connection
 from app.qa import answer_question, get_qa_suggestions
-from app.vectors import index_story_vectors, semantic_search_story
+from app.vectors import (
+    EmbeddingNotReadyError,
+    get_embedding_status,
+    index_story_vectors,
+    semantic_search_story,
+)
 from app.repositories import (
     add_character_knowledge,
     create_character,
@@ -59,6 +64,7 @@ from app.schemas import (
     ContradictionAlertItem,
     ContradictionListResponse,
     DismissContradictionRequest,
+    EmbeddingStatusResponse,
     FactImportRequest,
     FactImportResponse,
     FactItem,
@@ -355,13 +361,21 @@ def ask_story_question(
         conn.close()
 
 
+@router.get("/vectors/status", response_model=EmbeddingStatusResponse)
+def read_vectors_status() -> EmbeddingStatusResponse:
+    return get_embedding_status()
+
+
 @router.post("/stories/{story_id}/vectors/index", response_model=VectorIndexResponse)
 def build_story_vectors(story_id: str, request: Request) -> VectorIndexResponse:
     conn = get_connection(request.app.state.db_path)
     try:
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
-        return index_story_vectors(conn, story_id)
+        try:
+            return index_story_vectors(conn, story_id)
+        except EmbeddingNotReadyError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     finally:
         conn.close()
 
@@ -376,7 +390,10 @@ def semantic_search_story_route(
     try:
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
-        return semantic_search_story(conn, story_id, q)
+        try:
+            return semantic_search_story(conn, story_id, q)
+        except EmbeddingNotReadyError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     finally:
         conn.close()
 

@@ -66,4 +66,17 @@ Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm 
 - **Quy ước Git & an toàn dữ liệu:** Thư mục `graphify-out/` nằm trong `.gitignore` để tránh file đồ thị lớn gây xung đột; `.graphifyignore` và `scripts/run_graphify.py` chặn tuyệt đối `private-data/`, `backups/`, `.env` và dữ liệu truyện thật. Không bật phân tích tài liệu/ảnh qua LLM ngoài khi chưa được Waku duyệt.
 - **Khi nào dùng Graphify vs đọc mã gốc:** Dùng Graphify để định vị nhanh điểm vào và dấu vết liên kết chéo file. Trước khi sửa code hoặc kết luận hành vi, agent **vẫn bắt buộc đọc trực tiếp đoạn mã liên quan và chạy `pytest`, `npm run build`, `python3 scripts/check_harness.py`**.
 
+## Tìm kiếm theo ý nghĩa trên máy (mô hình nhúng cục bộ)
+
+- **Mô hình:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` qua thư viện `fastembed==0.9.1` ([backend/requirements-embeddings.txt](backend/requirements-embeddings.txt)), chạy hoàn toàn trên CPU, không cần khóa API và không gửi văn bản truyện ra ngoài.
+- **Kích thước & giấy phép:** ~220 MB (ONNX 384 chiều), giấy phép `Apache-2.0`, lưu cục bộ trong `private-data/models/` (ngoài kho công khai).
+- **Cài đặt một lần:**
+
+  ```bash
+  .venv/bin/python -m pip install -r backend/requirements-embeddings.txt
+  .venv/bin/python scripts/setup_local_embeddings.py
+  ```
+
+- **Khi chưa cài mô hình:** Ứng dụng vẫn khởi động và dùng mọi tính năng khác bình thường; phần tìm kiếm theo ý nghĩa sẽ hiển thị thông báo tiếng Việt hướng dẫn chạy lệnh cài một lần ở trên.
+
 Chủ dự án: Waku. Quản lý và kiểm tra: Muse.
