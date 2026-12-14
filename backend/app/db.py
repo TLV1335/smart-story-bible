@@ -141,6 +141,17 @@ CREATE TABLE IF NOT EXISTS contradiction_alerts (
     FOREIGN KEY (evidence_b_id) REFERENCES evidences(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS paragraph_vectors (
+    paragraph_id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    chapter_id TEXT NOT NULL DEFAULT '',
+    model_name TEXT NOT NULL,
+    vector_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (paragraph_id) REFERENCES paragraphs(id) ON DELETE CASCADE,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
@@ -150,6 +161,7 @@ CREATE INDEX IF NOT EXISTS idx_evidences_chapter ON evidences(chapter_id, status
 CREATE INDEX IF NOT EXISTS idx_facts_story_subject ON facts(story_id, subject_name);
 CREATE INDEX IF NOT EXISTS idx_knowledge_char ON character_knowledge(story_id, character_id);
 CREATE INDEX IF NOT EXISTS idx_contradictions_story ON contradiction_alerts(story_id, status);
+CREATE INDEX IF NOT EXISTS idx_vectors_story ON paragraph_vectors(story_id);
 """
 
 
@@ -225,6 +237,14 @@ def _ensure_story_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE stories ADD COLUMN clue_threshold INTEGER NOT NULL DEFAULT 10")
 
 
+def _ensure_vector_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(paragraph_vectors)").fetchall()
+    }
+    if "chapter_id" not in existing:
+        conn.execute("ALTER TABLE paragraph_vectors ADD COLUMN chapter_id TEXT NOT NULL DEFAULT ''")
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -233,5 +253,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_chapter_columns(conn)
         _ensure_clue_columns(conn)
         _ensure_fact_columns(conn)
+        _ensure_vector_columns(conn)
     finally:
         conn.close()
