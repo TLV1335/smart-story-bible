@@ -58,6 +58,8 @@ from app.repositories import (
     import_facts,
     list_chapters,
     list_characters,
+    list_import_batches,
+    rollback_import_batch,
     list_clues,
     list_review_queue,
     list_stories,
@@ -113,6 +115,8 @@ from app.schemas import (
     FactReviewRequest,
     ForgottenCluesResponse,
     HealthResponse,
+    ImportBatchListResponse,
+    ImportBatchRollbackResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
     QaAnswerResponse,
@@ -727,6 +731,31 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.get("/stories/{story_id}/import-batches", response_model=ImportBatchListResponse)
+def read_story_import_batches(story_id: str, request: Request) -> ImportBatchListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ImportBatchListResponse(story_id=story_id, batches=list_import_batches(conn, story_id))
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/import-batches/{batch_id}/rollback", response_model=ImportBatchRollbackResponse)
+def post_rollback_import_batch(story_id: str, batch_id: str, request: Request) -> ImportBatchRollbackResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = rollback_import_batch(conn, story_id, batch_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy lô nhập trong truyện đang chọn.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)

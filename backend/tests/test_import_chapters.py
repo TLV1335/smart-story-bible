@@ -289,3 +289,37 @@ def test_retry_only_failed_chapter_without_touching_done_chapters(client_with_st
         assert ch2_after["error_message"] == ""
     finally:
         conn.close()
+
+
+def test_import_batch_audit_log_and_atomic_rollback(client_with_story):
+    test_client, _ = client_with_story
+    text = (
+        "Chương 1: Mở đầu\n\nĐoạn chương một.\n\n"
+        "Chương 2: Cao trào\n\nĐoạn chương hai."
+    )
+    r1 = test_client.post(
+        "/api/stories/truyen-mau/chapters/import",
+        files=[("files", ("story.txt", text.encode("utf-8"), "text/plain"))],
+    )
+    assert r1.status_code == 200
+    assert len(test_client.get("/api/stories/truyen-mau/chapters").json()["chapters"]) == 2
+
+    batches_resp = test_client.get("/api/stories/truyen-mau/import-batches")
+    assert batches_resp.status_code == 200
+    batches = batches_resp.json()["batches"]
+    assert len(batches) == 1
+    batch = batches[0]
+    assert batch["batch_kind"] == "chapters"
+    assert batch["actor"] == "tacgia"
+    assert batch["source_chapter_range"] == "Chương 1–2"
+    assert batch["status"] == "committed"
+
+    rb = test_client.post(f"/api/stories/truyen-mau/import-batches/{batch['id']}/rollback")
+    assert rb.status_code == 200
+    assert rb.json()["status"] == "rolled_back"
+    assert rb.json()["reverted_count"] == 2
+    assert test_client.get("/api/stories/truyen-mau/chapters").json()["chapters"] == []
+
+    # Quay lui lần hai -> 400
+    rb2 = test_client.post(f"/api/stories/truyen-mau/import-batches/{batch['id']}/rollback")
+    assert rb2.status_code == 400
