@@ -1025,3 +1025,56 @@ export async function updateDropboxSchedule(intervalMinutes: number): Promise<Dr
     body: JSON.stringify({ interval_minutes: intervalMinutes }),
   })
 }
+
+export interface SystemSettingsResponse {
+  storage_dir: string
+  db_path: string
+  server_port: number
+  tunnel_url: string
+  local_backup_interval_minutes: number
+  default_clue_threshold: number
+  autostart_enabled: boolean
+  autostart_status: string
+  auth_enabled: boolean
+  auth_username: string
+  password_configured: boolean
+  auth_secret_configured: boolean
+  session_ttl_hours: number
+  dropbox_configured: boolean
+  dropbox_connected: boolean
+}
+
+export interface SystemSettingsUpdatePayload {
+  server_port?: number
+  tunnel_url?: string
+  local_backup_interval_minutes?: number
+  default_clue_threshold?: number
+  autostart_enabled?: boolean
+}
+
+export interface StorageMoveResponse {
+  old_db_path: string
+  new_db_path: string
+  storage_dir: string
+  backup_dir: string
+}
+
+export async function fetchSystemSettings(): Promise<SystemSettingsResponse> {
+  return requestJson<SystemSettingsResponse>('/api/settings')
+}
+
+export async function saveSystemSettings(payload: SystemSettingsUpdatePayload): Promise<SystemSettingsResponse> {
+  return requestJson<SystemSettingsResponse>('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function moveStoragePath(newDir: string, confirmMove: boolean): Promise<StorageMoveResponse> {
+  return requestJson<StorageMoveResponse>('/api/settings/storage-path', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ new_dir: newDir, confirm_move: confirmMove }),
+  })
+}

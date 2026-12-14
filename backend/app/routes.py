@@ -36,6 +36,7 @@ from app.dropbox_backup import (
     run_dropbox_backup,
     update_dropbox_schedule,
 )
+from app.system_settings import get_system_settings, move_storage_directory, update_system_settings
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
@@ -141,7 +142,11 @@ from app.schemas import (
     SemanticSearchResponse,
     StoryListResponse,
     StoryOverview,
+    StorageMoveRequest,
+    StorageMoveResponse,
     SuspectChapterItem,
+    SystemSettingsResponse,
+    SystemSettingsUpdateRequest,
     VectorIndexResponse,
 )
 from app.text_processing import (
@@ -764,6 +769,27 @@ def read_dropbox_auth_url(request: Request, redirect_uri: str | None = Query(def
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/settings", response_model=SystemSettingsResponse)
+def read_system_settings(request: Request) -> SystemSettingsResponse:
+    return SystemSettingsResponse(**get_system_settings(request.app))
+
+
+@router.put("/settings", response_model=SystemSettingsResponse)
+def save_system_settings(payload: SystemSettingsUpdateRequest, request: Request) -> SystemSettingsResponse:
+    try:
+        updated = update_system_settings(
+            request.app,
+            server_port=payload.server_port,
+            tunnel_url=payload.tunnel_url,
+            local_backup_interval_minutes=payload.local_backup_interval_minutes,
+            default_clue_threshold=payload.default_clue_threshold,
+            autostart_enabled=payload.autostart_enabled,
+        )
+        return SystemSettingsResponse(**updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @public_router.get("/backup/dropbox/callback", name="dropbox_oauth_callback", response_class=HTMLResponse)
 def dropbox_oauth_callback(
     request: Request,
@@ -842,6 +868,19 @@ def post_dropbox_restore_test(payload: DropboxRestoreTestRequest, request: Reque
 def post_dropbox_schedule(payload: DropboxScheduleRequest, request: Request) -> DropboxStatusResponse:
     try:
         return DropboxStatusResponse(**update_dropbox_schedule(request.app.state.db_path, payload.interval_minutes))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/settings/storage-path", response_model=StorageMoveResponse)
+def post_move_storage_path(payload: StorageMoveRequest, request: Request) -> StorageMoveResponse:
+    try:
+        moved = move_storage_directory(request.app, payload.new_dir, confirm_move=payload.confirm_move)
+        return StorageMoveResponse(**moved)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

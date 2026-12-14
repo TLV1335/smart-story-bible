@@ -17,3 +17,4 @@ dist/
 graphify-out/
 dropbox_tokens.json
 dropbox_state.json
+system_settings.json

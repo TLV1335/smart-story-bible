@@ -651,3 +651,41 @@ class DropboxRestoreTestResponse(BaseModel):
 
 class DropboxScheduleRequest(BaseModel):
     interval_minutes: int
+
+
+class SystemSettingsResponse(BaseModel):
+    storage_dir: str
+    db_path: str
+    server_port: int
+    tunnel_url: str
+    local_backup_interval_minutes: int
+    default_clue_threshold: int
+    autostart_enabled: bool
+    autostart_status: str
+    auth_enabled: bool
+    auth_username: str
+    password_configured: bool
+    auth_secret_configured: bool
+    session_ttl_hours: int
+    dropbox_configured: bool
+    dropbox_connected: bool
+
+
+class SystemSettingsUpdateRequest(BaseModel):
+    server_port: int | None = None
+    tunnel_url: str | None = None
+    local_backup_interval_minutes: int | None = None
+    default_clue_threshold: int | None = None
+    autostart_enabled: bool | None = None
+
+
+class StorageMoveRequest(BaseModel):
+    new_dir: str
+    confirm_move: bool = False
+
+
+class StorageMoveResponse(BaseModel):
+    old_db_path: str
+    new_db_path: str
+    storage_dir: str
+    backup_dir: str
