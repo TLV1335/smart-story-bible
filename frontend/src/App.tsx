@@ -55,6 +55,7 @@ import {
 } from './api/stories'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { FastReviewQueuePanel } from './components/FastReviewQueuePanel'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
@@ -102,7 +103,6 @@ export function App() {
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
-  const [reviewFilter, setReviewFilter] = useState<'pending' | 'approved' | 'rejected'>('pending')
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
   const [contradictions, setContradictions] = useState<ContradictionAlertItem[]>([])
   const [contradictionFilter, setContradictionFilter] = useState<'open' | 'dismissed'>('open')
@@ -1761,114 +1761,22 @@ export function App() {
               )}
             </section>
 
-            <section className="panel-card">
-              <div className="reader-header">
-                <h2>
-                  Hàng chờ duyệt dữ kiện mơ hồ (
-                  {reviewQueue.filter((f) => f.review_status === reviewFilter).length})
-                </h2>
-                <div className="button-group">
-                  <button
-                    type="button"
-                    className={reviewFilter === 'pending' ? 'primary-button' : 'secondary-button'}
-                    onClick={() => setReviewFilter('pending')}
-                  >
-                    Chờ duyệt ({reviewQueue.filter((f) => f.review_status === 'pending').length})
-                  </button>
-                  <button
-                    type="button"
-                    className={reviewFilter === 'approved' ? 'primary-button' : 'secondary-button'}
-                    onClick={() => setReviewFilter('approved')}
-                  >
-                    Đã duyệt ({reviewQueue.filter((f) => f.review_status === 'approved').length})
-                  </button>
-                  <button
-                    type="button"
-                    className={reviewFilter === 'rejected' ? 'primary-button' : 'secondary-button'}
-                    onClick={() => setReviewFilter('rejected')}
-                  >
-                    Đã bỏ ({reviewQueue.filter((f) => f.review_status === 'rejected').length})
-                  </button>
-                </div>
-              </div>
-
-              {reviewQueue.filter((f) => f.review_status === reviewFilter).length === 0 ? (
-                <p className="panel-desc">
-                  {reviewFilter === 'pending'
-                    ? 'Không có dữ kiện mơ hồ nào đang chờ duyệt.'
-                    : 'Chưa có mục nào ở trạng thái này.'}
-                </p>
-              ) : (
-                <ul className="chapter-list">
-                  {reviewQueue
-                    .filter((f) => f.review_status === reviewFilter)
-                    .map((fact) => (
-                      <li key={fact.id} className="chapter-row">
-                        <div className="chapter-meta">
-                          <strong>
-                            {fact.subject} — {fact.relation}
-                            {fact.object ? ` — ${fact.object}` : ''}
-                          </strong>
-                          <span className="chapter-sub">
-                            Chương {fact.chapter_number}
-                            {fact.paragraph_position !== null
-                              ? `, đoạn ${fact.paragraph_position}`
-                              : ''}{' '}
-                            · Mức chắc chắn: {fact.certainty === 'inferred' ? 'Suy luận' : 'Chưa chắc'}
-                            {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
-                          </span>
-                          <span className="clue-quote">“{fact.quote_text}”</span>
-                        </div>
-                        <div className="button-group">
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(fact.chapter_id, fact.paragraph_id)
-                            }
-                          >
-                            Xem câu gốc
-                          </button>
-                          {fact.review_status === 'pending' && (
-                            <>
-                              <input
-                                type="text"
-                                className="search-input"
-                                placeholder="Ghi chú duyệt (tùy chọn)..."
-                                aria-label="Ghi chú duyệt dữ kiện"
-                                value={reviewNotes[fact.id] ?? ''}
-                                onChange={(e) =>
-                                  setReviewNotes((prev) => ({
-                                    ...prev,
-                                    [fact.id]: e.target.value,
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="primary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => handleReviewFact(fact.id, 'approved')}
-                              >
-                                Duyệt
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => handleReviewFact(fact.id, 'rejected')}
-                              >
-                                Bỏ
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </section>
+            <FastReviewQueuePanel
+              storyId={selectedStoryId}
+              reviewQueue={reviewQueue}
+              characters={characters}
+              busyAction={busyAction}
+              reviewNotes={reviewNotes}
+              onChangeNote={(factId, note) =>
+                setReviewNotes((prev) => ({
+                  ...prev,
+                  [factId]: note,
+                }))
+              }
+              onReviewFact={(factId, decision) => void handleReviewFact(factId, decision)}
+              onOpenChapter={(chapId, paraId) => void handleOpenChapter(chapId, paraId)}
+              onReloadStory={() => loadStoryDetails(selectedStoryId)}
+            />
 
             <section className="panel-card">
               <h2>Nạp dữ kiện do Muse rút (tệp JSON)</h2>

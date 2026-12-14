@@ -926,3 +926,33 @@ export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResp
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
 }
+
+export async function updateFactInline(
+  storyId: string,
+  factId: string,
+  payload: { subject: string; relation: string; object: string; certainty: string },
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function mergeCharacterAlias(
+  storyId: string,
+  aliasName: string,
+  targetCharacterId: string,
+): Promise<{ target_character_id: string; target_name: string; merged_alias: string }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ target_character_id: string; target_name: string; merged_alias: string }>(
+    `/api/stories/${safeStoryId}/characters/merge-alias`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alias_name: aliasName, target_character_id: targetCharacterId }),
+    },
+  )
+}

@@ -261,6 +261,18 @@ class FactReviewRequest(BaseModel):
     note: str = ""
 
 
+class FactInlineUpdateRequest(BaseModel):
+    subject: str
+    relation: str
+    object: str = ""
+    certainty: str = "confirmed"
+
+
+class MergeCharacterAliasRequest(BaseModel):
+    alias_name: str
+    target_character_id: str
+
+
 class FactListResponse(BaseModel):
     story_id: str
     facts: list[FactItem]

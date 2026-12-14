@@ -58,6 +58,8 @@ from app.repositories import (
     import_facts,
     list_chapters,
     list_characters,
+    merge_character_alias,
+    update_fact_inline,
     list_clues,
     list_review_queue,
     list_stories,
@@ -108,6 +110,7 @@ from app.schemas import (
     EmbeddingStatusResponse,
     FactImportRequest,
     FactImportResponse,
+    FactInlineUpdateRequest,
     FactItem,
     FactListResponse,
     FactReviewRequest,
@@ -115,6 +118,7 @@ from app.schemas import (
     HealthResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
+    MergeCharacterAliasRequest,
     QaAnswerResponse,
     QaRequest,
     QaSuggestionsResponse,
@@ -697,6 +701,51 @@ def review_story_fact(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}", response_model=FactItem)
+def put_story_fact_inline(
+    story_id: str,
+    fact_id: str,
+    payload: FactInlineUpdateRequest,
+    request: Request,
+) -> FactItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_fact_inline(
+            conn,
+            story_id,
+            fact_id,
+            subject=payload.subject,
+            relation=payload.relation,
+            object_name=payload.object,
+            certainty=payload.certainty,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/characters/merge-alias")
+def post_merge_character_alias(
+    story_id: str,
+    payload: MergeCharacterAliasRequest,
+    request: Request,
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = merge_character_alias(conn, story_id, payload.alias_name, payload.target_character_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật đích trong truyện đang chọn.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 

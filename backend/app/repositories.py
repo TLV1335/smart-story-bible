@@ -1261,6 +1261,106 @@ def review_fact(
     return _row_to_fact(row)
 
 
+def update_fact_inline(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    *,
+    subject: str,
+    relation: str,
+    object_name: str,
+    certainty: str,
+) -> FactItem | None:
+    existing = conn.execute(
+        "SELECT id FROM facts WHERE id = ? AND story_id = ?",
+        (fact_id, story_id),
+    ).fetchone()
+    if existing is None:
+        return None
+    subj_clean = subject.strip()
+    rel_clean = relation.strip()
+    if not subj_clean or not rel_clean:
+        raise ValueError("Chủ thể và quan hệ không được để trống.")
+    cert_clean = certainty.strip() if certainty.strip() in {"confirmed", "inferred", "uncertain"} else "confirmed"
+    with conn:
+        conn.execute(
+            "UPDATE facts SET subject_name = ?, predicate = ?, object_name = ?, certainty = ? WHERE id = ? AND story_id = ?",
+            (subj_clean, rel_clean, object_name.strip(), cert_clean, fact_id, story_id),
+        )
+    row = conn.execute(
+        """
+        SELECT
+            f.id, f.subject_name, f.predicate, f.object_name,
+            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
+            f.review_status, f.review_note, f.reviewed_at,
+            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
+            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.id = ? AND f.story_id = ?
+        """,
+        (fact_id, story_id),
+    ).fetchone()
+    assert row is not None
+    return _row_to_fact(row)
+
+
+def merge_character_alias(
+    conn: sqlite3.Connection,
+    story_id: str,
+    alias_name: str,
+    target_character_id: str,
+) -> dict[str, Any] | None:
+    target = conn.execute(
+        "SELECT id, primary_name FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (target_character_id, story_id),
+    ).fetchone()
+    if target is None:
+        return None
+    clean_alias = alias_name.strip()
+    if not clean_alias:
+        raise ValueError("Tên biệt danh cần gộp không được để trống.")
+
+    with conn:
+        dup_row = conn.execute(
+            "SELECT id FROM entities WHERE story_id = ? AND kind = 'character' AND lower(trim(primary_name)) = lower(?) AND id != ?",
+            (story_id, clean_alias, target_character_id),
+        ).fetchone()
+        if dup_row is not None:
+            dup_id = str(dict(dup_row)["id"])
+            conn.execute(
+                "UPDATE entity_aliases SET entity_id = ? WHERE entity_id = ? AND story_id = ?",
+                (target_character_id, dup_id, story_id),
+            )
+            conn.execute(
+                "UPDATE character_knowledge SET character_id = ? WHERE character_id = ? AND story_id = ?",
+                (target_character_id, dup_id, story_id),
+            )
+            conn.execute(
+                "UPDATE character_locations SET character_id = ? WHERE character_id = ? AND story_id = ?",
+                (target_character_id, dup_id, story_id),
+            )
+            conn.execute("DELETE FROM entities WHERE id = ? AND story_id = ?", (dup_id, story_id))
+
+        exists_alias = conn.execute(
+            "SELECT 1 FROM entity_aliases WHERE entity_id = ? AND story_id = ? AND lower(trim(alias_name)) = lower(?)",
+            (target_character_id, story_id, clean_alias),
+        ).fetchone()
+        if exists_alias is None and clean_alias.lower() != str(dict(target)["primary_name"]).strip().lower():
+            conn.execute(
+                "INSERT INTO entity_aliases (id, story_id, entity_id, alias_name) VALUES (?, ?, ?, ?)",
+                (str(uuid.uuid4()), story_id, target_character_id, clean_alias),
+            )
+
+    return {
+        "target_character_id": target_character_id,
+        "target_name": str(dict(target)["primary_name"]),
+        "merged_alias": clean_alias,
+    }
+
+
 def _row_to_knowledge(row: sqlite3.Row) -> KnowledgeItem:
     data: dict[str, Any] = dict(row)
     return KnowledgeItem(
