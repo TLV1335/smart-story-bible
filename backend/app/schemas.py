@@ -221,6 +221,10 @@ class FactImportItem(BaseModel):
     end_chapter: int | None = None
     scene_context: str = "main"
     certainty: str = "confirmed"
+    world_truth: str = ""
+    character_knowledge_note: str = ""
+    reader_seen_note: str = ""
+    reader_seen_chapter: int | None = None
     evidence: FactEvidenceInput
 
 
@@ -254,6 +258,24 @@ class FactItem(BaseModel):
     review_status: str = "approved"
     review_note: str = ""
     reviewed_at: str = ""
+    world_truth: str = ""
+    character_knowledge_note: str = ""
+    reader_seen_note: str = ""
+    reader_seen_chapter: int | None = None
+    has_foreshadowing_gap: bool = False
+
+
+class FactKnowledgeLayersUpdateRequest(BaseModel):
+    world_truth: str = ""
+    character_knowledge_note: str = ""
+    reader_seen_note: str = ""
+    reader_seen_chapter: int | None = None
+
+
+class ForeshadowingGapResponse(BaseModel):
+    story_id: str
+    total_gaps: int
+    items: list[FactItem]
 
 
 class FactReviewRequest(BaseModel):

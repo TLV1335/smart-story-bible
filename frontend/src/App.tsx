@@ -55,6 +55,7 @@ import {
 } from './api/stories'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
@@ -2060,6 +2061,7 @@ export function App() {
               )}
             </section>
             <CharacterNetworkPanel storyId={selectedStoryId} />
+            <ForeshadowingGapsPanel storyId={selectedStoryId} />
               </>
             )}
           </section>
