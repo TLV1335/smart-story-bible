@@ -1152,6 +1152,20 @@ export async function updateFactKnowledgeLayers(
   })
 }
 
+export async function updateFactInline(
+  storyId: string,
+  factId: string,
+  payload: { subject: string; relation: string; object: string; certainty: string },
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
 export async function moveStoragePath(newDir: string, confirmMove: boolean): Promise<StorageMoveResponse> {
   return requestJson<StorageMoveResponse>('/api/settings/storage-path', {
     method: 'POST',
@@ -1209,5 +1223,21 @@ export async function rollbackImportBatch(
   return requestJson<ImportBatchRollbackResponse>(
     `/api/stories/${safeStoryId}/import-batches/${safeBatchId}/rollback`,
     { method: 'POST' },
+  )
+}
+
+export async function mergeCharacterAlias(
+  storyId: string,
+  aliasName: string,
+  targetCharacterId: string,
+): Promise<{ target_character_id: string; target_name: string; merged_alias: string }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ target_character_id: string; target_name: string; merged_alias: string }>(
+    `/api/stories/${safeStoryId}/characters/merge-alias`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ alias_name: aliasName, target_character_id: targetCharacterId }),
+    },
   )
 }
