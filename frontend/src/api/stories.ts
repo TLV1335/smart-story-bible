@@ -176,6 +176,30 @@ export interface QaAnswerResponse {
   citations: QaCitation[]
 }
 
+export interface VectorIndexResponse {
+  story_id: string
+  indexed_count: number
+  model_name: string
+  offline: boolean
+}
+
+export interface SemanticHit {
+  chapter_id: string
+  chapter_number: number
+  chapter_title: string
+  paragraph_id: string
+  paragraph_position: number
+  content: string
+  score: number
+}
+
+export interface SemanticSearchResponse {
+  story_id: string
+  query: string
+  model_name: string
+  results: SemanticHit[]
+}
+
 export interface EvidenceRef {
   id: string
   chapter_id: string
@@ -555,6 +579,24 @@ export async function askQuestion(storyId: string, question: string): Promise<Qa
   })
 }
 
+export async function indexStoryVectors(storyId: string): Promise<VectorIndexResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<VectorIndexResponse>(`/api/stories/${safeStoryId}/vectors/index`, {
+    method: 'POST',
+  })
+}
+
+export async function semanticSearchStory(
+  storyId: string,
+  query: string,
+): Promise<SemanticSearchResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const encodedQuery = encodeURIComponent(query)
+  return requestJson<SemanticSearchResponse>(
+    `/api/stories/${safeStoryId}/semantic-search?q=${encodedQuery}`,
+  )
+}
+
 export async function fetchContradictions(storyId: string): Promise<ContradictionAlertItem[]> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const data = await requestJson<{ alerts: ContradictionAlertItem[] }>(
@@ -776,4 +818,17 @@ export function resolveAssetUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) return path
   const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
   return `${safeBase}${path}`
+}
+
+export interface EmbeddingStatusResponse {
+  ready: boolean
+  model_name: string
+  size_label: string
+  license: string
+  install_command: string
+  message: string
+}
+
+export async function fetchEmbeddingStatus(): Promise<EmbeddingStatusResponse> {
+  return requestJson<EmbeddingStatusResponse>('/api/vectors/status')
 }

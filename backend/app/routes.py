@@ -26,6 +26,12 @@ from app.timeline import (
     update_character_profile,
     update_location,
 )
+from app.vectors import (
+    EmbeddingNotReadyError,
+    get_embedding_status,
+    index_story_vectors,
+    semantic_search_story,
+)
 from app.repositories import (
     add_character_knowledge,
     create_character,
@@ -81,6 +87,7 @@ from app.schemas import (
     ContradictionAlertItem,
     ContradictionListResponse,
     DismissContradictionRequest,
+    EmbeddingStatusResponse,
     FactImportRequest,
     FactImportResponse,
     FactItem,
@@ -94,9 +101,11 @@ from app.schemas import (
     QaRequest,
     QaSuggestionsResponse,
     SearchResponse,
+    SemanticSearchResponse,
     StoryListResponse,
     StoryOverview,
     SuspectChapterItem,
+    VectorIndexResponse,
 )
 from app.text_processing import (
     detect_suspect_chapters,
@@ -371,6 +380,43 @@ def ask_story_question(
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
         return answer_question(conn, story_id, payload.question)
+    finally:
+        conn.close()
+
+
+@router.get("/vectors/status", response_model=EmbeddingStatusResponse)
+def read_vectors_status() -> EmbeddingStatusResponse:
+    return get_embedding_status()
+
+
+@router.post("/stories/{story_id}/vectors/index", response_model=VectorIndexResponse)
+def build_story_vectors(story_id: str, request: Request) -> VectorIndexResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        try:
+            return index_story_vectors(conn, story_id)
+        except EmbeddingNotReadyError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/semantic-search", response_model=SemanticSearchResponse)
+def semantic_search_story_route(
+    story_id: str,
+    request: Request,
+    q: str = Query(default="", max_length=200),
+) -> SemanticSearchResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        try:
+            return semantic_search_story(conn, story_id, q)
+        except EmbeddingNotReadyError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     finally:
         conn.close()
 

@@ -184,6 +184,16 @@ CREATE TABLE IF NOT EXISTS character_locations (
     FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS paragraph_vectors (
+    paragraph_id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    chapter_id TEXT NOT NULL DEFAULT '',
+    model_name TEXT NOT NULL,
+    vector_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (paragraph_id) REFERENCES paragraphs(id) ON DELETE CASCADE,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
@@ -196,6 +206,7 @@ CREATE INDEX IF NOT EXISTS idx_contradictions_story ON contradiction_alerts(stor
 CREATE INDEX IF NOT EXISTS idx_arcs_story ON story_arcs(story_id, arc_order);
 CREATE INDEX IF NOT EXISTS idx_locations_story ON locations(story_id, level);
 CREATE INDEX IF NOT EXISTS idx_char_locations_story ON character_locations(story_id, character_id, from_chapter);
+CREATE INDEX IF NOT EXISTS idx_vectors_story ON paragraph_vectors(story_id);
 """
 
 
@@ -285,6 +296,14 @@ def _ensure_entity_columns(conn: sqlite3.Connection) -> None:
             conn.execute(sql)
 
 
+def _ensure_vector_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(paragraph_vectors)").fetchall()
+    }
+    if "chapter_id" not in existing:
+        conn.execute("ALTER TABLE paragraph_vectors ADD COLUMN chapter_id TEXT NOT NULL DEFAULT ''")
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -294,5 +313,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_clue_columns(conn)
         _ensure_fact_columns(conn)
         _ensure_entity_columns(conn)
+        _ensure_vector_columns(conn)
     finally:
         conn.close()

@@ -219,6 +219,9 @@ def _process_single_chapter(
         new_paragraphs.append((pid, content))
 
     needs_review = _reanchor_evidences_for_chapter(conn, chapter_id, new_paragraphs)
+    from .vectors import refresh_chapter_vectors
+
+    refresh_chapter_vectors(conn, story_id, chapter_id)
     new_count = int(chap["process_count"]) + 1
     conn.execute(
         "UPDATE chapters SET status = 'done', process_count = ?, error_message = '' WHERE id = ?",
