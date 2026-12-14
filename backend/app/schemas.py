@@ -451,6 +451,14 @@ class TimelineCharacterItem(BaseModel):
     related_clues: list[str]
 
 
+class TimelineQueryRequest(BaseModel):
+    chapter: int | None = None
+    arc_id: str | None = None
+    faction: str = ""
+    status: str = ""
+    q: str = ""
+
+
 class TimelineResponse(BaseModel):
     story_id: str
     arcs: list[StoryArcItem]

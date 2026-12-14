@@ -62,6 +62,7 @@ from app.schemas import (
     LocationUpdateRequest,
     StoryArcCreateRequest,
     StoryArcItem,
+    TimelineQueryRequest,
     TimelineResponse,
     ChapterDetailResponse,
     ChapterImportResponse,
@@ -602,6 +603,29 @@ def get_story_timeline(
     conn = get_connection(request.app.state.db_path)
     try:
         return get_timeline(conn, story_id, chapter=chapter, arc_id=arc_id, faction=faction, status=status, q=q)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/timeline/query", response_model=TimelineResponse)
+def query_story_timeline(
+    story_id: str,
+    payload: TimelineQueryRequest,
+    request: Request,
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_timeline(
+            conn,
+            story_id,
+            chapter=payload.chapter,
+            arc_id=payload.arc_id,
+            faction=payload.faction,
+            status=payload.status,
+            q=payload.q,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
