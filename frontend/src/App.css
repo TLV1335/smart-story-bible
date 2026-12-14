@@ -1820,6 +1820,18 @@ body {
   accent-color: #1d4ed8;
 }
 
+[data-theme='dark'] .milestone-bar {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .milestone-bar input[type='range'] {
+  background-color: transparent;
+  border-color: transparent;
+  accent-color: #3b82f6;
+}
+
 /* Hiệu ứng lan tỏa sóng tròn khi chuyển chế độ sáng/tối */
 ::view-transition-old(root),
 ::view-transition-new(root) {
