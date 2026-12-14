@@ -1,0 +1,567 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react'
+import {
+  createCharacterLocation,
+  createLocation,
+  fetchChapterDetail,
+  fetchTimeline,
+  reviewCharacterLocation,
+  updateLocation,
+  type ChapterSummaryItem,
+  type LocationItem,
+  type ParagraphItem,
+  type TimelineCharacterItem,
+  type TimelineResponse,
+} from '../api/stories'
+
+const LEVEL_LABELS: Record<string, string> = {
+  realm: 'Vùng đất',
+  country: 'Quốc gia',
+  region: 'Khu vực',
+  place: 'Nơi chốn',
+}
+
+const LIFE_STATUS_LABELS: Record<string, string> = {
+  alive: 'Còn sống',
+  dead: 'Đã mất',
+  missing: 'Mất tích',
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/)
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+interface Timeline2DViewProps {
+  storyId: string
+  chapters: ChapterSummaryItem[]
+}
+
+export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
+  const [timeline, setTimeline] = useState<TimelineResponse | null>(null)
+  const [chapterInput, setChapterInput] = useState<number | undefined>(undefined)
+  const [arcIdInput, setArcIdInput] = useState<string | undefined>(undefined)
+  const [factionFilter, setFactionFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const [selectedChar, setSelectedChar] = useState<TimelineCharacterItem | null>(null)
+  const [editingLocId, setEditingLocId] = useState<string | null>(null)
+  const [showAddLocation, setShowAddLocation] = useState(false)
+  const [showAddMove, setShowAddMove] = useState(false)
+
+  // Form thêm địa điểm
+  const [newLocName, setNewLocName] = useState('')
+  const [newLocLevel, setNewLocLevel] = useState('place')
+  const [newLocParent, setNewLocParent] = useState('')
+  const [newLocX, setNewLocX] = useState('50')
+  const [newLocY, setNewLocY] = useState('50')
+
+  // Form thêm vị trí nhân vật kèm bằng chứng
+  const [moveCharId, setMoveCharId] = useState('')
+  const [moveLocId, setMoveLocId] = useState('')
+  const [moveFromChap, setMoveFromChap] = useState('1')
+  const [moveChapterId, setMoveChapterId] = useState('')
+  const [moveParagraphs, setMoveParagraphs] = useState<ParagraphItem[]>([])
+  const [moveParaId, setMoveParaId] = useState('')
+  const [moveQuote, setMoveQuote] = useState('')
+  const [moveCertainty, setMoveCertainty] = useState<'confirmed' | 'uncertain'>('confirmed')
+
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const loadTimeline = useCallback(async () => {
+    if (!storyId) return
+    setErr(null)
+    try {
+      const data = await fetchTimeline(storyId, {
+        chapter: chapterInput,
+        arcId: arcIdInput,
+        faction: factionFilter,
+        status: statusFilter,
+        q: searchText,
+      })
+      setTimeline(data)
+      if (selectedChar) {
+        const refreshed = data.characters.find((c) => c.character_id === selectedChar.character_id)
+        setSelectedChar(refreshed ?? null)
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không tải được dòng thời gian.')
+    }
+  }, [storyId, chapterInput, arcIdInput, factionFilter, statusFilter, searchText, selectedChar])
+
+  useEffect(() => {
+    setChapterInput(undefined)
+    setArcIdInput(undefined)
+    setSelectedChar(null)
+  }, [storyId])
+
+  useEffect(() => {
+    void loadTimeline()
+  }, [storyId, chapterInput, arcIdInput, factionFilter, statusFilter, searchText])
+
+  useEffect(() => {
+    if (!storyId || !moveChapterId) {
+      setMoveParagraphs([])
+      return
+    }
+    void fetchChapterDetail(storyId, moveChapterId)
+      .then((detail) => {
+        setMoveParagraphs(detail.paragraphs)
+        if (detail.paragraphs[0]) setMoveParaId(detail.paragraphs[0].id)
+      })
+      .catch(() => setMoveParagraphs([]))
+  }, [storyId, moveChapterId])
+
+  const locationById = useMemo(() => {
+    const map = new Map<string, LocationItem>()
+    for (const loc of timeline?.locations ?? []) {
+      map.set(loc.id, loc)
+    }
+    return map
+  }, [timeline])
+
+  const charsByLocation = useMemo(() => {
+    const map = new Map<string, TimelineCharacterItem[]>()
+    for (const c of timeline?.characters ?? []) {
+      if (c.current_location_id) {
+        const list = map.get(c.current_location_id) ?? []
+        list.push(c)
+        map.set(c.current_location_id, list)
+      }
+    }
+    return map
+  }, [timeline])
+
+  const unknownChars = useMemo(
+    () => (timeline?.characters ?? []).filter((c) => !c.current_location_id),
+    [timeline],
+  )
+
+  async function handleMapClick(e: MouseEvent<HTMLDivElement>) {
+    if (!editingLocId) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100))
+    const y = Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100))
+    setBusy(true)
+    try {
+      await updateLocation(storyId, editingLocId, { map_x: Number(x.toFixed(1)), map_y: Number(y.toFixed(1)) })
+      setEditingLocId(null)
+      await loadTimeline()
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không cập nhật được tọa độ.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleAddLocation(e: FormEvent) {
+    e.preventDefault()
+    if (!newLocName.trim()) return
+    setBusy(true)
+    setErr(null)
+    try {
+      await createLocation(storyId, {
+        name: newLocName.trim(),
+        level: newLocLevel,
+        parent_id: newLocParent || null,
+        map_x: Number(newLocX) || 50,
+        map_y: Number(newLocY) || 50,
+      })
+      setNewLocName('')
+      setShowAddLocation(false)
+      await loadTimeline()
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không thêm được địa điểm.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleAddMove(e: FormEvent) {
+    e.preventDefault()
+    if (!moveCharId || !moveLocId || !moveChapterId || !moveParaId || !moveQuote.trim()) return
+    setBusy(true)
+    setErr(null)
+    try {
+      await createCharacterLocation(storyId, {
+        character_id: moveCharId,
+        location_id: moveLocId,
+        from_chapter: Number(moveFromChap) || 1,
+        certainty: moveCertainty,
+        chapter_id: moveChapterId,
+        paragraph_id: moveParaId,
+        quote_text: moveQuote.trim(),
+      })
+      setMoveQuote('')
+      setShowAddMove(false)
+      await loadTimeline()
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không lưu được mốc vị trí.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleReviewPending(entryId: string, decision: 'approved' | 'rejected') {
+    setBusy(true)
+    try {
+      await reviewCharacterLocation(storyId, entryId, decision)
+      await loadTimeline()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!timeline) {
+    return <section className="panel-card"><p>Đang tải dòng thời gian...</p></section>
+  }
+
+  return (
+    <section className="panel-card timeline-wrapper">
+      <div className="timeline-header">
+        <div>
+          <h2>Dòng thời gian &amp; Bản đồ 2D</h2>
+          <p className="muted-text">
+            Theo dõi nhân vật đang ở đâu theo từng phần truyện và từng chương, có câu gốc làm bằng chứng.
+          </p>
+        </div>
+        <div className="timeline-actions">
+          <button type="button" className="secondary-btn" onClick={() => setShowAddLocation((v) => !v)}>
+            + Thêm địa điểm
+          </button>
+          <button type="button" className="secondary-btn" onClick={() => setShowAddMove((v) => !v)}>
+            + Ghi vị trí nhân vật
+          </button>
+        </div>
+      </div>
+
+      {err && <div className="error-banner">{err}</div>}
+
+      {/* Thanh chọn phần truyện & thanh trượt chương */}
+      <div className="timeline-controls">
+        {timeline.arcs.length > 0 && (
+          <div className="arc-buttons" role="group" aria-label="Chọn phần truyện">
+            {timeline.arcs.map((arc) => (
+              <button
+                key={arc.id}
+                type="button"
+                className={timeline.selected_arc_id === arc.id ? 'arc-btn active' : 'arc-btn'}
+                onClick={() => {
+                  setArcIdInput(arc.id)
+                  setChapterInput(arc.end_chapter ?? timeline.max_chapter)
+                }}
+              >
+                {arc.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="chapter-slider-row">
+          <label htmlFor="timeline-chapter-slider">
+            <strong>Chương đang xem: {timeline.selected_chapter}</strong>
+          </label>
+          <input
+            id="timeline-chapter-slider"
+            type="range"
+            min={timeline.min_chapter}
+            max={timeline.max_chapter}
+            value={timeline.selected_chapter}
+            onChange={(e) => setChapterInput(Number(e.target.value))}
+          />
+          <span className="muted-text">
+            (Từ chương {timeline.min_chapter} đến {timeline.max_chapter})
+          </span>
+        </div>
+
+        <div className="timeline-filters">
+          <input
+            type="search"
+            placeholder="Tìm tên nhân vật..."
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+          />
+          <select value={factionFilter} onChange={(e) => setFactionFilter(e.target.value)}>
+            <option value="">Tất cả phe</option>
+            {timeline.factions.map((f) => (
+              <option key={f} value={f}>{f}</option>
+            ))}
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">Tất cả trạng thái</option>
+            <option value="alive">Còn sống</option>
+            <option value="dead">Đã mất</option>
+            <option value="missing">Mất tích</option>
+          </select>
+          {editingLocId ? (
+            <button type="button" className="secondary-btn" onClick={() => setEditingLocId(null)}>
+              Hủy đặt tọa độ
+            </button>
+          ) : (
+            <select
+              value=""
+              onChange={(e) => setEditingLocId(e.target.value || null)}
+              aria-label="Chỉnh tọa độ địa điểm"
+            >
+              <option value="">Chỉnh tọa độ địa điểm...</option>
+              {timeline.locations.map((loc) => (
+                <option key={loc.id} value={loc.id}>{loc.name}</option>
+              ))}
+            </select>
+          )}
+        </div>
+      </div>
+
+      {editingLocId && (
+        <p className="hint-banner">
+          Đang chọn vị trí mới cho <strong>{locationById.get(editingLocId)?.name}</strong>: bấm vào một điểm bất kỳ trên bản đồ bên dưới.
+        </p>
+      )}
+
+      {showAddLocation && (
+        <form className="inline-form-card" onSubmit={handleAddLocation}>
+          <h3>Thêm địa điểm mới</h3>
+          <div className="form-grid">
+            <input
+              placeholder="Tên địa điểm"
+              value={newLocName}
+              onChange={(e) => setNewLocName(e.target.value)}
+              required
+            />
+            <select value={newLocLevel} onChange={(e) => setNewLocLevel(e.target.value)}>
+              <option value="realm">Vùng đất</option>
+              <option value="country">Quốc gia</option>
+              <option value="region">Khu vực</option>
+              <option value="place">Nơi chốn</option>
+            </select>
+            <select value={newLocParent} onChange={(e) => setNewLocParent(e.target.value)}>
+              <option value="">Không có cấp cha</option>
+              {timeline.locations.map((loc) => (
+                <option key={loc.id} value={loc.id}>{loc.name}</option>
+              ))}
+            </select>
+            <input type="number" min={2} max={98} value={newLocX} onChange={(e) => setNewLocX(e.target.value)} placeholder="Tọa độ ngang (2-98)" />
+            <input type="number" min={2} max={98} value={newLocY} onChange={(e) => setNewLocY(e.target.value)} placeholder="Tọa độ dọc (2-98)" />
+            <button type="submit" disabled={busy}>Lưu địa điểm</button>
+          </div>
+        </form>
+      )}
+
+      {showAddMove && (
+        <form className="inline-form-card" onSubmit={handleAddMove}>
+          <h3>Ghi vị trí nhân vật kèm bằng chứng</h3>
+          <div className="form-grid">
+            <select value={moveCharId} onChange={(e) => setMoveCharId(e.target.value)} required>
+              <option value="">Chọn nhân vật</option>
+              {timeline.characters.map((c) => (
+                <option key={c.character_id} value={c.character_id}>{c.primary_name}</option>
+              ))}
+            </select>
+            <select value={moveLocId} onChange={(e) => setMoveLocId(e.target.value)} required>
+              <option value="">Chọn địa điểm</option>
+              {timeline.locations.map((l) => (
+                <option key={l.id} value={l.id}>{l.name}</option>
+              ))}
+            </select>
+            <input type="number" min={1} value={moveFromChap} onChange={(e) => setMoveFromChap(e.target.value)} placeholder="Từ chương" required />
+            <select value={moveCertainty} onChange={(e) => setMoveCertainty(e.target.value as 'confirmed' | 'uncertain')}>
+              <option value="confirmed">Chắc chắn</option>
+              <option value="uncertain">Chưa chắc (đưa vào chờ duyệt)</option>
+            </select>
+            <select value={moveChapterId} onChange={(e) => setMoveChapterId(e.target.value)} required>
+              <option value="">Chọn chương bằng chứng</option>
+              {chapters.map((ch) => (
+                <option key={ch.id} value={ch.id}>Chương {ch.number}: {ch.title}</option>
+              ))}
+            </select>
+            <select value={moveParaId} onChange={(e) => setMoveParaId(e.target.value)} required>
+              <option value="">Chọn đoạn văn</option>
+              {moveParagraphs.map((p) => (
+                <option key={p.id} value={p.id}>Đoạn {p.position}: {p.content.slice(0, 48)}...</option>
+              ))}
+            </select>
+          </div>
+          <textarea
+            rows={2}
+            placeholder="Dán câu gốc làm bằng chứng từ đoạn văn trên..."
+            value={moveQuote}
+            onChange={(e) => setMoveQuote(e.target.value)}
+            required
+          />
+          <button type="submit" disabled={busy}>Lưu mốc vị trí</button>
+        </form>
+      )}
+
+      {/* Bố cục chính: Thanh bên trái (Hồ sơ nhân vật) + Bản đồ 2D */}
+      <div className="timeline-workspace">
+        <aside className="timeline-sidebar" aria-label="Hồ sơ nhân vật">
+          {selectedChar ? (
+            <div className="char-profile-card">
+              <div className="char-profile-top">
+                {selectedChar.avatar_url ? (
+                  <img src={selectedChar.avatar_url} alt={selectedChar.primary_name} className="char-avatar-lg" />
+                ) : (
+                  <div className="char-avatar-lg initials">{getInitials(selectedChar.primary_name)}</div>
+                )}
+                <div>
+                  <h3>{selectedChar.primary_name}</h3>
+                  {selectedChar.aliases.length > 0 && (
+                    <p className="muted-text">Tên khác: {selectedChar.aliases.join(', ')}</p>
+                  )}
+                  <span className={`status-pill status-${selectedChar.life_status}`}>
+                    {LIFE_STATUS_LABELS[selectedChar.life_status] ?? selectedChar.life_status}
+                  </span>
+                  {selectedChar.faction && <span className="faction-pill">{selectedChar.faction}</span>}
+                </div>
+              </div>
+
+              <div className="profile-section">
+                <strong>Địa điểm ở chương {timeline.selected_chapter}:</strong>
+                <p>
+                  {selectedChar.current_location_name
+                    ? `${selectedChar.current_location_name} (từ chương ${selectedChar.from_chapter})`
+                    : 'Chưa rõ ở đâu'}
+                </p>
+              </div>
+
+              {selectedChar.quote_text && (
+                <div className="profile-section">
+                  <strong>Câu gốc làm bằng chứng (Chương {selectedChar.chapter_number}):</strong>
+                  <blockquote className="quote-box">“{selectedChar.quote_text}”</blockquote>
+                </div>
+              )}
+
+              <div className="profile-section">
+                <strong>Điều nhân vật đã biết tới chương {timeline.selected_chapter}:</strong>
+                {selectedChar.known_facts.length > 0 ? (
+                  <ul>{selectedChar.known_facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+                ) : (
+                  <p className="muted-text">Chưa có ghi nhận.</p>
+                )}
+              </div>
+
+              <div className="profile-section">
+                <strong>Manh mối liên quan:</strong>
+                {selectedChar.related_clues.length > 0 ? (
+                  <ul>{selectedChar.related_clues.map((c, i) => <li key={i}>{c}</li>)}</ul>
+                ) : (
+                  <p className="muted-text">Chưa có manh mối gắn tên.</p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="muted-text">
+              Bấm vào một nhân vật trên bản đồ hoặc trong mục "Chưa rõ ở đâu" để xem hồ sơ và câu gốc bằng chứng.
+            </p>
+          )}
+        </aside>
+
+        <div className="timeline-map-area">
+          <div
+            className={editingLocId ? 'map-canvas editing' : 'map-canvas'}
+            onClick={handleMapClick}
+          >
+            {/* Vệt đường đi mờ từ chương trước */}
+            <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
+              {timeline.characters.map((c) => {
+                if (!c.current_location_id || !c.previous_location_id) return null
+                const cur = locationById.get(c.current_location_id)
+                const prev = locationById.get(c.previous_location_id)
+                if (!cur || !prev) return null
+                return (
+                  <line
+                    key={`trail-${c.character_id}`}
+                    x1={prev.map_x}
+                    y1={prev.map_y}
+                    x2={cur.map_x}
+                    y2={cur.map_y}
+                    stroke="#94a3b8"
+                    strokeWidth="0.7"
+                    strokeDasharray="2 1.5"
+                    opacity="0.75"
+                  />
+                )
+              })}
+            </svg>
+
+            {timeline.locations.map((loc) => {
+              const charsHere = charsByLocation.get(loc.id) ?? []
+              return (
+                <div
+                  key={loc.id}
+                  className="map-location-zone"
+                  style={{ left: `${loc.map_x}%`, top: `${loc.map_y}%`, borderColor: loc.color }}
+                >
+                  <div className="zone-header">
+                    <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
+                    <strong>{loc.name}</strong>
+                  </div>
+                  <div className="zone-tokens">
+                    {charsHere.map((c) => (
+                      <button
+                        key={c.character_id}
+                        type="button"
+                        className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setSelectedChar(c)
+                        }}
+                        title={`${c.primary_name} (${LIFE_STATUS_LABELS[c.life_status] ?? c.life_status})`}
+                      >
+                        {c.avatar_url ? (
+                          <img src={c.avatar_url} alt={c.primary_name} className="token-img" />
+                        ) : (
+                          <span className="token-initials">{getInitials(c.primary_name)}</span>
+                        )}
+                        <span className="token-name">{c.primary_name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="unknown-zone">
+            <h3>Chưa rõ ở đâu ({unknownChars.length})</h3>
+            {unknownChars.length === 0 ? (
+              <p className="muted-text">Tất cả nhân vật đang lọc đều đã có vị trí có bằng chứng ở chương này.</p>
+            ) : (
+              <div className="zone-tokens">
+                {unknownChars.map((c) => (
+                  <button
+                    key={c.character_id}
+                    type="button"
+                    className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
+                    onClick={() => setSelectedChar(c)}
+                  >
+                    <span className="token-initials">{getInitials(c.primary_name)}</span>
+                    <span className="token-name">{c.primary_name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {timeline.pending_locations.length > 0 && (
+            <div className="pending-locations-box">
+              <h3>Mốc vị trí chưa chắc — chờ duyệt ({timeline.pending_locations.length})</h3>
+              {timeline.pending_locations.map((item) => (
+                <div key={item.id} className="pending-item">
+                  <span>
+                    <strong>{item.location_name}</strong> (từ chương {item.from_chapter}) — “{item.quote_text}”
+                  </span>
+                  <div className="pending-btns">
+                    <button type="button" onClick={() => handleReviewPending(item.id, 'approved')}>Duyệt</button>
+                    <button type="button" className="secondary-btn" onClick={() => handleReviewPending(item.id, 'rejected')}>Từ chối</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}

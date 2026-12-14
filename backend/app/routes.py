@@ -14,6 +14,15 @@ from app.contradictions import (
 )
 from app.db import get_connection
 from app.qa import answer_question, get_qa_suggestions
+from app.timeline import (
+    create_arc,
+    create_character_location,
+    create_location,
+    get_timeline,
+    review_character_location,
+    update_character_profile,
+    update_location,
+)
 from app.repositories import (
     add_character_knowledge,
     create_character,
@@ -43,7 +52,17 @@ from app.schemas import (
     CharacterCreateRequest,
     CharacterDetailResponse,
     CharacterListResponse,
+    CharacterLocationCreateRequest,
+    CharacterLocationEntry,
+    CharacterLocationReviewRequest,
+    CharacterProfileUpdateRequest,
     CharacterSummary,
+    LocationCreateRequest,
+    LocationItem,
+    LocationUpdateRequest,
+    StoryArcCreateRequest,
+    StoryArcItem,
+    TimelineResponse,
     ChapterDetailResponse,
     ChapterImportResponse,
     ChapterListResponse,
@@ -566,5 +585,125 @@ def review_story_fact(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/timeline", response_model=TimelineResponse)
+def get_story_timeline(
+    story_id: str,
+    request: Request,
+    chapter: int | None = Query(default=None),
+    arc_id: str | None = Query(default=None),
+    faction: str = Query(default=""),
+    status: str = Query(default=""),
+    q: str = Query(default=""),
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_timeline(conn, story_id, chapter=chapter, arc_id=arc_id, faction=faction, status=status, q=q)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/arcs", response_model=StoryArcItem)
+def add_story_arc(
+    story_id: str,
+    payload: StoryArcCreateRequest,
+    request: Request,
+) -> StoryArcItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_arc(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/locations", response_model=LocationItem)
+def add_story_location(
+    story_id: str,
+    payload: LocationCreateRequest,
+    request: Request,
+) -> LocationItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_location(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.patch("/stories/{story_id}/locations/{location_id}", response_model=LocationItem)
+def edit_story_location(
+    story_id: str,
+    location_id: str,
+    payload: LocationUpdateRequest,
+    request: Request,
+) -> LocationItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return update_location(conn, story_id, location_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.patch("/stories/{story_id}/characters/{character_id}/profile")
+def edit_character_profile(
+    story_id: str,
+    character_id: str,
+    payload: CharacterProfileUpdateRequest,
+    request: Request,
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        update_character_profile(conn, story_id, character_id, payload)
+        return {"status": "ok"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-locations", response_model=CharacterLocationEntry)
+def add_character_location(
+    story_id: str,
+    payload: CharacterLocationCreateRequest,
+    request: Request,
+) -> CharacterLocationEntry:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_character_location(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-locations/{entry_id}/review")
+def review_story_character_location(
+    story_id: str,
+    entry_id: str,
+    payload: CharacterLocationReviewRequest,
+    request: Request,
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        review_character_location(conn, story_id, entry_id, payload.decision)
+        return {"status": "ok"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()

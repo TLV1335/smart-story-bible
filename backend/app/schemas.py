@@ -344,3 +344,121 @@ class FactImportResponse(BaseModel):
     deferred_count: int
     accepted: list[FactItem]
     rejected: list[RejectedFactItem]
+
+
+class StoryArcItem(BaseModel):
+    id: str
+    story_id: str
+    name: str
+    arc_order: int
+    start_chapter: int
+    end_chapter: int | None
+    is_current: bool
+
+
+class StoryArcCreateRequest(BaseModel):
+    name: str
+    arc_order: int = 1
+    start_chapter: int = 1
+    end_chapter: int | None = None
+    is_current: bool = False
+
+
+class LocationItem(BaseModel):
+    id: str
+    story_id: str
+    name: str
+    level: str
+    parent_id: str | None
+    map_x: float
+    map_y: float
+    color: str
+
+
+class LocationCreateRequest(BaseModel):
+    name: str
+    level: str = "place"
+    parent_id: str | None = None
+    map_x: float = 50.0
+    map_y: float = 50.0
+    color: str = "#38bdf8"
+
+
+class LocationUpdateRequest(BaseModel):
+    name: str | None = None
+    level: str | None = None
+    parent_id: str | None = None
+    map_x: float | None = None
+    map_y: float | None = None
+    color: str | None = None
+
+
+class CharacterProfileUpdateRequest(BaseModel):
+    faction: str | None = None
+    life_status: str | None = None
+    avatar_url: str | None = None
+
+
+class CharacterLocationCreateRequest(BaseModel):
+    character_id: str
+    location_id: str
+    from_chapter: int
+    to_chapter: int | None = None
+    certainty: str = "confirmed"
+    chapter_id: str
+    paragraph_id: str
+    quote_text: str
+
+
+class CharacterLocationReviewRequest(BaseModel):
+    decision: str
+
+
+class CharacterLocationEntry(BaseModel):
+    id: str
+    story_id: str
+    character_id: str
+    location_id: str
+    location_name: str
+    from_chapter: int
+    to_chapter: int | None
+    certainty: str
+    review_status: str
+    chapter_id: str
+    chapter_number: int
+    paragraph_id: str | None
+    quote_text: str
+
+
+class TimelineCharacterItem(BaseModel):
+    character_id: str
+    primary_name: str
+    aliases: list[str]
+    faction: str
+    life_status: str
+    avatar_url: str
+    current_location_id: str | None
+    current_location_name: str | None
+    from_chapter: int | None
+    certainty: str | None
+    chapter_id: str | None
+    chapter_number: int | None
+    paragraph_id: str | None
+    quote_text: str
+    previous_location_id: str | None
+    previous_location_name: str | None
+    known_facts: list[str]
+    related_clues: list[str]
+
+
+class TimelineResponse(BaseModel):
+    story_id: str
+    arcs: list[StoryArcItem]
+    selected_arc_id: str | None
+    selected_chapter: int
+    min_chapter: int
+    max_chapter: int
+    factions: list[str]
+    locations: list[LocationItem]
+    characters: list[TimelineCharacterItem]
+    pending_locations: list[CharacterLocationEntry]

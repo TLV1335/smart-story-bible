@@ -585,3 +585,150 @@ export async function dismissContradiction(
     },
   )
 }
+
+export interface StoryArcItem {
+  id: string
+  story_id: string
+  name: string
+  arc_order: number
+  start_chapter: number
+  end_chapter: number | null
+  is_current: boolean
+}
+
+export interface LocationItem {
+  id: string
+  story_id: string
+  name: string
+  level: string
+  parent_id: string | null
+  map_x: number
+  map_y: number
+  color: string
+}
+
+export interface TimelineCharacterItem {
+  character_id: string
+  primary_name: string
+  aliases: string[]
+  faction: string
+  life_status: string
+  avatar_url: string
+  current_location_id: string | null
+  current_location_name: string | null
+  from_chapter: number | null
+  certainty: string | null
+  chapter_id: string | null
+  chapter_number: number | null
+  paragraph_id: string | null
+  quote_text: string
+  previous_location_id: string | null
+  previous_location_name: string | null
+  known_facts: string[]
+  related_clues: string[]
+}
+
+export interface CharacterLocationEntry {
+  id: string
+  story_id: string
+  character_id: string
+  location_id: string
+  location_name: string
+  from_chapter: number
+  to_chapter: number | null
+  certainty: string
+  review_status: string
+  chapter_id: string
+  chapter_number: number
+  paragraph_id: string | null
+  quote_text: string
+}
+
+export interface TimelineResponse {
+  story_id: string
+  arcs: StoryArcItem[]
+  selected_arc_id: string | null
+  selected_chapter: number
+  min_chapter: number
+  max_chapter: number
+  factions: string[]
+  locations: LocationItem[]
+  characters: TimelineCharacterItem[]
+  pending_locations: CharacterLocationEntry[]
+}
+
+export async function fetchTimeline(
+  storyId: string,
+  params: { chapter?: number; arcId?: string; faction?: string; status?: string; q?: string } = {},
+): Promise<TimelineResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const search = new URLSearchParams()
+  if (params.chapter !== undefined) search.set('chapter', String(params.chapter))
+  if (params.arcId) search.set('arc_id', params.arcId)
+  if (params.faction) search.set('faction', params.faction)
+  if (params.status) search.set('status', params.status)
+  if (params.q) search.set('q', params.q)
+  const qs = search.toString()
+  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline${qs ? `?${qs}` : ''}`)
+}
+
+export async function createLocation(
+  storyId: string,
+  payload: { name: string; level: string; parent_id?: string | null; map_x: number; map_y: number; color?: string },
+): Promise<LocationItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<LocationItem>(`/api/stories/${safeStoryId}/locations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updateLocation(
+  storyId: string,
+  locationId: string,
+  payload: { map_x?: number; map_y?: number; name?: string; level?: string },
+): Promise<LocationItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeLocId = assertSafeIdentifier(locationId, 'địa điểm')
+  return requestJson<LocationItem>(`/api/stories/${safeStoryId}/locations/${safeLocId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function createCharacterLocation(
+  storyId: string,
+  payload: {
+    character_id: string
+    location_id: string
+    from_chapter: number
+    to_chapter?: number | null
+    certainty: string
+    chapter_id: string
+    paragraph_id: string
+    quote_text: string
+  },
+): Promise<CharacterLocationEntry> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterLocationEntry>(`/api/stories/${safeStoryId}/character-locations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function reviewCharacterLocation(
+  storyId: string,
+  entryId: string,
+  decision: 'approved' | 'rejected',
+): Promise<void> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeEntryId = assertSafeIdentifier(entryId, 'mốc vị trí')
+  await requestJson<{ status: string }>(`/api/stories/${safeStoryId}/character-locations/${safeEntryId}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  })
+}

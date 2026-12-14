@@ -43,6 +43,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -97,6 +98,7 @@ export function App() {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<'overview' | 'timeline'>('overview')
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
@@ -595,6 +597,32 @@ export function App() {
               <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
               {loadingOverview && <span className="loading-note">Đang cập nhật số liệu...</span>}
             </div>
+
+            <div className="workspace-tabs" role="tablist" aria-label="Chuyển trang chức năng">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'overview'}
+                className={activeTab === 'overview' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('overview')}
+              >
+                Tổng quan &amp; Quản lý
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'timeline'}
+                className={activeTab === 'timeline' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('timeline')}
+              >
+                Dòng thời gian
+              </button>
+            </div>
+
+            {activeTab === 'timeline' ? (
+              <Timeline2DView storyId={selectedStoryId} chapters={chapters} />
+            ) : (
+              <>
 
             <div className="stats-grid">
               <article className="stat-card">
@@ -1728,6 +1756,8 @@ export function App() {
                 </ul>
               )}
             </section>
+              </>
+            )}
           </section>
         )}
       </main>
