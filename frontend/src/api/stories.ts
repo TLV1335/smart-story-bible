@@ -712,6 +712,7 @@ export interface TimelineCharacterItem {
   quote_text: string
   previous_location_id: string | null
   previous_location_name: string | null
+  trail_location_ids?: string[]
   known_facts: string[]
   related_clues: string[]
 }
@@ -925,4 +926,68 @@ export interface ChapterTreeResponse {
 export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
+}
+
+export interface StorySnapshotItem {
+  id: string
+  story_id: string
+  label: string
+  created_at: string
+}
+
+export interface StorySnapshotDiffResponse {
+  snapshot_id: string
+  chapters_added: number[]
+  chapters_removed: number[]
+  chapters_changed: number[]
+  facts_diff_count: number
+  clues_diff_count: number
+}
+
+export interface StorySnapshotRollbackResponse {
+  snapshot_id: string
+  restored_chapters: number
+  restored_facts: number
+  restored_clues: number
+}
+
+export function getStoryExportUrl(storyId: string, format: 'md' | 'docx'): string {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFormat = format === 'docx' ? 'docx' : 'md'
+  return buildApiUrl(`/api/stories/${safeStoryId}/export?format=${safeFormat}`)
+}
+
+export async function fetchStorySnapshots(storyId: string): Promise<StorySnapshotItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StorySnapshotItem[]>(`/api/stories/${safeStoryId}/snapshots`)
+}
+
+export async function createStorySnapshot(storyId: string, label: string): Promise<StorySnapshotItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StorySnapshotItem>(`/api/stories/${safeStoryId}/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label }),
+  })
+}
+
+export async function diffStorySnapshot(
+  storyId: string,
+  snapshotId: string,
+): Promise<StorySnapshotDiffResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeSnapId = assertSafeIdentifier(snapshotId, 'phiên bản')
+  return requestJson<StorySnapshotDiffResponse>(`/api/stories/${safeStoryId}/snapshots/${safeSnapId}/diff`)
+}
+
+export async function rollbackStorySnapshot(
+  storyId: string,
+  snapshotId: string,
+): Promise<StorySnapshotRollbackResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeSnapId = assertSafeIdentifier(snapshotId, 'phiên bản')
+  return requestJson<StorySnapshotRollbackResponse>(
+    `/api/stories/${safeStoryId}/snapshots/${safeSnapId}/rollback`,
+    { method: 'POST' },
+  )
 }

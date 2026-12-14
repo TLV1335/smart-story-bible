@@ -484,6 +484,7 @@ class TimelineCharacterItem(BaseModel):
     paragraph_id: str | None
     quote_text: str
     previous_location_id: str | None
+    trail_location_ids: list[str] = []
     previous_location_name: str | None
     known_facts: list[str]
     related_clues: list[str]
@@ -593,3 +594,30 @@ class ChapterTreeResponse(BaseModel):
     story_id: str
     total_chapters: int
     groups: list[ChapterTreeGroup]
+
+
+class StorySnapshotCreateRequest(BaseModel):
+    label: str = ""
+
+
+class StorySnapshotItem(BaseModel):
+    id: str
+    story_id: str
+    label: str
+    created_at: str
+
+
+class StorySnapshotDiffResponse(BaseModel):
+    snapshot_id: str
+    chapters_added: list[int]
+    chapters_removed: list[int]
+    chapters_changed: list[int]
+    facts_diff_count: int
+    clues_diff_count: int
+
+
+class StorySnapshotRollbackResponse(BaseModel):
+    snapshot_id: str
+    restored_chapters: int
+    restored_facts: int
+    restored_clues: int

@@ -25,6 +25,13 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.backup import create_backup, export_story_facts_json
+from app.export_and_versions import (
+    create_story_snapshot,
+    diff_story_snapshot,
+    export_story_bundle,
+    list_story_snapshots,
+    rollback_story_snapshot,
+)
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
@@ -122,6 +129,10 @@ from app.schemas import (
     SemanticSearchResponse,
     StoryListResponse,
     StoryOverview,
+    StorySnapshotCreateRequest,
+    StorySnapshotDiffResponse,
+    StorySnapshotItem,
+    StorySnapshotRollbackResponse,
     SuspectChapterItem,
     VectorIndexResponse,
 )
@@ -727,6 +738,80 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.get("/stories/{story_id}/export")
+def download_story_export(
+    story_id: str,
+    request: Request,
+    format: str = Query(default="md", pattern="^(md|docx)$"),
+) -> Response:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        content, media_type, filename = export_story_bundle(conn, story_id, fmt=format)
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/snapshots", response_model=list[StorySnapshotItem])
+def read_story_snapshots(story_id: str, request: Request) -> list[StorySnapshotItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_story_snapshots(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/snapshots", response_model=StorySnapshotItem)
+def post_story_snapshot(
+    story_id: str,
+    payload: StorySnapshotCreateRequest,
+    request: Request,
+) -> StorySnapshotItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_story_snapshot(conn, story_id, payload.label)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/snapshots/{snapshot_id}/diff", response_model=StorySnapshotDiffResponse)
+def read_story_snapshot_diff(story_id: str, snapshot_id: str, request: Request) -> StorySnapshotDiffResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        diff = diff_story_snapshot(conn, story_id, snapshot_id)
+        if diff is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản đã chụp.")
+        return diff
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/snapshots/{snapshot_id}/rollback", response_model=StorySnapshotRollbackResponse)
+def post_rollback_story_snapshot(
+    story_id: str,
+    snapshot_id: str,
+    request: Request,
+) -> StorySnapshotRollbackResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = rollback_story_snapshot(conn, story_id, snapshot_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản đã chụp.")
+        return res
+    finally:
+        conn.close()
 
 
 @router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)

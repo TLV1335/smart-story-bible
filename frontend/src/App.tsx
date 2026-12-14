@@ -55,6 +55,7 @@ import {
 } from './api/stories'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { ExportAndVersionsPanel } from './components/ExportAndVersionsPanel'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
@@ -2060,6 +2061,10 @@ export function App() {
               )}
             </section>
             <CharacterNetworkPanel storyId={selectedStoryId} />
+            <ExportAndVersionsPanel
+              storyId={selectedStoryId}
+              onRolledBack={() => loadStoryDetails(selectedStoryId)}
+            />
               </>
             )}
           </section>

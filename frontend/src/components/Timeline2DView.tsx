@@ -65,6 +65,7 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
   const [searchText, setSearchText] = useState('')
   const [selectedChar, setSelectedChar] = useState<TimelineCharacterItem | null>(null)
   const [selectedLocId, setSelectedLocId] = useState<string | null>(null)
+  const [focusedParentLocId, setFocusedParentLocId] = useState<string | null>(null)
   const [editingLocId, setEditingLocId] = useState<string | null>(null)
   const [showAddLocation, setShowAddLocation] = useState(false)
   const [showAddMove, setShowAddMove] = useState(false)
@@ -643,6 +644,16 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
         </aside>
 
         <div className="timeline-map-area">
+          {focusedParentLocId && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+              <span className="badge-tag">
+                Đang phóng vào: {locationById.get(focusedParentLocId)?.name ?? focusedParentLocId}
+              </span>
+              <button type="button" className="secondary-btn" onClick={() => setFocusedParentLocId(null)}>
+                ← Quay ra toàn bản đồ
+              </button>
+            </div>
+          )}
           <div
             className="map-stage-3d-viewport"
             role="region"
@@ -668,20 +679,24 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                   onClick={handleMapClick}
                 />
               )}
-              {/* Vệt đường đi mờ từ chương trước */}
+              {/* Vệt đường đi mờ qua các chương trước theo mốc chương */}
               <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
                 {timeline.characters.map((c) => {
-                  if (!c.current_location_id || !c.previous_location_id) return null
-                  const cur = locationById.get(c.current_location_id)
-                  const prev = locationById.get(c.previous_location_id)
-                  if (!cur || !prev) return null
+                  const trailIds =
+                    c.trail_location_ids && c.trail_location_ids.length >= 2
+                      ? c.trail_location_ids
+                      : c.previous_location_id && c.current_location_id
+                        ? [c.previous_location_id, c.current_location_id]
+                        : []
+                  const pts = trailIds
+                    .map((lid) => locationById.get(lid))
+                    .filter((loc): loc is NonNullable<typeof loc> => Boolean(loc))
+                  if (pts.length < 2) return null
                   return (
-                    <line
+                    <polyline
                       key={`trail-${c.character_id}`}
-                      x1={prev.map_x}
-                      y1={prev.map_y}
-                      x2={cur.map_x}
-                      y2={cur.map_y}
+                      fill="none"
+                      points={pts.map((p) => `${p.map_x},${p.map_y}`).join(' ')}
                       stroke="#94a3b8"
                       strokeWidth="0.7"
                       strokeDasharray="2 1.5"
@@ -691,8 +706,13 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                 })}
               </svg>
 
-              {timeline.locations.map((loc) => {
+              {timeline.locations
+                .filter((loc) =>
+                  focusedParentLocId ? loc.parent_id === focusedParentLocId : true,
+                )
+                .map((loc) => {
                 const charsHere = charsByLocation.get(loc.id) ?? []
+                const hasChildren = timeline.locations.some((child) => child.parent_id === loc.id)
                 return (
                   <div
                     key={loc.id}
@@ -707,6 +727,19 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
                       <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
                       <strong>{loc.name}</strong>
                     </button>
+                    {hasChildren && !focusedParentLocId && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', marginTop: '0.2rem' }}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setFocusedParentLocId(loc.id)
+                        }}
+                      >
+                        Phóng vào khu vực
+                      </button>
+                    )}
                     <div className="zone-tokens">
                       {charsHere.map((c) => (
                         <button
