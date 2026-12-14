@@ -13,10 +13,13 @@ from app.schemas import (
     CharacterDetailResponse,
     CharacterSummary,
     ChapterDetailResponse,
+    ChapterEntityMatchItem,
+    ChapterEntityProfileResponse,
     ChapterImportResponse,
     ChapterSummaryItem,
     ClueItem,
     CoMentionItem,
+    EntityProfileFactItem,
     FactImportItem,
     FactImportResponse,
     FactItem,
@@ -367,6 +370,7 @@ def get_chapter_detail(
         "SELECT id FROM chapters WHERE story_id = ? AND number > ? ORDER BY number ASC LIMIT 1",
         (story_id, chap_num),
     ).fetchone()
+    entity_links = _list_story_entity_links(conn, story_id)
     return ChapterDetailResponse(
         id=chap["id"],
         story_id=chap["story_id"],
@@ -385,6 +389,194 @@ def get_chapter_detail(
             )
             for r in para_rows
         ],
+        entity_links=entity_links,
+    )
+
+
+def _list_story_entity_links(conn: sqlite3.Connection, story_id: str) -> list[ChapterEntityMatchItem]:
+    entity_rows = conn.execute(
+        "SELECT id, primary_name, kind FROM entities WHERE story_id = ? ORDER BY primary_name ASC",
+        (story_id,),
+    ).fetchall()
+    alias_rows = conn.execute(
+        "SELECT entity_id, alias_name FROM entity_aliases WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    aliases_by_id: dict[str, list[str]] = defaultdict(list)
+    for row in alias_rows:
+        adata = dict(row)
+        aliases_by_id[str(adata["entity_id"])].append(str(adata["alias_name"]))
+
+    links: list[ChapterEntityMatchItem] = []
+    seen_names: set[str] = set()
+    for row in entity_rows:
+        edata = dict(row)
+        eid = str(edata["id"])
+        pname = str(edata["primary_name"])
+        seen_names.add(pname.strip().lower())
+        links.append(
+            ChapterEntityMatchItem(
+                entity_id=eid,
+                primary_name=pname,
+                kind=str(edata["kind"]),
+                aliases=aliases_by_id.get(eid, []),
+            )
+        )
+
+    loc_rows = conn.execute(
+        "SELECT id, name FROM locations WHERE story_id = ? ORDER BY name ASC",
+        (story_id,),
+    ).fetchall()
+    for row in loc_rows:
+        ldata = dict(row)
+        lname = str(ldata["name"]).strip()
+        if lname and lname.lower() not in seen_names:
+            seen_names.add(lname.lower())
+            links.append(
+                ChapterEntityMatchItem(
+                    entity_id=f"loc:{ldata['id']}",
+                    primary_name=lname,
+                    kind="location",
+                    aliases=[],
+                )
+            )
+    return links
+
+
+def get_entity_profile_at_chapter(
+    conn: sqlite3.Connection,
+    story_id: str,
+    entity_id: str,
+    at_chapter: int | None = None,
+) -> ChapterEntityProfileResponse | None:
+    if not story_exists(conn, story_id):
+        return None
+
+    max_chap_row = conn.execute(
+        "SELECT COALESCE(MAX(number), 999999) AS max_num FROM chapters WHERE story_id = ?",
+        (story_id,),
+    ).fetchone()
+    effective_chap = at_chapter if at_chapter is not None else int(dict(max_chap_row)["max_num"])
+
+    primary_name = ""
+    kind = "character"
+    faction = ""
+    life_status = ""
+    aliases: list[str] = []
+
+    if entity_id.startswith("loc:"):
+        loc_id = entity_id[4:]
+        loc_row = conn.execute(
+            "SELECT id, name FROM locations WHERE id = ? AND story_id = ?",
+            (loc_id, story_id),
+        ).fetchone()
+        if loc_row is None:
+            return None
+        primary_name = str(dict(loc_row)["name"])
+        kind = "location"
+    else:
+        ent_row = conn.execute(
+            "SELECT id, primary_name, kind, faction, life_status FROM entities WHERE id = ? AND story_id = ?",
+            (entity_id, story_id),
+        ).fetchone()
+        if ent_row is None:
+            return None
+        ent = dict(ent_row)
+        primary_name = str(ent["primary_name"])
+        kind = str(ent["kind"])
+        faction = str(ent.get("faction") or "")
+        life_status = str(ent.get("life_status") or "")
+        aliases = [
+            str(dict(r)["alias_name"])
+            for r in conn.execute(
+                "SELECT alias_name FROM entity_aliases WHERE entity_id = ? AND story_id = ?",
+                (entity_id, story_id),
+            ).fetchall()
+        ]
+
+    names_lower = {primary_name.strip().lower(), *(a.strip().lower() for a in aliases if a.strip())}
+
+    current_location: str | None = None
+    if kind == "character" and not entity_id.startswith("loc:"):
+        cl_row = conn.execute(
+            """
+            SELECT l.name AS loc_name
+            FROM character_locations cl
+            JOIN locations l ON l.id = cl.location_id
+            WHERE cl.story_id = ? AND cl.character_id = ? AND cl.review_status = 'approved' AND cl.from_chapter <= ?
+            ORDER BY cl.from_chapter DESC, cl.created_at DESC
+            LIMIT 1
+            """,
+            (story_id, entity_id, effective_chap),
+        ).fetchone()
+        if cl_row is not None:
+            current_location = str(dict(cl_row)["loc_name"])
+
+    fact_rows = conn.execute(
+        """
+        SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        WHERE f.story_id = ? AND f.review_status = 'approved' AND f.start_chapter <= ?
+        ORDER BY f.start_chapter DESC, f.created_at DESC
+        """,
+        (story_id, effective_chap),
+    ).fetchall()
+
+    recent_facts: list[EntityProfileFactItem] = []
+    for r in fact_rows:
+        fdata = dict(r)
+        subj_low = str(fdata["subject_name"]).strip().lower()
+        obj_low = str(fdata["object_name"]).strip().lower()
+        if subj_low in names_lower or obj_low in names_lower:
+            recent_facts.append(
+                EntityProfileFactItem(
+                    subject_name=str(fdata["subject_name"]),
+                    predicate=str(fdata["predicate"]),
+                    object_name=str(fdata["object_name"]),
+                    start_chapter=int(fdata["start_chapter"]),
+                    quote_text=str(fdata["quote_text"]),
+                )
+            )
+            if len(recent_facts) >= 6:
+                break
+
+    latest_quote: str | None = recent_facts[0].quote_text if recent_facts else None
+    latest_quote_chapter: int | None = recent_facts[0].start_chapter if recent_facts else None
+
+    if latest_quote is None:
+        para_rows = conn.execute(
+            """
+            SELECT c.number AS chapter_number, p.content
+            FROM paragraphs p
+            JOIN chapters c ON c.id = p.chapter_id
+            WHERE p.story_id = ? AND c.story_id = ? AND c.number <= ?
+            ORDER BY c.number DESC, p.position DESC
+            LIMIT 120
+            """,
+            (story_id, story_id, effective_chap),
+        ).fetchall()
+        for r in para_rows:
+            pdata = dict(r)
+            content_low = str(pdata["content"]).lower()
+            if any(name in content_low for name in names_lower):
+                latest_quote = str(pdata["content"])
+                latest_quote_chapter = int(pdata["chapter_number"])
+                break
+
+    return ChapterEntityProfileResponse(
+        story_id=story_id,
+        entity_id=entity_id,
+        primary_name=primary_name,
+        kind=kind,
+        aliases=aliases,
+        faction=faction,
+        life_status=life_status,
+        current_location=current_location,
+        at_chapter=effective_chap,
+        latest_quote=latest_quote,
+        latest_quote_chapter=latest_quote_chapter,
+        recent_facts=recent_facts,
     )
 
 

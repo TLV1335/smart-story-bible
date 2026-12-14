@@ -52,6 +52,7 @@ from app.repositories import (
     create_clue,
     get_chapter_detail,
     get_character_detail,
+    get_entity_profile_at_chapter,
     get_forgotten_clues,
     get_story_overview,
     import_chapters,
@@ -91,6 +92,7 @@ from app.schemas import (
     TimelineQueryRequest,
     TimelineResponse,
     ChapterDetailResponse,
+    ChapterEntityProfileResponse,
     ChapterImportResponse,
     ChapterListResponse,
     ChapterPreviewItem,
@@ -309,6 +311,23 @@ def read_story_chapter(story_id: str, chapter_id: str, request: Request) -> Chap
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy chương trong truyện đang chọn.")
         return detail
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/entities/{entity_id}/profile", response_model=ChapterEntityProfileResponse)
+def read_story_entity_profile(
+    story_id: str,
+    entity_id: str,
+    request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
+) -> ChapterEntityProfileResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        profile = get_entity_profile_at_chapter(conn, story_id, entity_id, at_chapter=at_chapter)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thực thể trong truyện đang chọn.")
+        return profile
     finally:
         conn.close()
 

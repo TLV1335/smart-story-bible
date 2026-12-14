@@ -84,6 +84,36 @@ class ParagraphItem(BaseModel):
     has_fact: bool = False
 
 
+class ChapterEntityMatchItem(BaseModel):
+    entity_id: str
+    primary_name: str
+    kind: str
+    aliases: list[str] = []
+
+
+class EntityProfileFactItem(BaseModel):
+    subject_name: str
+    predicate: str
+    object_name: str
+    start_chapter: int
+    quote_text: str
+
+
+class ChapterEntityProfileResponse(BaseModel):
+    story_id: str
+    entity_id: str
+    primary_name: str
+    kind: str
+    aliases: list[str]
+    faction: str = ""
+    life_status: str = ""
+    current_location: str | None = None
+    at_chapter: int
+    latest_quote: str | None = None
+    latest_quote_chapter: int | None = None
+    recent_facts: list[EntityProfileFactItem] = []
+
+
 class ChapterDetailResponse(BaseModel):
     id: str
     story_id: str
@@ -93,6 +123,7 @@ class ChapterDetailResponse(BaseModel):
     prev_chapter_id: str | None = None
     next_chapter_id: str | None = None
     paragraphs: list[ParagraphItem]
+    entity_links: list[ChapterEntityMatchItem] = []
 
 
 class SearchHit(BaseModel):

@@ -62,6 +62,36 @@ export interface ParagraphItem {
   has_fact?: boolean
 }
 
+export interface ChapterEntityMatchItem {
+  entity_id: string
+  primary_name: string
+  kind: string
+  aliases: string[]
+}
+
+export interface EntityProfileFactItem {
+  subject_name: string
+  predicate: string
+  object_name: string
+  start_chapter: number
+  quote_text: string
+}
+
+export interface ChapterEntityProfileResponse {
+  story_id: string
+  entity_id: string
+  primary_name: string
+  kind: string
+  aliases: string[]
+  faction: string
+  life_status: string
+  current_location: string | null
+  at_chapter: number
+  latest_quote: string | null
+  latest_quote_chapter: number | null
+  recent_facts: EntityProfileFactItem[]
+}
+
 export interface ChapterDetailResponse {
   id: string
   story_id: string
@@ -71,6 +101,7 @@ export interface ChapterDetailResponse {
   prev_chapter_id?: string | null
   next_chapter_id?: string | null
   paragraphs: ParagraphItem[]
+  entity_links?: ChapterEntityMatchItem[]
 }
 
 export interface SearchHit {
@@ -925,4 +956,16 @@ export interface ChapterTreeResponse {
 export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
+}
+
+export async function fetchEntityProfileAtChapter(
+  storyId: string,
+  entityId: string,
+  atChapter: number,
+): Promise<ChapterEntityProfileResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeEntityId = encodeURIComponent(entityId)
+  return requestJson<ChapterEntityProfileResponse>(
+    `/api/stories/${safeStoryId}/entities/${safeEntityId}/profile?at_chapter=${encodeURIComponent(String(atChapter))}`,
+  )
 }
