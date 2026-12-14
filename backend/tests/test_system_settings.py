@@ -9,7 +9,10 @@ from app.main import create_app
 
 def _make_client(tmp_path: Path, monkeypatch) -> tuple[TestClient, Path, str]:
     settings_file = tmp_path / "settings" / "system_settings.json"
+    env_file = tmp_path / ".env"
+    env_file.write_text("STORY_BIBLE_PORT=8000\n", encoding="utf-8")
     monkeypatch.setenv("STORY_BIBLE_SETTINGS_FILE", str(settings_file))
+    monkeypatch.setenv("STORY_BIBLE_ENV_FILE", str(env_file))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_config"))
 
     db_file = tmp_path / "storage_a" / "story_bible.sqlite3"

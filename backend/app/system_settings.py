@@ -45,6 +45,9 @@ def _save_settings_json(path: Path, data: dict[str, Any]) -> None:
 def _update_local_env_keys(updates: dict[str, str]) -> None:
     """Cập nhật một số khóa cấu hình không nhạy cảm trong .env cục bộ (nếu tệp đã tồn tại)."""
     env_path_raw = os.environ.get("STORY_BIBLE_ENV_FILE", "").strip()
+    if not env_path_raw and os.environ.get("STORY_BIBLE_SETTINGS_FILE", "").strip():
+        # Đang chạy cấu hình tách biệt (vd: kiểm thử) -> không ghi đè .env thật của máy nhà
+        return
     env_path = Path(env_path_raw) if env_path_raw else _project_root() / ".env"
     if not env_path.is_file():
         return
