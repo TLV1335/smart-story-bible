@@ -3,6 +3,7 @@ import { fetchChapterTree, type ChapterTreeGroup, type ChapterTreeResponse } fro
 
 interface ChapterTreeSidebarProps {
   storyId: string
+  storyTitle: string
   activeChapterId: string | null
   onSelectChapter: (chapterId: string) => void
 }
@@ -11,6 +12,7 @@ const PAGE_STEP = 50
 
 export function ChapterTreeSidebar({
   storyId,
+  storyTitle,
   activeChapterId,
   onSelectChapter,
 }: ChapterTreeSidebarProps) {
@@ -99,14 +101,19 @@ export function ChapterTreeSidebar({
         aria-label="Cây chương theo hồi"
       >
         <div className="tree-header">
-          {!collapsed && <strong>Cây chương ({totalCount})</strong>}
+          {!collapsed && (
+            <div className="tree-title-wrap">
+              <strong className="tree-story-title">{storyTitle || 'Truyện đang chọn'}</strong>
+              <span className="tree-count-sub">{totalCount} chương</span>
+            </div>
+          )}
           <button
             type="button"
             className="secondary-button"
             onClick={() => setCollapsed((v) => !v)}
             title={collapsed ? 'Mở cây chương' : 'Thu gọn cây chương'}
           >
-            {collapsed ? '«' : 'Thu gọn'}
+            {collapsed ? '»' : 'Thu gọn'}
           </button>
         </div>
 

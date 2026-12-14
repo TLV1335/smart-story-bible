@@ -717,33 +717,41 @@ export function App() {
             </button>
           </section>
         ) : authStatus?.auth_enabled && !authStatus.authenticated ? (
-          <section className="empty-card">
-            <h1>Đăng nhập tài khoản tác giả</h1>
-            <p>Chỉ tài khoản tác giả đã đăng nhập mới có thể xem và chỉnh sửa kho truyện.</p>
-            <form className="search-form" onSubmit={handleLogin} style={{ flexDirection: 'column', alignItems: 'stretch', maxWidth: 360, margin: '0 auto' }}>
-              <input
-                type="text"
-                className="search-input"
-                value={loginUsername}
-                onChange={(e) => setLoginUsername(e.target.value)}
-                placeholder="Tên đăng nhập"
-                aria-label="Tên đăng nhập"
-                required
-              />
-              <input
-                type="password"
-                className="search-input"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="Mật khẩu"
-                aria-label="Mật khẩu"
-                required
-              />
-              <button type="submit" className="primary-button" disabled={busyAction !== null}>
-                {busyAction === 'login' ? 'Đang đăng nhập...' : 'Đăng nhập'}
-              </button>
-            </form>
-          </section>
+          <div className="login-stage">
+            <section className="login-card">
+              <h1>Đăng nhập tài khoản tác giả</h1>
+              <p className="login-desc">
+                Chỉ tài khoản tác giả đã đăng nhập mới có thể xem và chỉnh sửa kho truyện.
+              </p>
+              <form className="login-form" onSubmit={handleLogin}>
+                <label className="login-field">
+                  <span>Tên đăng nhập</span>
+                  <input
+                    type="text"
+                    className="login-input"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    placeholder="tacgia"
+                    required
+                  />
+                </label>
+                <label className="login-field">
+                  <span>Mật khẩu</span>
+                  <input
+                    type="password"
+                    className="login-input"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu"
+                    required
+                  />
+                </label>
+                <button type="submit" className="primary-button login-submit" disabled={busyAction !== null}>
+                  {busyAction === 'login' ? 'Đang đăng nhập...' : 'Đăng nhập'}
+                </button>
+              </form>
+            </section>
+          </div>
         ) : loadingStories ? (
           <section className="empty-card">
             <p>Đang tải danh sách truyện...</p>
@@ -765,7 +773,15 @@ export function App() {
             </button>
           </section>
         ) : (
-          <div className="workspace-with-tree">
+          <div className={activeTab === 'timeline' ? 'workspace-with-tree timeline-active' : 'workspace-with-tree'}>
+            <ChapterTreeSidebar
+              storyId={selectedStoryId}
+              storyTitle={
+                overview?.title ?? stories.find((s) => s.id === selectedStoryId)?.title ?? 'Truyện đang chọn'
+              }
+              activeChapterId={activeChapter?.id ?? null}
+              onSelectChapter={(cid) => void handleOpenChapter(cid)}
+            />
             <section aria-live="polite" className="story-workspace">
             <div className="section-header">
               <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
@@ -2047,12 +2063,7 @@ export function App() {
               </>
             )}
           </section>
-
-          <ChapterTreeSidebar
-            storyId={selectedStoryId}
-            activeChapterId={activeChapter?.id ?? null}
-            onSelectChapter={(cid) => void handleOpenChapter(cid)}
-          />
+          {activeTab === 'overview' && <div className="workspace-spacer" aria-hidden="true" />}
           </div>
         )}
       </main>
