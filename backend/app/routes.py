@@ -24,6 +24,7 @@ from app.contradictions import (
     list_contradictions,
     run_contradiction_checks,
 )
+from app.backup import create_backup, export_story_facts_json
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
@@ -707,6 +708,23 @@ def get_story_character_network(story_id: str, request: Request) -> CharacterNet
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
         conn.close()
+
+
+@router.get("/stories/{story_id}/export-facts")
+def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return export_story_facts_json(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/backup/run")
+def run_manual_backup(request: Request) -> dict[str, str]:
+    backup_dir = create_backup(request.app.state.db_path)
+    return {"backup_dir": str(backup_dir)}
 
 
 @router.get("/stories/{story_id}/timeline", response_model=TimelineResponse)

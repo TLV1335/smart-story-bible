@@ -91,4 +91,10 @@ Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm 
   - Đặt biến môi trường `VITE_API_BASE_URL` trên Vercel bằng địa chỉ HTTPS của đường hầm.
   - Khi máy nhà tắt, giao diện vẫn mở và báo rõ **"Kho truyện trên máy nhà đang đóng"** cùng nút thử kết nối lại.
 
+## Sao lưu, xuất dữ kiện và khôi phục
+
+- **Sao lưu định kỳ trên máy tác giả:** Đặt `STORY_BIBLE_BACKUP_INTERVAL_MINUTES=60` khi chạy máy chủ hoặc chạy lệnh `.venv/bin/python scripts/backup_story_bible.py` (lưu vào `backups/`, nằm ngoài kho Git).
+- **Xuất dữ kiện JSON theo truyện:** `GET /api/stories/{story_id}/export-facts` xuất dữ kiện kèm chương, đoạn và câu gốc bằng chứng, cô lập chặt theo `story_id`.
+- **Khôi phục thử vào thư mục riêng (không ghi đè kho đang chạy):** `.venv/bin/python scripts/restore_story_bible.py backups/<thu-muc-sao-luu> <thu-muc-thu-nghiem>`.
+
 Chủ dự án: Waku. Quản lý và kiểm tra: Muse.
