@@ -292,6 +292,9 @@ function assertSafeIdentifier(value: string, label: string): string {
 function buildApiUrl(path: string): string {
   const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  if (!normalizedPath.startsWith('/api/') || normalizedPath.includes('..') || normalizedPath.includes('//')) {
+    throw new Error('Đường dẫn máy chủ không hợp lệ.')
+  }
   return safeBase ? `${safeBase}${normalizedPath}` : normalizedPath
 }
 
@@ -665,6 +668,195 @@ export interface CharacterNetworkResponse {
 export async function fetchCharacterNetwork(storyId: string): Promise<CharacterNetworkResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network`)
+}
+
+export interface StoryArcItem {
+  id: string
+  story_id: string
+  name: string
+  arc_order: number
+  start_chapter: number
+  end_chapter: number | null
+  is_current: boolean
+}
+
+export interface LocationItem {
+  id: string
+  story_id: string
+  name: string
+  level: string
+  parent_id: string | null
+  map_x: number
+  map_y: number
+  color: string
+}
+
+export interface TimelineCharacterItem {
+  character_id: string
+  primary_name: string
+  aliases: string[]
+  faction: string
+  life_status: string
+  avatar_url: string
+  current_location_id: string | null
+  current_location_name: string | null
+  from_chapter: number | null
+  certainty: string | null
+  chapter_id: string | null
+  chapter_number: number | null
+  paragraph_id: string | null
+  quote_text: string
+  previous_location_id: string | null
+  previous_location_name: string | null
+  known_facts: string[]
+  related_clues: string[]
+}
+
+export interface CharacterLocationEntry {
+  id: string
+  story_id: string
+  character_id: string
+  location_id: string
+  location_name: string
+  from_chapter: number
+  to_chapter: number | null
+  certainty: string
+  review_status: string
+  chapter_id: string
+  chapter_number: number
+  paragraph_id: string | null
+  quote_text: string
+}
+
+export interface ArcMovementItem {
+  character_id: string
+  character_name: string
+  location_name: string
+  chapter_number: number
+}
+
+export interface ArcSummary {
+  arc_name: string
+  start_chapter: number
+  end_chapter: number
+  entered: ArcMovementItem[]
+  left: ArcMovementItem[]
+  absent_characters: string[]
+}
+
+export interface TimelineResponse {
+  story_id: string
+  arcs: StoryArcItem[]
+  selected_arc_id: string | null
+  selected_chapter: number
+  min_chapter: number
+  max_chapter: number
+  factions: string[]
+  locations: LocationItem[]
+  characters: TimelineCharacterItem[]
+  pending_locations: CharacterLocationEntry[]
+  arc_summary?: ArcSummary | null
+}
+
+export async function fetchTimeline(
+  storyId: string,
+  params: { chapter?: number; arcId?: string; faction?: string; status?: string; q?: string } = {},
+): Promise<TimelineResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chapter: params.chapter ?? null,
+      arc_id: params.arcId ?? null,
+      faction: params.faction ?? '',
+      status: params.status ?? '',
+      q: params.q ?? '',
+    }),
+  })
+}
+
+export async function createLocation(
+  storyId: string,
+  payload: { name: string; level: string; parent_id?: string | null; map_x: number; map_y: number; color?: string },
+): Promise<LocationItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<LocationItem>(`/api/stories/${safeStoryId}/locations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updateLocation(
+  storyId: string,
+  locationId: string,
+  payload: { map_x?: number; map_y?: number; name?: string; level?: string },
+): Promise<LocationItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeLocId = assertSafeIdentifier(locationId, 'địa điểm')
+  return requestJson<LocationItem>(`/api/stories/${safeStoryId}/locations/${safeLocId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function createCharacterLocation(
+  storyId: string,
+  payload: {
+    character_id: string
+    location_id: string
+    from_chapter: number
+    to_chapter?: number | null
+    certainty: string
+    chapter_id: string
+    paragraph_id: string
+    quote_text: string
+  },
+): Promise<CharacterLocationEntry> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterLocationEntry>(`/api/stories/${safeStoryId}/character-locations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function reviewCharacterLocation(
+  storyId: string,
+  entryId: string,
+  decision: 'approved' | 'rejected',
+): Promise<void> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeEntryId = assertSafeIdentifier(entryId, 'mốc vị trí')
+  await requestJson<{ status: string }>(`/api/stories/${safeStoryId}/character-locations/${safeEntryId}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  })
+}
+
+export async function uploadCharacterAvatar(
+  storyId: string,
+  characterId: string,
+  file: File,
+): Promise<{ avatar_url: string }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  const form = new FormData()
+  form.append('file', file)
+  return requestJson<{ avatar_url: string }>(
+    `/api/stories/${safeStoryId}/characters/${safeCharId}/avatar`,
+    { method: 'POST', body: form },
+  )
+}
+
+export function resolveAssetUrl(path: string): string {
+  if (!path) return ''
+  if (path.startsWith('http://') || path.startsWith('https://')) return path
+  const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
+  return `${safeBase}${path}`
 }
 
 export interface EmbeddingStatusResponse {

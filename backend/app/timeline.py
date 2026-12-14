@@ -1,0 +1,686 @@
+"""Nghiệp vụ Dòng thời gian: phần truyện, địa điểm 2D và vị trí nhân vật kèm bằng chứng."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import uuid
+from pathlib import Path
+from typing import Any
+
+from .schemas import (
+    ArcMovementItem,
+    ArcSummary,
+    CharacterLocationCreateRequest,
+    CharacterLocationEntry,
+    CharacterProfileUpdateRequest,
+    LocationCreateRequest,
+    LocationItem,
+    LocationUpdateRequest,
+    StoryArcCreateRequest,
+    StoryArcItem,
+    TimelineCharacterItem,
+    TimelineResponse,
+)
+from .text_processing import normalize_for_match
+
+ALLOWED_LEVELS = {"realm", "country", "region", "place"}
+ALLOWED_LIFE_STATUSES = {"alive", "dead", "missing"}
+
+
+def _clamp_coord(value: float) -> float:
+    return max(2.0, min(98.0, float(value)))
+
+
+def _require_story(conn: sqlite3.Connection, story_id: str) -> None:
+    row = conn.execute("SELECT id FROM stories WHERE id = ?", (story_id,)).fetchone()
+    if row is None:
+        raise ValueError("Không tìm thấy truyện.")
+
+
+def list_arcs(conn: sqlite3.Connection, story_id: str) -> list[StoryArcItem]:
+    _require_story(conn, story_id)
+    rows = conn.execute(
+        "SELECT id, story_id, name, arc_order, start_chapter, end_chapter, is_current "
+        "FROM story_arcs WHERE story_id = ? ORDER BY arc_order ASC, start_chapter ASC",
+        (story_id,),
+    ).fetchall()
+    result: list[StoryArcItem] = []
+    for row in rows:
+        data: dict[str, Any] = dict(row)
+        result.append(
+            StoryArcItem(
+                id=str(data["id"]),
+                story_id=str(data["story_id"]),
+                name=str(data["name"]),
+                arc_order=int(data["arc_order"]),
+                start_chapter=int(data["start_chapter"]),
+                end_chapter=int(data["end_chapter"]) if data["end_chapter"] is not None else None,
+                is_current=bool(data["is_current"]),
+            )
+        )
+    return result
+
+
+def create_arc(conn: sqlite3.Connection, story_id: str, req: StoryArcCreateRequest) -> StoryArcItem:
+    _require_story(conn, story_id)
+    name = req.name.strip()
+    if not name:
+        raise ValueError("Tên phần truyện không được để trống.")
+    arc_id = f"arc-{uuid.uuid4().hex[:10]}"
+    with conn:
+        if req.is_current:
+            conn.execute("UPDATE story_arcs SET is_current = 0 WHERE story_id = ?", (story_id,))
+        conn.execute(
+            "INSERT INTO story_arcs (id, story_id, name, arc_order, start_chapter, end_chapter, is_current) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (arc_id, story_id, name, req.arc_order, req.start_chapter, req.end_chapter, int(req.is_current)),
+        )
+    return StoryArcItem(
+        id=arc_id,
+        story_id=story_id,
+        name=name,
+        arc_order=req.arc_order,
+        start_chapter=req.start_chapter,
+        end_chapter=req.end_chapter,
+        is_current=req.is_current,
+    )
+
+
+def list_locations(conn: sqlite3.Connection, story_id: str) -> list[LocationItem]:
+    _require_story(conn, story_id)
+    rows = conn.execute(
+        "SELECT id, story_id, name, level, parent_id, map_x, map_y, color "
+        "FROM locations WHERE story_id = ? ORDER BY level ASC, name ASC",
+        (story_id,),
+    ).fetchall()
+    items: list[LocationItem] = []
+    for row in rows:
+        data: dict[str, Any] = dict(row)
+        items.append(
+            LocationItem(
+                id=str(data["id"]),
+                story_id=str(data["story_id"]),
+                name=str(data["name"]),
+                level=str(data["level"]),
+                parent_id=str(data["parent_id"]) if data["parent_id"] else None,
+                map_x=float(data["map_x"]),
+                map_y=float(data["map_y"]),
+                color=str(data["color"]),
+            )
+        )
+    return items
+
+
+def create_location(conn: sqlite3.Connection, story_id: str, req: LocationCreateRequest) -> LocationItem:
+    _require_story(conn, story_id)
+    name = req.name.strip()
+    if not name:
+        raise ValueError("Tên địa điểm không được để trống.")
+    if req.level not in ALLOWED_LEVELS:
+        raise ValueError("Cấp bậc địa điểm không hợp lệ.")
+    if req.parent_id:
+        parent = conn.execute(
+            "SELECT id FROM locations WHERE id = ? AND story_id = ?",
+            (req.parent_id, story_id),
+        ).fetchone()
+        if parent is None:
+            raise ValueError("Địa điểm cha không thuộc truyện này.")
+
+    loc_id = f"loc-{uuid.uuid4().hex[:10]}"
+    mx = _clamp_coord(req.map_x)
+    my = _clamp_coord(req.map_y)
+    with conn:
+        conn.execute(
+            "INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (loc_id, story_id, name, req.level, req.parent_id, mx, my, req.color or "#38bdf8"),
+        )
+    return LocationItem(
+        id=loc_id,
+        story_id=story_id,
+        name=name,
+        level=req.level,
+        parent_id=req.parent_id,
+        map_x=mx,
+        map_y=my,
+        color=req.color or "#38bdf8",
+    )
+
+
+def update_location(
+    conn: sqlite3.Connection, story_id: str, location_id: str, req: LocationUpdateRequest
+) -> LocationItem:
+    _require_story(conn, story_id)
+    row = conn.execute(
+        "SELECT id, story_id, name, level, parent_id, map_x, map_y, color "
+        "FROM locations WHERE id = ? AND story_id = ?",
+        (location_id, story_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy địa điểm trong truyện này.")
+    cur: dict[str, Any] = dict(row)
+
+    name = req.name.strip() if req.name is not None else str(cur["name"])
+    if not name:
+        raise ValueError("Tên địa điểm không được để trống.")
+    level = req.level if req.level is not None else str(cur["level"])
+    if level not in ALLOWED_LEVELS:
+        raise ValueError("Cấp bậc địa điểm không hợp lệ.")
+    parent_id = req.parent_id if req.parent_id is not None else cur["parent_id"]
+    if parent_id == location_id:
+        raise ValueError("Địa điểm không thể tự làm cha của chính mình.")
+    mx = _clamp_coord(req.map_x) if req.map_x is not None else float(cur["map_x"])
+    my = _clamp_coord(req.map_y) if req.map_y is not None else float(cur["map_y"])
+    color = req.color if req.color is not None else str(cur["color"])
+
+    with conn:
+        conn.execute(
+            "UPDATE locations SET name = ?, level = ?, parent_id = ?, map_x = ?, map_y = ?, color = ? "
+            "WHERE id = ? AND story_id = ?",
+            (name, level, parent_id, mx, my, color, location_id, story_id),
+        )
+    return LocationItem(
+        id=location_id,
+        story_id=story_id,
+        name=name,
+        level=level,
+        parent_id=str(parent_id) if parent_id else None,
+        map_x=mx,
+        map_y=my,
+        color=color,
+    )
+
+
+def update_character_profile(
+    conn: sqlite3.Connection, story_id: str, character_id: str, req: CharacterProfileUpdateRequest
+) -> None:
+    _require_story(conn, story_id)
+    row = conn.execute(
+        "SELECT id, faction, life_status, avatar_url FROM entities "
+        "WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (character_id, story_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy nhân vật trong truyện này.")
+    cur: dict[str, Any] = dict(row)
+    faction = req.faction.strip() if req.faction is not None else str(cur["faction"])
+    life_status = req.life_status if req.life_status is not None else str(cur["life_status"])
+    if life_status not in ALLOWED_LIFE_STATUSES:
+        raise ValueError("Trạng thái nhân vật không hợp lệ.")
+    avatar_url = req.avatar_url.strip() if req.avatar_url is not None else str(cur["avatar_url"])
+    with conn:
+        conn.execute(
+            "UPDATE entities SET faction = ?, life_status = ?, avatar_url = ? "
+            "WHERE id = ? AND story_id = ?",
+            (faction, life_status, avatar_url, character_id, story_id),
+        )
+
+
+def create_character_location(
+    conn: sqlite3.Connection, story_id: str, req: CharacterLocationCreateRequest
+) -> CharacterLocationEntry:
+    _require_story(conn, story_id)
+    char_row = conn.execute(
+        "SELECT id FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (req.character_id, story_id),
+    ).fetchone()
+    if char_row is None:
+        raise ValueError("Nhân vật không thuộc truyện này.")
+
+    loc_row = conn.execute(
+        "SELECT id, name FROM locations WHERE id = ? AND story_id = ?",
+        (req.location_id, story_id),
+    ).fetchone()
+    if loc_row is None:
+        raise ValueError("Địa điểm không thuộc truyện này.")
+    loc_data: dict[str, Any] = dict(loc_row)
+
+    para_row = conn.execute(
+        "SELECT p.id, p.content, c.id AS chapter_id, c.number AS chapter_number "
+        "FROM paragraphs p JOIN chapters c ON c.id = p.chapter_id "
+        "WHERE p.id = ? AND p.chapter_id = ? AND p.story_id = ? AND c.story_id = ?",
+        (req.paragraph_id, req.chapter_id, story_id, story_id),
+    ).fetchone()
+    if para_row is None:
+        raise ValueError("Đoạn văn hoặc chương không thuộc truyện này.")
+    para_data: dict[str, Any] = dict(para_row)
+
+    quote = req.quote_text.strip()
+    norm_quote = normalize_for_match(quote)
+    if not norm_quote or norm_quote not in normalize_for_match(str(para_data["content"])):
+        raise ValueError("Câu gốc bằng chứng không khớp với đoạn văn đã chọn.")
+
+    certainty = "uncertain" if req.certainty == "uncertain" else "confirmed"
+    review_status = "pending" if certainty == "uncertain" else "approved"
+    evidence_id = f"ev-{uuid.uuid4().hex[:10]}"
+    entry_id = f"cloc-{uuid.uuid4().hex[:10]}"
+
+    with conn:
+        conn.execute(
+            "INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status) "
+            "VALUES (?, ?, ?, ?, ?, 'valid')",
+            (evidence_id, story_id, req.chapter_id, req.paragraph_id, quote),
+        )
+        conn.execute(
+            "INSERT INTO character_locations "
+            "(id, story_id, character_id, location_id, from_chapter, to_chapter, certainty, review_status, evidence_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                entry_id,
+                story_id,
+                req.character_id,
+                req.location_id,
+                req.from_chapter,
+                req.to_chapter,
+                certainty,
+                review_status,
+                evidence_id,
+            ),
+        )
+
+    return CharacterLocationEntry(
+        id=entry_id,
+        story_id=story_id,
+        character_id=req.character_id,
+        location_id=req.location_id,
+        location_name=str(loc_data["name"]),
+        from_chapter=req.from_chapter,
+        to_chapter=req.to_chapter,
+        certainty=certainty,
+        review_status=review_status,
+        chapter_id=req.chapter_id,
+        chapter_number=int(para_data["chapter_number"]),
+        paragraph_id=req.paragraph_id,
+        quote_text=quote,
+    )
+
+
+def review_character_location(
+    conn: sqlite3.Connection, story_id: str, entry_id: str, decision: str
+) -> None:
+    _require_story(conn, story_id)
+    if decision not in {"approved", "rejected"}:
+        raise ValueError("Quyết định duyệt không hợp lệ.")
+    row = conn.execute(
+        "SELECT id FROM character_locations WHERE id = ? AND story_id = ?",
+        (entry_id, story_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy mốc vị trí trong truyện này.")
+    with conn:
+        conn.execute(
+            "UPDATE character_locations SET review_status = ? WHERE id = ? AND story_id = ?",
+            (decision, entry_id, story_id),
+        )
+
+
+def get_timeline(
+    conn: sqlite3.Connection,
+    story_id: str,
+    chapter: int | None = None,
+    arc_id: str | None = None,
+    faction: str = "",
+    status: str = "",
+    q: str = "",
+) -> TimelineResponse:
+    _require_story(conn, story_id)
+    arcs = list_arcs(conn, story_id)
+    locations = list_locations(conn, story_id)
+
+    chap_bounds = conn.execute(
+        "SELECT COALESCE(MIN(number), 1) AS min_c, COALESCE(MAX(number), 1) AS max_c "
+        "FROM chapters WHERE story_id = ?",
+        (story_id,),
+    ).fetchone()
+    bounds: dict[str, Any] = dict(chap_bounds) if chap_bounds else {"min_c": 1, "max_c": 1}
+    min_chapter = int(bounds["min_c"])
+    max_chapter = max(min_chapter, int(bounds["max_c"]))
+
+    selected_arc: StoryArcItem | None = None
+    if arc_id:
+        selected_arc = next((a for a in arcs if a.id == arc_id), None)
+    if selected_arc is None and arcs:
+        selected_arc = next((a for a in arcs if a.is_current), arcs[-1])
+
+    if chapter is not None:
+        selected_chapter = max(min_chapter, min(max_chapter, int(chapter)))
+    elif selected_arc is not None:
+        target = selected_arc.end_chapter if selected_arc.end_chapter is not None else max_chapter
+        selected_chapter = max(min_chapter, min(max_chapter, int(target)))
+    else:
+        selected_chapter = max_chapter
+
+    char_rows = conn.execute(
+        "SELECT id, primary_name, faction, life_status, avatar_url "
+        "FROM entities WHERE story_id = ? AND kind = 'character' ORDER BY primary_name ASC",
+        (story_id,),
+    ).fetchall()
+
+    factions_set: set[str] = set()
+    alias_rows = conn.execute(
+        "SELECT entity_id, alias_name FROM entity_aliases WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    aliases_by_char: dict[str, list[str]] = {}
+    for row in alias_rows:
+        adata: dict[str, Any] = dict(row)
+        aliases_by_char.setdefault(str(adata["entity_id"]), []).append(str(adata["alias_name"]))
+
+    clue_rows = conn.execute(
+        "SELECT content, status FROM clues WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    clues_list: list[tuple[str, str]] = []
+    for row in clue_rows:
+        cdata: dict[str, Any] = dict(row)
+        clues_list.append((str(cdata["content"]), str(cdata["status"])))
+
+    search_lower = q.strip().lower()
+    faction_filter = faction.strip()
+    status_filter = status.strip()
+
+    characters: list[TimelineCharacterItem] = []
+    for row in char_rows:
+        cdata_row: dict[str, Any] = dict(row)
+        char_id = str(cdata_row["id"])
+        primary_name = str(cdata_row["primary_name"])
+        char_faction = str(cdata_row["faction"])
+        life_status = str(cdata_row["life_status"]) or "alive"
+        avatar_url = str(cdata_row["avatar_url"])
+        aliases = aliases_by_char.get(char_id, [])
+        if char_faction:
+            factions_set.add(char_faction)
+
+        if faction_filter and char_faction != faction_filter:
+            continue
+        if status_filter and life_status != status_filter:
+            continue
+        if search_lower:
+            haystack = " ".join([primary_name, *aliases]).lower()
+            if search_lower not in haystack:
+                continue
+
+        loc_rows = conn.execute(
+            "SELECT cl.location_id, l.name AS location_name, cl.from_chapter, cl.to_chapter, "
+            "cl.certainty, e.chapter_id, c.number AS chapter_number, e.paragraph_id, e.quote_text "
+            "FROM character_locations cl "
+            "JOIN locations l ON l.id = cl.location_id "
+            "JOIN evidences e ON e.id = cl.evidence_id "
+            "JOIN chapters c ON c.id = e.chapter_id "
+            "WHERE cl.story_id = ? AND cl.character_id = ? AND cl.review_status = 'approved' "
+            "AND cl.from_chapter <= ? AND (cl.to_chapter IS NULL OR cl.to_chapter >= ?) "
+            "ORDER BY cl.from_chapter DESC, cl.created_at DESC",
+            (story_id, char_id, selected_chapter, selected_chapter),
+        ).fetchall()
+
+        current_loc: dict[str, Any] | None = dict(loc_rows[0]) if loc_rows else None
+        prev_loc: dict[str, Any] | None = None
+        if current_loc is not None:
+            prev_rows = conn.execute(
+                "SELECT cl.location_id, l.name AS location_name "
+                "FROM character_locations cl "
+                "JOIN locations l ON l.id = cl.location_id "
+                "WHERE cl.story_id = ? AND cl.character_id = ? AND cl.review_status = 'approved' "
+                "AND cl.from_chapter < ? AND cl.location_id != ? "
+                "ORDER BY cl.from_chapter DESC, cl.created_at DESC LIMIT 1",
+                (story_id, char_id, int(current_loc["from_chapter"]), str(current_loc["location_id"])),
+            ).fetchall()
+            if prev_rows:
+                prev_loc = dict(prev_rows[0])
+
+        know_rows = conn.execute(
+            "SELECT knowledge_content FROM character_knowledge "
+            "WHERE story_id = ? AND character_id = ? AND known_from_chapter <= ? "
+            "ORDER BY known_from_chapter ASC",
+            (story_id, char_id, selected_chapter),
+        ).fetchall()
+        known_facts = [str(dict(k)["knowledge_content"]) for k in know_rows]
+
+        name_tokens = [primary_name.lower(), *(a.lower() for a in aliases)]
+        related_clues = [
+            f"{c_content} ({'đã trả' if c_status == 'resolved' else 'chưa trả'})"
+            for c_content, c_status in clues_list
+            if any(tok in c_content.lower() for tok in name_tokens)
+        ]
+
+        characters.append(
+            TimelineCharacterItem(
+                character_id=char_id,
+                primary_name=primary_name,
+                aliases=aliases,
+                faction=char_faction,
+                life_status=life_status,
+                avatar_url=avatar_url,
+                current_location_id=str(current_loc["location_id"]) if current_loc else None,
+                current_location_name=str(current_loc["location_name"]) if current_loc else None,
+                from_chapter=int(current_loc["from_chapter"]) if current_loc else None,
+                certainty=str(current_loc["certainty"]) if current_loc else None,
+                chapter_id=str(current_loc["chapter_id"]) if current_loc else None,
+                chapter_number=int(current_loc["chapter_number"]) if current_loc else None,
+                paragraph_id=str(current_loc["paragraph_id"]) if current_loc and current_loc["paragraph_id"] else None,
+                quote_text=str(current_loc["quote_text"]) if current_loc else "",
+                previous_location_id=str(prev_loc["location_id"]) if prev_loc else None,
+                previous_location_name=str(prev_loc["location_name"]) if prev_loc else None,
+                known_facts=known_facts,
+                related_clues=related_clues,
+            )
+        )
+
+    pending_rows = conn.execute(
+        "SELECT cl.id, cl.story_id, cl.character_id, cl.location_id, l.name AS location_name, "
+        "cl.from_chapter, cl.to_chapter, cl.certainty, cl.review_status, "
+        "e.chapter_id, c.number AS chapter_number, e.paragraph_id, e.quote_text "
+        "FROM character_locations cl "
+        "JOIN locations l ON l.id = cl.location_id "
+        "JOIN evidences e ON e.id = cl.evidence_id "
+        "JOIN chapters c ON c.id = e.chapter_id "
+        "WHERE cl.story_id = ? AND cl.review_status = 'pending' "
+        "ORDER BY cl.from_chapter ASC",
+        (story_id,),
+    ).fetchall()
+    pending_locations: list[CharacterLocationEntry] = []
+    for row in pending_rows:
+        pdata: dict[str, Any] = dict(row)
+        pending_locations.append(
+            CharacterLocationEntry(
+                id=str(pdata["id"]),
+                story_id=str(pdata["story_id"]),
+                character_id=str(pdata["character_id"]),
+                location_id=str(pdata["location_id"]),
+                location_name=str(pdata["location_name"]),
+                from_chapter=int(pdata["from_chapter"]),
+                to_chapter=int(pdata["to_chapter"]) if pdata["to_chapter"] is not None else None,
+                certainty=str(pdata["certainty"]),
+                review_status=str(pdata["review_status"]),
+                chapter_id=str(pdata["chapter_id"]),
+                chapter_number=int(pdata["chapter_number"]),
+                paragraph_id=str(pdata["paragraph_id"]) if pdata["paragraph_id"] else None,
+                quote_text=str(pdata["quote_text"]),
+            )
+        )
+
+    arc_summary: ArcSummary | None = None
+    if selected_arc is not None:
+        arc_start = selected_arc.start_chapter
+        arc_end = selected_arc.end_chapter if selected_arc.end_chapter is not None else max_chapter
+        move_rows = conn.execute(
+            "SELECT cl.character_id, e.primary_name AS character_name, l.name AS location_name, "
+            "cl.from_chapter, cl.to_chapter "
+            "FROM character_locations cl "
+            "JOIN entities e ON e.id = cl.character_id "
+            "JOIN locations l ON l.id = cl.location_id "
+            "WHERE cl.story_id = ? AND cl.review_status = 'approved'",
+            (story_id,),
+        ).fetchall()
+        entered: list[ArcMovementItem] = []
+        left: list[ArcMovementItem] = []
+        active_char_ids: set[str] = set()
+        for mrow in move_rows:
+            mdata: dict[str, Any] = dict(mrow)
+            cid = str(mdata["character_id"])
+            cname = str(mdata["character_name"])
+            lname = str(mdata["location_name"])
+            fc = int(mdata["from_chapter"])
+            tc = int(mdata["to_chapter"]) if mdata["to_chapter"] is not None else None
+            if arc_start <= fc <= arc_end:
+                entered.append(
+                    ArcMovementItem(character_id=cid, character_name=cname, location_name=lname, chapter_number=fc)
+                )
+            if tc is not None and arc_start <= tc <= arc_end:
+                left.append(
+                    ArcMovementItem(character_id=cid, character_name=cname, location_name=lname, chapter_number=tc)
+                )
+            if fc <= arc_end and (tc is None or tc >= arc_start):
+                active_char_ids.add(cid)
+        absent_characters = [
+            c.primary_name for c in characters if c.character_id not in active_char_ids
+        ]
+        arc_summary = ArcSummary(
+            arc_name=selected_arc.name,
+            start_chapter=arc_start,
+            end_chapter=arc_end,
+            entered=entered,
+            left=left,
+            absent_characters=absent_characters,
+        )
+
+    return TimelineResponse(
+        story_id=story_id,
+        arcs=arcs,
+        selected_arc_id=selected_arc.id if selected_arc else None,
+        selected_chapter=selected_chapter,
+        min_chapter=min_chapter,
+        max_chapter=max_chapter,
+        factions=sorted(factions_set),
+        locations=locations,
+        characters=characters,
+        pending_locations=pending_locations,
+        arc_summary=arc_summary,
+    )
+
+
+ALLOWED_AVATAR_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_AVATAR_BYTES = 2 * 1024 * 1024
+SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+def _avatar_dir(db_path: Path | str | None) -> Path:
+    base = Path(db_path).resolve().parent if db_path else Path(__file__).resolve().parents[2] / "private-data"
+    return base / "avatars"
+
+
+def save_character_avatar(
+    conn: sqlite3.Connection,
+    db_path: Path | str | None,
+    story_id: str,
+    character_id: str,
+    filename: str,
+    content: bytes,
+) -> str:
+    _require_story(conn, story_id)
+    if not SAFE_ID_RE.match(story_id) or not SAFE_ID_RE.match(character_id):
+        raise ValueError("Mã truyện hoặc nhân vật không hợp lệ.")
+    row = conn.execute(
+        "SELECT id FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (character_id, story_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy nhân vật trong truyện này.")
+    ext = Path(filename or "").suffix.lower()
+    if ext not in ALLOWED_AVATAR_EXTS:
+        raise ValueError("Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.")
+    if not content or len(content) > MAX_AVATAR_BYTES:
+        raise ValueError("Ảnh phải nhỏ hơn 2 MB và không được rỗng.")
+
+    target_dir = _avatar_dir(db_path) / story_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for old_ext in ALLOWED_AVATAR_EXTS:
+        old_file = target_dir / f"{character_id}{old_ext}"
+        if old_file.exists():
+            old_file.unlink()
+    target_file = target_dir / f"{character_id}{ext}"
+    target_file.write_bytes(content)
+
+    avatar_url = f"/api/stories/{story_id}/characters/{character_id}/avatar"
+    with conn:
+        conn.execute(
+            "UPDATE entities SET avatar_url = ? WHERE id = ? AND story_id = ?",
+            (avatar_url, character_id, story_id),
+        )
+    return avatar_url
+
+
+def get_character_avatar_path(
+    conn: sqlite3.Connection,
+    db_path: Path | str | None,
+    story_id: str,
+    character_id: str,
+) -> Path:
+    _require_story(conn, story_id)
+    if not SAFE_ID_RE.match(story_id) or not SAFE_ID_RE.match(character_id):
+        raise ValueError("Mã truyện hoặc nhân vật không hợp lệ.")
+    target_dir = _avatar_dir(db_path) / story_id
+    for ext in ALLOWED_AVATAR_EXTS:
+        candidate = target_dir / f"{character_id}{ext}"
+        if candidate.is_file():
+            return candidate
+    raise LookupError("Nhân vật chưa có ảnh đại diện.")
+
+
+def seed_demo_timeline(conn: sqlite3.Connection) -> None:
+    """Nạp dữ liệu dòng thời gian mẫu (2 phần truyện, địa điểm phân cấp, bằng chứng)."""
+    with conn:
+        arcs = [
+            ("m1-arc1", "mau-giang-ho", "Phần 1: Đêm mưa giang hồ", 1, 1, 2, 0),
+            ("m1-arc2", "mau-giang-ho", "Phần 2: Bí mật mảnh ngọc", 2, 3, 3, 1),
+            ("m2-arc1", "mau-pho-co", "Phần 1: Tiếng chuông đêm", 1, 1, 1, 1),
+        ]
+        for arc_id, sid, name, order, start_c, end_c, is_cur in arcs:
+            conn.execute(
+                "INSERT OR IGNORE INTO story_arcs "
+                "(id, story_id, name, arc_order, start_chapter, end_chapter, is_current) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (arc_id, sid, name, order, start_c, end_c, is_cur),
+            )
+
+        locs = [
+            ("m1-loc-realm", "mau-giang-ho", "Trung Nguyên", "realm", None, 22.0, 25.0, "#38bdf8"),
+            ("m1-loc-inn", "mau-giang-ho", "Quán trọ Thanh Phong", "place", "m1-loc-realm", 36.0, 48.0, "#34d399"),
+            ("m1-loc-peak", "mau-giang-ho", "Đỉnh Vân Sơn", "region", "m1-loc-realm", 74.0, 32.0, "#fbbf24"),
+            ("m2-loc-old", "mau-pho-co", "Khu Phố Cổ", "region", None, 48.0, 45.0, "#a78bfa"),
+        ]
+        for loc_id, sid, name, level, parent_id, mx, my, color in locs:
+            conn.execute(
+                "INSERT OR IGNORE INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (loc_id, sid, name, level, parent_id, mx, my, color),
+            )
+
+        conn.execute(
+            "UPDATE entities SET faction = 'Thanh Phong', life_status = 'alive' WHERE id = 'm1-e1' AND story_id = 'mau-giang-ho'"
+        )
+        conn.execute(
+            "UPDATE entities SET faction = 'Ẩn Môn', life_status = 'alive' WHERE id = 'm1-e2' AND story_id = 'mau-giang-ho'"
+        )
+
+        # Lâm Phong: ch1-2 ở Quán trọ Thanh Phong, ch3 chuyển lên Đỉnh Vân Sơn
+        # Tô Mộc: chưa rõ ở ch1, ch2-3 ở Quán trọ Thanh Phong
+        demo_moves = [
+            ("m1-ev-loc1", "m1-cloc1", "mau-giang-ho", "m1-e1", "m1-loc-inn", 1, 2, "m1-c1", "m1-c1-p1", "Đoạn mở đầu của Chương 1: Đêm mưa."),
+            ("m1-ev-loc2", "m1-cloc2", "mau-giang-ho", "m1-e1", "m1-loc-peak", 3, None, "m1-c3", "m1-c3-p1", "Đoạn mở đầu của Chương 3: Mảnh ngọc."),
+            ("m1-ev-loc3", "m1-cloc3", "mau-giang-ho", "m1-e2", "m1-loc-inn", 2, None, "m1-c2", "m1-c2-p1", "Đoạn mở đầu của Chương 2: Quán trọ."),
+            ("m2-ev-loc1", "m2-cloc1", "mau-pho-co", "m2-e1", "m2-loc-old", 1, None, "m2-c1", "m2-c1-p1", "Đoạn mở đầu của Chương 1: Tiếng chuông đêm."),
+        ]
+        for ev_id, cloc_id, sid, cid, lid, fc, tc, chap_id, pid, quote in demo_moves:
+            conn.execute(
+                "INSERT OR IGNORE INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status) "
+                "VALUES (?, ?, ?, ?, ?, 'valid')",
+                (ev_id, sid, chap_id, pid, quote),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO character_locations "
+                "(id, story_id, character_id, location_id, from_chapter, to_chapter, certainty, review_status, evidence_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'confirmed', 'approved', ?)",
+                (cloc_id, sid, cid, lid, fc, tc, ev_id),
+            )

@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS entities (
     story_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     primary_name TEXT NOT NULL,
+    faction TEXT NOT NULL DEFAULT '',
+    life_status TEXT NOT NULL DEFAULT 'alive',
+    avatar_url TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
@@ -141,6 +144,46 @@ CREATE TABLE IF NOT EXISTS contradiction_alerts (
     FOREIGN KEY (evidence_b_id) REFERENCES evidences(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS story_arcs (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    arc_order INTEGER NOT NULL DEFAULT 1,
+    start_chapter INTEGER NOT NULL,
+    end_chapter INTEGER,
+    is_current INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS locations (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    level TEXT NOT NULL DEFAULT 'place',
+    parent_id TEXT,
+    map_x REAL NOT NULL DEFAULT 50.0,
+    map_y REAL NOT NULL DEFAULT 50.0,
+    color TEXT NOT NULL DEFAULT '#38bdf8',
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS character_locations (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    character_id TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    from_chapter INTEGER NOT NULL,
+    to_chapter INTEGER,
+    certainty TEXT NOT NULL DEFAULT 'confirmed',
+    review_status TEXT NOT NULL DEFAULT 'approved',
+    evidence_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES entities(id) ON DELETE CASCADE,
+    FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE,
+    FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS paragraph_vectors (
     paragraph_id TEXT PRIMARY KEY,
     story_id TEXT NOT NULL,
@@ -151,7 +194,6 @@ CREATE TABLE IF NOT EXISTS paragraph_vectors (
     FOREIGN KEY (paragraph_id) REFERENCES paragraphs(id) ON DELETE CASCADE,
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
-
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
@@ -161,6 +203,9 @@ CREATE INDEX IF NOT EXISTS idx_evidences_chapter ON evidences(chapter_id, status
 CREATE INDEX IF NOT EXISTS idx_facts_story_subject ON facts(story_id, subject_name);
 CREATE INDEX IF NOT EXISTS idx_knowledge_char ON character_knowledge(story_id, character_id);
 CREATE INDEX IF NOT EXISTS idx_contradictions_story ON contradiction_alerts(story_id, status);
+CREATE INDEX IF NOT EXISTS idx_arcs_story ON story_arcs(story_id, arc_order);
+CREATE INDEX IF NOT EXISTS idx_locations_story ON locations(story_id, level);
+CREATE INDEX IF NOT EXISTS idx_char_locations_story ON character_locations(story_id, character_id, from_chapter);
 CREATE INDEX IF NOT EXISTS idx_vectors_story ON paragraph_vectors(story_id);
 """
 
@@ -237,6 +282,20 @@ def _ensure_story_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE stories ADD COLUMN clue_threshold INTEGER NOT NULL DEFAULT 10")
 
 
+def _ensure_entity_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(entities)").fetchall()
+    }
+    migrations = (
+        ("faction", "ALTER TABLE entities ADD COLUMN faction TEXT NOT NULL DEFAULT ''"),
+        ("life_status", "ALTER TABLE entities ADD COLUMN life_status TEXT NOT NULL DEFAULT 'alive'"),
+        ("avatar_url", "ALTER TABLE entities ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"),
+    )
+    for col, sql in migrations:
+        if col not in existing:
+            conn.execute(sql)
+
+
 def _ensure_vector_columns(conn: sqlite3.Connection) -> None:
     existing = {
         row["name"] for row in conn.execute("PRAGMA table_info(paragraph_vectors)").fetchall()
@@ -253,6 +312,7 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_chapter_columns(conn)
         _ensure_clue_columns(conn)
         _ensure_fact_columns(conn)
+        _ensure_entity_columns(conn)
         _ensure_vector_columns(conn)
     finally:
         conn.close()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
 from app.contradictions import (
@@ -15,6 +16,17 @@ from app.contradictions import (
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
+from app.timeline import (
+    create_arc,
+    create_character_location,
+    create_location,
+    get_character_avatar_path,
+    get_timeline,
+    review_character_location,
+    save_character_avatar,
+    update_character_profile,
+    update_location,
+)
 from app.vectors import (
     EmbeddingNotReadyError,
     get_embedding_status,
@@ -51,7 +63,18 @@ from app.schemas import (
     CharacterDetailResponse,
     CharacterListResponse,
     CharacterNetworkResponse,
+    CharacterLocationCreateRequest,
+    CharacterLocationEntry,
+    CharacterLocationReviewRequest,
+    CharacterProfileUpdateRequest,
     CharacterSummary,
+    LocationCreateRequest,
+    LocationItem,
+    LocationUpdateRequest,
+    StoryArcCreateRequest,
+    StoryArcItem,
+    TimelineQueryRequest,
+    TimelineResponse,
     ChapterDetailResponse,
     ChapterImportResponse,
     ChapterListResponse,
@@ -625,5 +648,193 @@ def get_story_character_network(story_id: str, request: Request) -> CharacterNet
         return analyze_character_network(conn, story_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/timeline", response_model=TimelineResponse)
+def get_story_timeline(
+    story_id: str,
+    request: Request,
+    chapter: int | None = Query(default=None),
+    arc_id: str | None = Query(default=None),
+    faction: str = Query(default=""),
+    status: str = Query(default=""),
+    q: str = Query(default=""),
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_timeline(conn, story_id, chapter=chapter, arc_id=arc_id, faction=faction, status=status, q=q)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/timeline/query", response_model=TimelineResponse)
+def query_story_timeline(
+    story_id: str,
+    payload: TimelineQueryRequest,
+    request: Request,
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_timeline(
+            conn,
+            story_id,
+            chapter=payload.chapter,
+            arc_id=payload.arc_id,
+            faction=payload.faction,
+            status=payload.status,
+            q=payload.q,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/arcs", response_model=StoryArcItem)
+def add_story_arc(
+    story_id: str,
+    payload: StoryArcCreateRequest,
+    request: Request,
+) -> StoryArcItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_arc(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/locations", response_model=LocationItem)
+def add_story_location(
+    story_id: str,
+    payload: LocationCreateRequest,
+    request: Request,
+) -> LocationItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_location(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.patch("/stories/{story_id}/locations/{location_id}", response_model=LocationItem)
+def edit_story_location(
+    story_id: str,
+    location_id: str,
+    payload: LocationUpdateRequest,
+    request: Request,
+) -> LocationItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return update_location(conn, story_id, location_id, payload)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.patch("/stories/{story_id}/characters/{character_id}/profile")
+def edit_character_profile(
+    story_id: str,
+    character_id: str,
+    payload: CharacterProfileUpdateRequest,
+    request: Request,
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        update_character_profile(conn, story_id, character_id, payload)
+        return {"status": "ok"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-locations", response_model=CharacterLocationEntry)
+def add_character_location(
+    story_id: str,
+    payload: CharacterLocationCreateRequest,
+    request: Request,
+) -> CharacterLocationEntry:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_character_location(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-locations/{entry_id}/review")
+def review_story_character_location(
+    story_id: str,
+    entry_id: str,
+    payload: CharacterLocationReviewRequest,
+    request: Request,
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        review_character_location(conn, story_id, entry_id, payload.decision)
+        return {"status": "ok"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/characters/{character_id}/avatar")
+async def upload_character_avatar(
+    story_id: str,
+    character_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, str]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        content = await file.read()
+        avatar_url = save_character_avatar(
+            conn,
+            request.app.state.db_path,
+            story_id,
+            character_id,
+            file.filename or "",
+            content,
+        )
+        return {"avatar_url": avatar_url}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/characters/{character_id}/avatar")
+def read_character_avatar(
+    story_id: str,
+    character_id: str,
+    request: Request,
+) -> FileResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        path = get_character_avatar_path(conn, request.app.state.db_path, story_id, character_id)
+        return FileResponse(path)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
