@@ -5,7 +5,10 @@ import {
   createCharacter,
   createClue,
   dismissContradiction,
+  fetchAuthStatus,
   fetchChapterDetail,
+  loginAccount,
+  logoutAccount,
   fetchCharacterDetail,
   fetchCharacters,
   fetchChapters,
@@ -30,6 +33,7 @@ import {
   semanticSearchStory,
   updateCharacterAliases,
   updateClueThreshold,
+  type AuthStatusResponse,
   type ChapterDetailResponse,
   type ChapterImportResponse,
   type ChapterPreviewResponse,
@@ -110,6 +114,9 @@ export function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline'>('overview')
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
+  const [loginUsername, setLoginUsername] = useState('tacgia')
+  const [loginPassword, setLoginPassword] = useState('')
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
@@ -145,31 +152,47 @@ export function App() {
     }
   }, [])
 
+  const loadAllStories = useCallback(async () => {
+    setLoadingStories(true)
+    setErrorMessage(null)
+    try {
+      const list = await fetchStories()
+      setStories(list)
+      if (list.length > 0) {
+        setSelectedStoryId((prev) => prev || list[0].id)
+      }
+    } catch {
+      setErrorMessage('Không kết nối được tới kho truyện trên máy. Hãy kiểm tra máy chủ đang chạy.')
+    } finally {
+      setLoadingStories(false)
+    }
+  }, [])
+
   useEffect(() => {
     let active = true
     setLoadingStories(true)
     setErrorMessage(null)
 
-    fetchStories()
-      .then((list) => {
+    fetchAuthStatus()
+      .then((status) => {
         if (!active) return
-        setStories(list)
-        if (list.length > 0) {
-          setSelectedStoryId(list[0].id)
+        setAuthStatus(status)
+        if (!status.auth_enabled || status.authenticated) {
+          return loadAllStories()
         }
+        setLoadingStories(false)
+        return undefined
       })
       .catch(() => {
         if (!active) return
         setErrorMessage('Không kết nối được tới kho truyện trên máy. Hãy kiểm tra máy chủ đang chạy.')
-      })
-      .finally(() => {
-        if (active) setLoadingStories(false)
+        setLoadingStories(false)
       })
 
     return () => {
       active = false
     }
-  }, [])
+  }, [loadAllStories])
 
   useEffect(() => {
     if (!selectedStoryId) {
@@ -576,6 +599,34 @@ export function App() {
     }
   }
 
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusyAction('login')
+    setErrorMessage(null)
+    try {
+      const next = await loginAccount(loginUsername, loginPassword)
+      setAuthStatus(next)
+      setLoginPassword('')
+      await loadAllStories()
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Đăng nhập không thành công.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleLogout() {
+    setBusyAction('logout')
+    try {
+      const next = await logoutAccount()
+      setAuthStatus(next)
+      setStories([])
+      setSelectedStoryId('')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="top-bar">
@@ -592,7 +643,7 @@ export function App() {
             id="story-select"
             className="story-select"
             value={selectedStoryId}
-            disabled={loadingStories || stories.length === 0}
+            disabled={loadingStories || stories.length === 0 || Boolean(authStatus?.auth_enabled && !authStatus.authenticated)}
             onChange={(e) => setSelectedStoryId(e.target.value)}
           >
             {stories.length === 0 ? (
@@ -605,6 +656,16 @@ export function App() {
               ))
             )}
           </select>
+          {authStatus?.auth_enabled && authStatus.authenticated && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={handleLogout}
+              disabled={busyAction !== null}
+            >
+              Đăng xuất
+            </button>
+          )}
         </div>
       </header>
 
@@ -615,7 +676,35 @@ export function App() {
           </div>
         )}
 
-        {loadingStories ? (
+        {authStatus?.auth_enabled && !authStatus.authenticated ? (
+          <section className="empty-card">
+            <h1>Đăng nhập tài khoản tác giả</h1>
+            <p>Chỉ tài khoản tác giả đã đăng nhập mới có thể xem và chỉnh sửa kho truyện.</p>
+            <form className="search-form" onSubmit={handleLogin} style={{ flexDirection: 'column', alignItems: 'stretch', maxWidth: 360, margin: '0 auto' }}>
+              <input
+                type="text"
+                className="search-input"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="Tên đăng nhập"
+                aria-label="Tên đăng nhập"
+                required
+              />
+              <input
+                type="password"
+                className="search-input"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Mật khẩu"
+                aria-label="Mật khẩu"
+                required
+              />
+              <button type="submit" className="primary-button" disabled={busyAction !== null}>
+                {busyAction === 'login' ? 'Đang đăng nhập...' : 'Đăng nhập'}
+              </button>
+            </form>
+          </section>
+        ) : loadingStories ? (
           <section className="empty-card">
             <p>Đang tải danh sách truyện...</p>
           </section>

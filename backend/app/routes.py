@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
+
+from app.auth import (
+    AuthConfig,
+    SESSION_COOKIE_NAME,
+    create_session_token,
+    extract_token_from_request,
+    require_authenticated,
+    verify_password,
+    verify_session_token,
+)
 
 from app.contradictions import (
     dismiss_contradiction,
@@ -71,6 +82,8 @@ from app.schemas import (
     LocationCreateRequest,
     LocationItem,
     LocationUpdateRequest,
+    LoginRequest,
+    AuthStatusResponse,
     StoryArcCreateRequest,
     StoryArcItem,
     TimelineQueryRequest,
@@ -115,7 +128,8 @@ from app.text_processing import (
     parse_chapters_from_texts,
 )
 
-router = APIRouter(prefix="/api")
+public_router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(require_authenticated)])
 
 
 async def _read_uploaded_chapters(files: list[UploadFile]):
@@ -133,9 +147,52 @@ async def _read_uploaded_chapters(files: list[UploadFile]):
     return parse_chapters_from_texts(file_texts)
 
 
-@router.get("/health", response_model=HealthResponse)
+@public_router.get("/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
     return HealthResponse(status="ok")
+
+
+@public_router.get("/auth/status", response_model=AuthStatusResponse)
+def auth_status(request: Request) -> AuthStatusResponse:
+    config: AuthConfig = request.app.state.auth_config
+    if not config.enabled:
+        return AuthStatusResponse(auth_enabled=False, authenticated=True, username=config.username)
+    token = extract_token_from_request(request)
+    sub = verify_session_token(config, token)
+    return AuthStatusResponse(
+        auth_enabled=True,
+        authenticated=bool(sub),
+        username=sub,
+    )
+
+
+@public_router.post("/auth/login", response_model=AuthStatusResponse)
+def auth_login(payload: LoginRequest, request: Request, response: Response) -> AuthStatusResponse:
+    config: AuthConfig = request.app.state.auth_config
+    if not config.enabled:
+        return AuthStatusResponse(auth_enabled=False, authenticated=True, username=config.username)
+    user_ok = hmac.compare_digest(payload.username.strip(), config.username)
+    pass_ok = bool(config.password_hash) and verify_password(payload.password, config.password_hash)
+    if not (user_ok and pass_ok):
+        raise HTTPException(status_code=401, detail="Sai tên đăng nhập hoặc mật khẩu.")
+    token = create_session_token(config, config.username)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="none" if config.cookie_secure else "lax",
+        secure=config.cookie_secure,
+        max_age=config.ttl_seconds,
+        path="/",
+    )
+    return AuthStatusResponse(auth_enabled=True, authenticated=True, username=config.username)
+
+
+@public_router.post("/auth/logout", response_model=AuthStatusResponse)
+def auth_logout(request: Request, response: Response) -> AuthStatusResponse:
+    config: AuthConfig = request.app.state.auth_config
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return AuthStatusResponse(auth_enabled=config.enabled, authenticated=not config.enabled, username=None)
 
 
 @router.get("/stories", response_model=StoryListResponse)
