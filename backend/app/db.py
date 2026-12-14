@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS stories (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT '',
+    clue_threshold INTEGER NOT NULL DEFAULT 10,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -216,10 +217,19 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
             conn.execute(sql)
 
 
+def _ensure_story_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"] for row in conn.execute("PRAGMA table_info(stories)").fetchall()
+    }
+    if "clue_threshold" not in existing:
+        conn.execute("ALTER TABLE stories ADD COLUMN clue_threshold INTEGER NOT NULL DEFAULT 10")
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        _ensure_story_columns(conn)
         _ensure_chapter_columns(conn)
         _ensure_clue_columns(conn)
         _ensure_fact_columns(conn)

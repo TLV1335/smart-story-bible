@@ -12,6 +12,7 @@ import {
   fetchClues,
   fetchQaSuggestions,
   fetchContradictions,
+  fetchForgottenClues,
   fetchReviewQueue,
   fetchStories,
   fetchStoryOverview,
@@ -25,6 +26,7 @@ import {
   searchStory,
   seedDemoStories,
   updateCharacterAliases,
+  updateClueThreshold,
   type ChapterDetailResponse,
   type ChapterImportResponse,
   type ChapterPreviewResponse,
@@ -35,6 +37,7 @@ import {
   type ContradictionAlertItem,
   type FactImportResponse,
   type FactItem,
+  type ForgottenCluesResponse,
   type QaAnswerResponse,
   type SearchResponse,
   type StoryOverview,
@@ -70,6 +73,8 @@ export function App() {
   const [clues, setClues] = useState<ClueItem[]>([])
   const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
+  const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
+  const [thresholdInput, setThresholdInput] = useState('10')
   const [markingParagraphId, setMarkingParagraphId] = useState<string | null>(null)
   const [clueContentInput, setClueContentInput] = useState('')
   const [clueQuoteInput, setClueQuoteInput] = useState('')
@@ -96,22 +101,25 @@ export function App() {
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList, clueList, queueList, suggestions, alertList] =
+      const [ov, chapList, charList, clueList, queueList, suggestions, forgottenData, alertList] =
         await Promise.all([
-        fetchStoryOverview(storyId),
-        fetchChapters(storyId),
-        fetchCharacters(storyId),
-        fetchClues(storyId),
-        fetchReviewQueue(storyId),
-        fetchQaSuggestions(storyId),
-        fetchContradictions(storyId),
-      ])
+          fetchStoryOverview(storyId),
+          fetchChapters(storyId),
+          fetchCharacters(storyId),
+          fetchClues(storyId),
+          fetchReviewQueue(storyId),
+          fetchQaSuggestions(storyId),
+          fetchForgottenClues(storyId),
+          fetchContradictions(storyId),
+        ])
       setOverview(ov)
       setChapters(chapList)
       setCharacters(charList)
       setClues(clueList)
       setReviewQueue(queueList)
       setQaSuggestions(suggestions)
+      setForgottenClues(forgottenData)
+      setThresholdInput(String(forgottenData.threshold))
       setContradictions(alertList)
     } catch (err) {
       setErrorMessage(
@@ -156,6 +164,7 @@ export function App() {
       setClues([])
       setReviewQueue([])
       setQaSuggestions([])
+      setForgottenClues(null)
       setContradictions([])
       return
     }
@@ -378,6 +387,27 @@ export function App() {
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không đánh dấu đã trả được.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleSaveClueThreshold(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedStoryId) return
+    const num = Number.parseInt(thresholdInput, 10)
+    if (!Number.isFinite(num) || num < 1) {
+      setErrorMessage('Ngưỡng cảnh báo phải từ 1 chương trở lên.')
+      return
+    }
+    setBusyAction('save-threshold')
+    setErrorMessage(null)
+    try {
+      const updated = await updateClueThreshold(selectedStoryId, num)
+      setForgottenClues(updated)
+      setThresholdInput(String(updated.threshold))
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không lưu được ngưỡng cảnh báo.')
     } finally {
       setBusyAction(null)
     }
@@ -874,6 +904,68 @@ export function App() {
                 )}
               </section>
             )}
+
+            <section className="panel-card">
+              <div className="reader-header">
+                <h2>
+                  Cảnh báo manh mối bị quên ({forgottenClues?.forgotten_clues.length ?? 0})
+                </h2>
+                <form className="button-group" onSubmit={handleSaveClueThreshold}>
+                  <label htmlFor="clue-threshold-input" className="story-picker-label">
+                    Ngưỡng (chương):
+                  </label>
+                  <input
+                    id="clue-threshold-input"
+                    type="number"
+                    min={1}
+                    className="chapter-num-input"
+                    value={thresholdInput}
+                    onChange={(e) => setThresholdInput(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="secondary-button"
+                    disabled={busyAction !== null}
+                  >
+                    {busyAction === 'save-threshold' ? 'Đang lưu...' : 'Lưu ngưỡng'}
+                  </button>
+                </form>
+              </div>
+
+              {!forgottenClues || forgottenClues.forgotten_clues.length === 0 ? (
+                <p className="panel-desc">
+                  Chưa có manh mối nào quá ngưỡng {forgottenClues?.threshold ?? 10} chương mà chưa
+                  trả.
+                </p>
+              ) : (
+                <ul className="chapter-list">
+                  {forgottenClues.forgotten_clues.map((clue) => (
+                    <li key={clue.id} className="chapter-row">
+                      <div className="chapter-meta">
+                        <strong>{clue.content}</strong>
+                        <span className="chapter-sub">
+                          Đã qua {clue.chapters_elapsed} chương (gieo Ch. {clue.planted_chapter} /
+                          mới nhất Ch. {clue.current_chapter})
+                        </span>
+                        {clue.quote_text && (
+                          <span className="clue-quote">“{clue.quote_text}”</span>
+                        )}
+                      </div>
+                      {clue.chapter_id && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={busyAction !== null}
+                          onClick={() => handleOpenChapter(clue.chapter_id!, clue.paragraph_id)}
+                        >
+                          Xem câu gốc
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
             <section className="panel-card">
               <div className="reader-header">
