@@ -55,6 +55,7 @@ import {
 } from './api/stories'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
@@ -114,7 +115,7 @@ export function App() {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'overview' | 'timeline'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'settings'>('overview')
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
   const [loginUsername, setLoginUsername] = useState('tacgia')
@@ -807,10 +808,21 @@ export function App() {
               >
                 Dòng thời gian
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'settings'}
+                className={activeTab === 'settings' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('settings')}
+              >
+                Cài đặt
+              </button>
             </div>
 
             {activeTab === 'timeline' ? (
               <Timeline2DView storyId={selectedStoryId} chapters={chapters} />
+            ) : activeTab === 'settings' ? (
+              <SystemSettingsPage onStorageMoved={() => void checkConnection()} />
             ) : (
               <>
 
