@@ -132,3 +132,53 @@ def test_knowledge_rejects_invalid_quote_and_unknown_character(client_with_story
         },
     )
     assert unknown_char.status_code == 404
+
+
+def test_three_knowledge_layers_and_foreshadowing_gaps(client_with_story):
+    test_client = client_with_story
+    test_client.post("/api/stories/truyen-a/characters", json={"primary_name": "Lâm Phong", "aliases": []})
+    imp = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "giữ",
+                    "object": "mật thư",
+                    "start_chapter": 1,
+                    "certainty": "confirmed",
+                    "world_truth": "Mật thư là bẫy của kẻ thù",
+                    "character_knowledge_note": "Lâm Phong tưởng đó là bản đồ kho báu thật",
+                    "reader_seen_note": "Độc giả thấy dấu ấn kẻ thù trên phong bì",
+                    "reader_seen_chapter": 2,
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 1,
+                        "quote_text": "Lâm Phong đọc mật thư và biết kho báu ở núi Bắc.",
+                    },
+                }
+            ],
+            "only_first_5_chapters": False,
+        },
+    )
+    assert imp.status_code == 200
+    fact = imp.json()["accepted"][0]
+    assert fact["has_foreshadowing_gap"] is True
+
+    gaps = test_client.get("/api/stories/truyen-a/foreshadowing-gaps").json()
+    assert gaps["total_gaps"] == 1
+    assert gaps["items"][0]["world_truth"] == "Mật thư là bẫy của kẻ thù"
+
+    # Khi cập nhật đồng bộ cả 3 lớp cùng mốc chương 1 -> hết treo phục bút
+    upd = test_client.put(
+        f"/api/stories/truyen-a/facts/{fact['id']}/layers",
+        json={
+            "world_truth": "Mật thư là bẫy",
+            "character_knowledge_note": "Mật thư là bẫy",
+            "reader_seen_note": "Mật thư là bẫy",
+            "reader_seen_chapter": 1,
+        },
+    )
+    assert upd.status_code == 200
+    assert upd.json()["has_foreshadowing_gap"] is False
+    assert test_client.get("/api/stories/truyen-a/foreshadowing-gaps").json()["total_gaps"] == 0

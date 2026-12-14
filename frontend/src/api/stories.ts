@@ -161,6 +161,17 @@ export interface FactItem {
   review_status: 'pending' | 'approved' | 'rejected' | string
   review_note: string
   reviewed_at: string
+  world_truth?: string
+  character_knowledge_note?: string
+  reader_seen_note?: string
+  reader_seen_chapter?: number | null
+  has_foreshadowing_gap?: boolean
+}
+
+export interface ForeshadowingGapResponse {
+  story_id: string
+  total_gaps: number
+  items: FactItem[]
 }
 
 export interface RejectedFactItem {
@@ -1111,6 +1122,30 @@ export async function fetchSystemSettings(): Promise<SystemSettingsResponse> {
 
 export async function saveSystemSettings(payload: SystemSettingsUpdatePayload): Promise<SystemSettingsResponse> {
   return requestJson<SystemSettingsResponse>('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function fetchForeshadowingGaps(storyId: string): Promise<ForeshadowingGapResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ForeshadowingGapResponse>(`/api/stories/${safeStoryId}/foreshadowing-gaps`)
+}
+
+export async function updateFactKnowledgeLayers(
+  storyId: string,
+  factId: string,
+  payload: {
+    world_truth: string
+    character_knowledge_note: string
+    reader_seen_note: string
+    reader_seen_chapter: number | null
+  },
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}/layers`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

@@ -108,6 +108,10 @@ CREATE TABLE IF NOT EXISTS facts (
     review_status TEXT NOT NULL DEFAULT 'approved',
     review_note TEXT NOT NULL DEFAULT '',
     reviewed_at TEXT NOT NULL DEFAULT '',
+    world_truth TEXT NOT NULL DEFAULT '',
+    character_knowledge_note TEXT NOT NULL DEFAULT '',
+    reader_seen_note TEXT NOT NULL DEFAULT '',
+    reader_seen_chapter INTEGER,
     evidence_id TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
@@ -268,6 +272,10 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
         ("review_status", "ALTER TABLE facts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'"),
         ("review_note", "ALTER TABLE facts ADD COLUMN review_note TEXT NOT NULL DEFAULT ''"),
         ("reviewed_at", "ALTER TABLE facts ADD COLUMN reviewed_at TEXT NOT NULL DEFAULT ''"),
+        ("world_truth", "ALTER TABLE facts ADD COLUMN world_truth TEXT NOT NULL DEFAULT ''"),
+        ("character_knowledge_note", "ALTER TABLE facts ADD COLUMN character_knowledge_note TEXT NOT NULL DEFAULT ''"),
+        ("reader_seen_note", "ALTER TABLE facts ADD COLUMN reader_seen_note TEXT NOT NULL DEFAULT ''"),
+        ("reader_seen_chapter", "ALTER TABLE facts ADD COLUMN reader_seen_chapter INTEGER"),
     )
     for col, sql in migrations:
         if col not in existing:

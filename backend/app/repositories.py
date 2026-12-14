@@ -1125,14 +1125,42 @@ def update_clue_threshold(
     return get_forgotten_clues(conn, story_id)
 
 
+def _compute_foreshadowing_gap(
+    world_truth: str,
+    character_knowledge_note: str,
+    reader_seen_note: str,
+    start_chapter: int,
+    reader_seen_chapter: int | None,
+) -> bool:
+    wt = world_truth.strip().lower()
+    ck = character_knowledge_note.strip().lower()
+    rn = reader_seen_note.strip().lower()
+    if not (wt or ck or rn or reader_seen_chapter is not None):
+        return False
+    if reader_seen_chapter is None and (wt or ck):
+        return True
+    if reader_seen_chapter is not None and reader_seen_chapter > start_chapter:
+        return True
+    if wt and ck and wt != ck:
+        return True
+    if wt and rn and wt != rn:
+        return True
+    return False
+
+
 def _row_to_fact(row: sqlite3.Row) -> FactItem:
     data: dict[str, Any] = dict(row)
+    world_truth = str(data.get("world_truth") or "")
+    char_note = str(data.get("character_knowledge_note") or "")
+    reader_note = str(data.get("reader_seen_note") or "")
+    reader_chap = data.get("reader_seen_chapter")
+    start_chap = int(data["start_chapter"])
     return FactItem(
         id=data["id"],
         subject=data["subject_name"],
         relation=data["predicate"],
         object=data["object_name"],
-        start_chapter=int(data["start_chapter"]),
+        start_chapter=start_chap,
         end_chapter=data["end_chapter"],
         scene_context=data["scene_context"],
         certainty=data["certainty"],
@@ -1145,6 +1173,13 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         review_status=data["review_status"],
         review_note=data["review_note"],
         reviewed_at=data["reviewed_at"],
+        world_truth=world_truth,
+        character_knowledge_note=char_note,
+        reader_seen_note=reader_note,
+        reader_seen_chapter=int(reader_chap) if reader_chap is not None else None,
+        has_foreshadowing_gap=_compute_foreshadowing_gap(
+            world_truth, char_note, reader_note, start_chap, int(reader_chap) if reader_chap is not None else None
+        ),
     )
 
 
@@ -1178,6 +1213,10 @@ def list_facts_for_character(
             f.review_status,
             f.review_note,
             f.reviewed_at,
+            f.world_truth,
+            f.character_knowledge_note,
+            f.reader_seen_note,
+            f.reader_seen_chapter,
             e.chapter_id,
             c.number AS chapter_number,
             e.paragraph_id,
@@ -1323,9 +1362,11 @@ def import_facts(
                 """
                 INSERT INTO facts (
                     id, story_id, subject_name, predicate, object_name,
-                    start_chapter, end_chapter, scene_context, certainty, review_status, evidence_id
+                    start_chapter, end_chapter, scene_context, certainty, review_status,
+                    world_truth, character_knowledge_note, reader_seen_note, reader_seen_chapter,
+                    evidence_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fact_id,
@@ -1338,6 +1379,10 @@ def import_facts(
                     item.scene_context,
                     item.certainty,
                     review_status,
+                    item.world_truth.strip(),
+                    item.character_knowledge_note.strip(),
+                    item.reader_seen_note.strip(),
+                    item.reader_seen_chapter,
                     ev_id,
                 ),
             )
@@ -1358,6 +1403,19 @@ def import_facts(
                     quote_text=quote_raw,
                     evidence_status="valid",
                     review_status=review_status,
+                    review_note="",
+                    reviewed_at="",
+                    world_truth=item.world_truth.strip(),
+                    character_knowledge_note=item.character_knowledge_note.strip(),
+                    reader_seen_note=item.reader_seen_note.strip(),
+                    reader_seen_chapter=item.reader_seen_chapter,
+                    has_foreshadowing_gap=_compute_foreshadowing_gap(
+                        item.world_truth,
+                        item.character_knowledge_note,
+                        item.reader_seen_note,
+                        start_chap,
+                        item.reader_seen_chapter,
+                    ),
                 )
             )
 
@@ -1390,6 +1448,10 @@ def list_review_queue(
             f.review_status,
             f.review_note,
             f.reviewed_at,
+            f.world_truth,
+            f.character_knowledge_note,
+            f.reader_seen_note,
+            f.reader_seen_chapter,
             e.chapter_id,
             c.number AS chapter_number,
             e.paragraph_id,
@@ -1455,6 +1517,10 @@ def review_fact(
             f.review_status,
             f.review_note,
             f.reviewed_at,
+            f.world_truth,
+            f.character_knowledge_note,
+            f.reader_seen_note,
+            f.reader_seen_chapter,
             e.chapter_id,
             c.number AS chapter_number,
             e.paragraph_id,
@@ -1471,6 +1537,84 @@ def review_fact(
     ).fetchone()
     assert row is not None
     return _row_to_fact(row)
+
+
+def update_fact_knowledge_layers(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    *,
+    world_truth: str,
+    character_knowledge_note: str,
+    reader_seen_note: str,
+    reader_seen_chapter: int | None,
+) -> FactItem | None:
+    existing = conn.execute(
+        "SELECT id FROM facts WHERE id = ? AND story_id = ?",
+        (fact_id, story_id),
+    ).fetchone()
+    if existing is None:
+        return None
+    with conn:
+        conn.execute(
+            """
+            UPDATE facts
+            SET world_truth = ?,
+                character_knowledge_note = ?,
+                reader_seen_note = ?,
+                reader_seen_chapter = ?
+            WHERE id = ? AND story_id = ?
+            """,
+            (
+                world_truth.strip(),
+                character_knowledge_note.strip(),
+                reader_seen_note.strip(),
+                reader_seen_chapter,
+                fact_id,
+                story_id,
+            ),
+        )
+    row = conn.execute(
+        """
+        SELECT
+            f.id, f.subject_name, f.predicate, f.object_name,
+            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
+            f.review_status, f.review_note, f.reviewed_at,
+            f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
+            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
+            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.id = ? AND f.story_id = ?
+        """,
+        (fact_id, story_id),
+    ).fetchone()
+    assert row is not None
+    return _row_to_fact(row)
+
+
+def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[FactItem]:
+    rows = conn.execute(
+        """
+        SELECT
+            f.id, f.subject_name, f.predicate, f.object_name,
+            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
+            f.review_status, f.review_note, f.reviewed_at,
+            f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
+            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
+            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.story_id = ? AND c.story_id = ? AND f.review_status = 'approved'
+        ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC
+        """,
+        (story_id, story_id),
+    ).fetchall()
+    return [item for item in (_row_to_fact(r) for r in rows) if item.has_foreshadowing_gap]
 
 
 def _row_to_knowledge(row: sqlite3.Row) -> KnowledgeItem:

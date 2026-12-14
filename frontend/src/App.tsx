@@ -57,6 +57,7 @@ import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { DropboxBackupPanel } from './components/DropboxBackupPanel'
 import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
+import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
 import { LinkedParagraphText } from './components/LinkedParagraphText'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
@@ -2167,6 +2168,7 @@ export function App() {
               )}
             </section>
             <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
+            <ForeshadowingGapsPanel storyId={selectedStoryId} />
             <DropboxBackupPanel />
               </>
             )}

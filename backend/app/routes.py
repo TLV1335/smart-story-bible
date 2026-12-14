@@ -71,6 +71,8 @@ from app.repositories import (
     import_facts,
     list_chapters,
     list_characters,
+    list_foreshadowing_gaps,
+    update_fact_knowledge_layers,
     list_clues,
     list_review_queue,
     list_stories,
@@ -131,9 +133,11 @@ from app.schemas import (
     FactImportRequest,
     FactImportResponse,
     FactItem,
+    FactKnowledgeLayersUpdateRequest,
     FactListResponse,
     FactReviewRequest,
     ForgottenCluesResponse,
+    ForeshadowingGapResponse,
     HealthResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
@@ -741,6 +745,41 @@ def review_story_fact(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}/layers", response_model=FactItem)
+def put_story_fact_layers(
+    story_id: str,
+    fact_id: str,
+    payload: FactKnowledgeLayersUpdateRequest,
+    request: Request,
+) -> FactItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_fact_knowledge_layers(
+            conn,
+            story_id,
+            fact_id,
+            world_truth=payload.world_truth,
+            character_knowledge_note=payload.character_knowledge_note,
+            reader_seen_note=payload.reader_seen_note,
+            reader_seen_chapter=payload.reader_seen_chapter,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/foreshadowing-gaps", response_model=ForeshadowingGapResponse)
+def get_story_foreshadowing_gaps(story_id: str, request: Request) -> ForeshadowingGapResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        items = list_foreshadowing_gaps(conn, story_id)
+        return ForeshadowingGapResponse(story_id=story_id, total_gaps=len(items), items=items)
     finally:
         conn.close()
 
