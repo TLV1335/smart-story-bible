@@ -58,6 +58,8 @@ export interface ParagraphItem {
   id: string
   position: number
   content: string
+  has_clue?: boolean
+  has_fact?: boolean
 }
 
 export interface ChapterDetailResponse {
@@ -66,6 +68,8 @@ export interface ChapterDetailResponse {
   number: number
   title: string
   status: string
+  prev_chapter_id?: string | null
+  next_chapter_id?: string | null
   paragraphs: ParagraphItem[]
 }
 
@@ -892,4 +896,33 @@ export async function loginAccount(username: string, password: string): Promise<
 
 export async function logoutAccount(): Promise<AuthStatusResponse> {
   return requestJson<AuthStatusResponse>('/api/auth/logout', { method: 'POST' })
+}
+
+export interface ChapterTreeItem {
+  id: string
+  number: number
+  title: string
+  status: string
+  pending_clue_count: number
+  alert_count: number
+}
+
+export interface ChapterTreeGroup {
+  arc_id: string | null
+  name: string
+  start_chapter: number | null
+  end_chapter: number | null
+  is_current: boolean
+  chapters: ChapterTreeItem[]
+}
+
+export interface ChapterTreeResponse {
+  story_id: string
+  total_chapters: number
+  groups: ChapterTreeGroup[]
+}
+
+export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
 }

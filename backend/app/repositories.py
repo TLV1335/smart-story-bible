@@ -343,14 +343,46 @@ def get_chapter_detail(
         "SELECT id, position, content FROM paragraphs WHERE chapter_id = ? AND story_id = ? ORDER BY position ASC",
         (chapter_id, story_id),
     ).fetchall()
+    clue_para_ids = {
+        str(dict(r)["paragraph_id"])
+        for r in conn.execute(
+            "SELECT paragraph_id FROM clues WHERE story_id = ? AND chapter_id = ? AND paragraph_id IS NOT NULL",
+            (story_id, chapter_id),
+        ).fetchall()
+    }
+    fact_para_ids = {
+        str(dict(r)["paragraph_id"])
+        for r in conn.execute(
+            "SELECT e.paragraph_id FROM facts f JOIN evidences e ON e.id = f.evidence_id "
+            "WHERE f.story_id = ? AND e.chapter_id = ? AND e.paragraph_id IS NOT NULL",
+            (story_id, chapter_id),
+        ).fetchall()
+    }
+    chap_num = int(chap["number"])
+    prev_row = conn.execute(
+        "SELECT id FROM chapters WHERE story_id = ? AND number < ? ORDER BY number DESC LIMIT 1",
+        (story_id, chap_num),
+    ).fetchone()
+    next_row = conn.execute(
+        "SELECT id FROM chapters WHERE story_id = ? AND number > ? ORDER BY number ASC LIMIT 1",
+        (story_id, chap_num),
+    ).fetchone()
     return ChapterDetailResponse(
         id=chap["id"],
         story_id=chap["story_id"],
-        number=int(chap["number"]),
+        number=chap_num,
         title=chap["title"],
         status=chap["status"],
+        prev_chapter_id=str(dict(prev_row)["id"]) if prev_row else None,
+        next_chapter_id=str(dict(next_row)["id"]) if next_row else None,
         paragraphs=[
-            ParagraphItem(id=r["id"], position=int(r["position"]), content=r["content"])
+            ParagraphItem(
+                id=r["id"],
+                position=int(r["position"]),
+                content=r["content"],
+                has_clue=str(r["id"]) in clue_para_ids,
+                has_fact=str(r["id"]) in fact_para_ids,
+            )
             for r in para_rows
         ],
     )

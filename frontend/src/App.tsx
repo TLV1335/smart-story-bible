@@ -53,6 +53,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
@@ -313,8 +314,14 @@ export function App() {
     setErrorMessage(null)
     try {
       const detail = await fetchChapterDetail(selectedStoryId, chapterId)
+      setActiveTab('overview')
       setActiveChapter(detail)
       setHighlightedParagraphId(paragraphId)
+      try {
+        localStorage.setItem(`ssb:lastChapter:${selectedStoryId}`, chapterId)
+      } catch {
+        // Bỏ qua nếu trình duyệt chặn bộ nhớ cục bộ
+      }
       window.setTimeout(() => {
         if (paragraphId) {
           document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -758,7 +765,8 @@ export function App() {
             </button>
           </section>
         ) : (
-          <section aria-live="polite" className="story-workspace">
+          <div className="workspace-with-tree">
+            <section aria-live="polite" className="story-workspace">
             <div className="section-header">
               <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
               {loadingOverview && <span className="loading-note">Đang cập nhật số liệu...</span>}
@@ -1031,19 +1039,40 @@ export function App() {
             </section>
 
             {activeChapter && (
-              <section id="chapter-reader-section" className="panel-card chapter-reader">
+              <section id="chapter-reader-section" className="panel-card chapter-reader reader-prose">
                 <div className="reader-header">
-                  <h2>{activeChapter.title}</h2>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => {
-                      setActiveChapter(null)
-                      setHighlightedParagraphId(null)
-                    }}
-                  >
-                    Đóng chương
-                  </button>
+                  <div>
+                    <span className="muted-text">Chương {activeChapter.number}</span>
+                    <h2>{activeChapter.title}</h2>
+                  </div>
+                  <div className="button-group">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!activeChapter.prev_chapter_id || busyAction !== null}
+                      onClick={() => activeChapter.prev_chapter_id && void handleOpenChapter(activeChapter.prev_chapter_id)}
+                    >
+                      ← Chương trước
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!activeChapter.next_chapter_id || busyAction !== null}
+                      onClick={() => activeChapter.next_chapter_id && void handleOpenChapter(activeChapter.next_chapter_id)}
+                    >
+                      Chương sau →
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        setActiveChapter(null)
+                        setHighlightedParagraphId(null)
+                      }}
+                    >
+                      Đóng chương
+                    </button>
+                  </div>
                 </div>
                 {activeChapter.paragraphs.length === 0 ? (
                   <p className="panel-desc">Chương này chưa có đoạn văn nào.</p>
@@ -1061,6 +1090,8 @@ export function App() {
                           <div className="reader-para-row">
                             <p className="reader-para-text">
                               <span className="para-num">[{para.position}]</span> {para.content}
+                              {para.has_clue && <span className="para-tag clue">Manh mối</span>}
+                              {para.has_fact && <span className="para-tag fact">Dữ kiện</span>}
                             </p>
                             <div className="button-group">
                               <button
@@ -2016,6 +2047,13 @@ export function App() {
               </>
             )}
           </section>
+
+          <ChapterTreeSidebar
+            storyId={selectedStoryId}
+            activeChapterId={activeChapter?.id ?? null}
+            onSelectChapter={(cid) => void handleOpenChapter(cid)}
+          />
+          </div>
         )}
       </main>
     </div>
