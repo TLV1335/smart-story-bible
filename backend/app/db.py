@@ -242,6 +242,33 @@ CREATE TABLE IF NOT EXISTS quick_notes (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS character_candidates (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    candidate_name TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL DEFAULT 1,
+    paragraph_id TEXT,
+    quote_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    merged_into_character_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS story_timeline_events (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL,
+    story_day INTEGER NOT NULL,
+    time_label TEXT NOT NULL DEFAULT '',
+    character_name TEXT NOT NULL,
+    location_name TEXT NOT NULL DEFAULT '',
+    is_flashback INTEGER NOT NULL DEFAULT 0,
+    birth_day INTEGER,
+    quote_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);

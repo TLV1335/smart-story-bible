@@ -26,6 +26,17 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.backup import create_backup, export_story_facts_json
+from app.consistency_p1b import (
+    add_story_timeline_event,
+    check_story_timeline_events,
+    create_character_candidate,
+    delete_fact_with_ripple,
+    get_fact_ripple_impact,
+    list_character_candidates,
+    resolve_character_candidate,
+    scan_character_candidates,
+    seed_flawed_benchmark_story,
+)
 from app.dropbox_backup import (
     build_dropbox_auth_url,
     disconnect_dropbox,
@@ -122,6 +133,8 @@ from app.schemas import (
     StoryArcItem,
     TimelineQueryRequest,
     TimelineResponse,
+    CandidateCreateRequest,
+    CandidateResolveRequest,
     ChapterDetailResponse,
     ChapterEntityProfileResponse,
     ChapterImportResponse,
@@ -132,6 +145,7 @@ from app.schemas import (
     ChapterSummaryCardResponse,
     ChapterSummaryItem,
     ChapterTreeResponse,
+    CharacterCandidateItem,
     DropboxAuthUrlResponse,
     DropboxBackupItem,
     DropboxExchangeRequest,
@@ -171,6 +185,8 @@ from app.schemas import (
     QaSuggestionsResponse,
     QuickNoteCreateRequest,
     QuickNoteItem,
+    RippleImpactResponse,
+    RuleBenchmarkResponse,
     SearchResponse,
     SemanticSearchResponse,
     StoryHealthDashboardResponse,
@@ -180,6 +196,9 @@ from app.schemas import (
     StorageMoveResponse,
     StoryThreadCreateRequest,
     StoryThreadItem,
+    StoryTimelineCheckResponse,
+    StoryTimelineEventCreateRequest,
+    StoryTimelineEventItem,
     SuspectChapterItem,
     SystemSettingsResponse,
     SystemSettingsUpdateRequest,
@@ -1063,6 +1082,18 @@ def read_story_import_batches(story_id: str, request: Request) -> ImportBatchLis
         conn.close()
 
 
+@router.get("/stories/{story_id}/facts/{fact_id}/ripple-impact", response_model=RippleImpactResponse)
+def read_fact_ripple_impact(story_id: str, fact_id: str, request: Request) -> RippleImpactResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = get_fact_ripple_impact(conn, story_id, fact_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return res
+    finally:
+        conn.close()
+
+
 @router.put("/stories/{story_id}/clues/{clue_id}/due", response_model=ClueItem)
 def put_story_clue_due(
     story_id: str,
@@ -1082,11 +1113,43 @@ def put_story_clue_due(
         conn.close()
 
 
+@router.delete("/stories/{story_id}/facts/{fact_id}", response_model=RippleImpactResponse)
+def delete_story_fact(story_id: str, fact_id: str, request: Request) -> RippleImpactResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = delete_fact_with_ripple(conn, story_id, fact_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return res
+    finally:
+        conn.close()
+
+
 @router.get("/stories/{story_id}/plot-grid", response_model=PlotGridResponse)
 def read_story_plot_grid(story_id: str, request: Request) -> PlotGridResponse:
     conn = get_connection(request.app.state.db_path)
     try:
         return get_plot_grid(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/seed-flawed-benchmark", response_model=RuleBenchmarkResponse)
+def post_seed_flawed_benchmark(request: Request) -> RuleBenchmarkResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return seed_flawed_benchmark_story(conn)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/character-candidates", response_model=list[CharacterCandidateItem])
+def read_character_candidates(story_id: str, request: Request) -> list[CharacterCandidateItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_character_candidates(conn, story_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
@@ -1107,6 +1170,66 @@ def post_rollback_import_batch(story_id: str, batch_id: str, request: Request) -
         conn.close()
 
 
+@router.post("/stories/{story_id}/character-candidates", response_model=CharacterCandidateItem)
+def post_character_candidate(
+    story_id: str,
+    payload: CandidateCreateRequest,
+    request: Request,
+) -> CharacterCandidateItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_character_candidate(
+            conn,
+            story_id,
+            candidate_name=payload.candidate_name,
+            chapter_number=payload.chapter_number,
+            paragraph_id=payload.paragraph_id,
+            quote_text=payload.quote_text,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-candidates/scan", response_model=list[CharacterCandidateItem])
+def post_scan_character_candidates(story_id: str, request: Request) -> list[CharacterCandidateItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return scan_character_candidates(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/character-candidates/{candidate_id}/resolve", response_model=CharacterCandidateItem)
+def post_resolve_character_candidate(
+    story_id: str,
+    candidate_id: str,
+    payload: CandidateResolveRequest,
+    request: Request,
+) -> CharacterCandidateItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = resolve_character_candidate(
+            conn,
+            story_id,
+            candidate_id,
+            decision=payload.decision,
+            target_character_id=payload.target_character_id,
+        )
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy ứng viên nhân vật.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
 @router.post("/stories/{story_id}/threads", response_model=StoryThreadItem)
 def post_story_thread(story_id: str, payload: StoryThreadCreateRequest, request: Request) -> StoryThreadItem:
     conn = get_connection(request.app.state.db_path)
@@ -1114,6 +1237,17 @@ def post_story_thread(story_id: str, payload: StoryThreadCreateRequest, request:
         return create_story_thread(conn, story_id, payload.name, payload.color)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/timeline-events", response_model=StoryTimelineCheckResponse)
+def read_story_timeline_events(story_id: str, request: Request) -> StoryTimelineCheckResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return check_story_timeline_events(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
         conn.close()
 
@@ -1192,6 +1326,32 @@ def read_story_health_dashboard(story_id: str, request: Request) -> StoryHealthD
     conn = get_connection(request.app.state.db_path)
     try:
         return get_story_health_dashboard(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/timeline-events", response_model=StoryTimelineEventItem)
+def post_story_timeline_event(
+    story_id: str,
+    payload: StoryTimelineEventCreateRequest,
+    request: Request,
+) -> StoryTimelineEventItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return add_story_timeline_event(
+            conn,
+            story_id,
+            chapter_number=payload.chapter_number,
+            story_day=payload.story_day,
+            time_label=payload.time_label,
+            character_name=payload.character_name,
+            location_name=payload.location_name,
+            is_flashback=payload.is_flashback,
+            birth_day=payload.birth_day,
+            quote_text=payload.quote_text,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:

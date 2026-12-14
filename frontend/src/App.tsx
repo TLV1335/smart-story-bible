@@ -58,6 +58,7 @@ import {
 } from './api/stories'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
 import { DropboxBackupPanel } from './components/DropboxBackupPanel'
 import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
 import { FastReviewQueuePanel } from './components/FastReviewQueuePanel'
@@ -2223,6 +2224,11 @@ export function App() {
               storyId={selectedStoryId}
               activeChapterId={activeChapter?.id ?? null}
               onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
+            />
+            <ConsistencyAndCandidatesPanel
+              storyId={selectedStoryId}
+              characters={characters}
+              onReloadStory={() => loadStoryDetails(selectedStoryId)}
             />
             <DropboxBackupPanel />
               </>
