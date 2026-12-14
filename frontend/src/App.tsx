@@ -55,6 +55,7 @@ import {
 } from './api/stories'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { FullscreenReader } from './components/FullscreenReader'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
@@ -120,6 +121,23 @@ export function App() {
   const [loginUsername, setLoginUsername] = useState('tacgia')
   const [loginPassword, setLoginPassword] = useState('')
   const [serverOffline, setServerOffline] = useState(false)
+  const [isFullscreenReader, setIsFullscreenReader] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('ssb:theme') === 'dark' ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
+  })
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try {
+      localStorage.setItem('ssb:theme', theme)
+    } catch {
+      // Bỏ qua nếu bị chặn
+    }
+  }, [theme])
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
@@ -308,7 +326,11 @@ export function App() {
     }
   }
 
-  async function handleOpenChapter(chapterId: string, paragraphId: string | null = null) {
+  async function handleOpenChapter(
+    chapterId: string,
+    paragraphId: string | null = null,
+    openFullscreen = true,
+  ) {
     if (!selectedStoryId) return
     setBusyAction(`open-${chapterId}`)
     setErrorMessage(null)
@@ -317,18 +339,21 @@ export function App() {
       setActiveTab('overview')
       setActiveChapter(detail)
       setHighlightedParagraphId(paragraphId)
+      setIsFullscreenReader(openFullscreen)
       try {
         localStorage.setItem(`ssb:lastChapter:${selectedStoryId}`, chapterId)
       } catch {
         // Bỏ qua nếu trình duyệt chặn bộ nhớ cục bộ
       }
-      window.setTimeout(() => {
-        if (paragraphId) {
-          document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        } else {
-          document.getElementById('chapter-reader-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        }
-      }, 60)
+      if (!openFullscreen) {
+        window.setTimeout(() => {
+          if (paragraphId) {
+            document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          } else {
+            document.getElementById('chapter-reader-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+        }, 60)
+      }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
     } finally {
@@ -679,6 +704,14 @@ export function App() {
               ))
             )}
           </select>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label="Chuyển chế độ sáng tối"
+          >
+            {theme === 'dark' ? 'Chế độ sáng' : 'Chế độ tối'}
+          </button>
           {authStatus?.auth_enabled && authStatus.authenticated && (
             <button
               type="button"
@@ -1064,9 +1097,19 @@ export function App() {
                   <div className="button-group">
                     <button
                       type="button"
+                      className="primary-button"
+                      onClick={() => setIsFullscreenReader(true)}
+                    >
+                      Đọc toàn văn
+                    </button>
+                    <button
+                      type="button"
                       className="secondary-button"
                       disabled={!activeChapter.prev_chapter_id || busyAction !== null}
-                      onClick={() => activeChapter.prev_chapter_id && void handleOpenChapter(activeChapter.prev_chapter_id)}
+                      onClick={() =>
+                        activeChapter.prev_chapter_id &&
+                        void handleOpenChapter(activeChapter.prev_chapter_id, null, false)
+                      }
                     >
                       ← Chương trước
                     </button>
@@ -2067,6 +2110,28 @@ export function App() {
           </div>
         )}
       </main>
+
+      {isFullscreenReader && activeChapter && (
+        <FullscreenReader
+          storyTitle={
+            overview?.title ?? stories.find((s) => s.id === selectedStoryId)?.title ?? 'Truyện đang chọn'
+          }
+          chapter={activeChapter}
+          highlightedParagraphId={highlightedParagraphId}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onNavigateChapter={(cid) => void handleOpenChapter(cid, null, true)}
+          onClose={() => setIsFullscreenReader(false)}
+          onMarkClue={(paraId, content) => {
+            setMarkingParagraphId(paraId)
+            setClueContentInput('')
+            setClueQuoteInput(content)
+            window.setTimeout(() => {
+              document.getElementById(`para-${paraId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }, 60)
+          }}
+        />
+      )}
     </div>
   )
 }
