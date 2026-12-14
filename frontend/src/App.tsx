@@ -117,6 +117,7 @@ export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
   const [loginUsername, setLoginUsername] = useState('tacgia')
   const [loginPassword, setLoginPassword] = useState('')
+  const [serverOffline, setServerOffline] = useState(false)
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
@@ -157,42 +158,41 @@ export function App() {
     setErrorMessage(null)
     try {
       const list = await fetchStories()
+      setServerOffline(false)
       setStories(list)
       if (list.length > 0) {
         setSelectedStoryId((prev) => prev || list[0].id)
       }
     } catch {
-      setErrorMessage('Không kết nối được tới kho truyện trên máy. Hãy kiểm tra máy chủ đang chạy.')
+      setServerOffline(true)
+      setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
     } finally {
       setLoadingStories(false)
     }
   }, [])
 
-  useEffect(() => {
-    let active = true
+  const checkConnection = useCallback(async () => {
     setLoadingStories(true)
     setErrorMessage(null)
-
-    fetchAuthStatus()
-      .then((status) => {
-        if (!active) return
-        setAuthStatus(status)
-        if (!status.auth_enabled || status.authenticated) {
-          return loadAllStories()
-        }
+    try {
+      const status = await fetchAuthStatus()
+      setServerOffline(false)
+      setAuthStatus(status)
+      if (!status.auth_enabled || status.authenticated) {
+        await loadAllStories()
+      } else {
         setLoadingStories(false)
-        return undefined
-      })
-      .catch(() => {
-        if (!active) return
-        setErrorMessage('Không kết nối được tới kho truyện trên máy. Hãy kiểm tra máy chủ đang chạy.')
-        setLoadingStories(false)
-      })
-
-    return () => {
-      active = false
+      }
+    } catch {
+      setServerOffline(true)
+      setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
+      setLoadingStories(false)
     }
   }, [loadAllStories])
+
+  useEffect(() => {
+    void checkConnection()
+  }, [checkConnection])
 
   useEffect(() => {
     if (!selectedStoryId) {
@@ -676,7 +676,24 @@ export function App() {
           </div>
         )}
 
-        {authStatus?.auth_enabled && !authStatus.authenticated ? (
+        {serverOffline ? (
+          <section className="empty-card">
+            <h1>Kho truyện trên máy nhà đang đóng</h1>
+            <p>
+              Không kết nối được tới máy chủ trên máy tác giả (có thể máy nhà đang tắt hoặc đường
+              hầm bảo mật chưa mở). Giao diện web trên Vercel không lưu văn bản truyện hay cơ sở dữ
+              liệu.
+            </p>
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => void checkConnection()}
+              disabled={loadingStories}
+            >
+              {loadingStories ? 'Đang kiểm tra kết nối...' : 'Thử kết nối lại'}
+            </button>
+          </section>
+        ) : authStatus?.auth_enabled && !authStatus.authenticated ? (
           <section className="empty-card">
             <h1>Đăng nhập tài khoản tác giả</h1>
             <p>Chỉ tài khoản tác giả đã đăng nhập mới có thể xem và chỉnh sửa kho truyện.</p>
