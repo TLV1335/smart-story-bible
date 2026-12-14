@@ -1,7 +1,8 @@
 :root {
   color-scheme: light;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.55;
   color: #1f2937;
   background-color: #f8fafc;
 }
@@ -73,23 +74,14 @@ body {
 
 .main-content {
   width: 100%;
-  max-width: 960px;
+  max-width: 1580px;
   margin: 0 auto;
-  padding: 1.5rem 1.25rem;
-}
-
-.section-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 1.25rem;
+  padding: 1.75rem 1.75rem 3rem;
 }
 
 .section-header h1 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.85rem;
   color: #0f172a;
 }
 
@@ -144,12 +136,12 @@ body {
 }
 
 .primary-button {
-  padding: 0.65rem 1.1rem;
+  padding: 0.72rem 1.25rem;
   border: none;
-  border-radius: 8px;
+  border-radius: 9px;
   background-color: #1d4ed8;
   color: #ffffff;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -842,9 +834,116 @@ body {
 
 .workspace-with-tree {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 290px;
-  gap: 1.25rem;
+  grid-template-columns: 290px minmax(0, 960px) 290px;
+  justify-content: center;
+  gap: 1.5rem;
   align-items: start;
+}
+
+.workspace-with-tree.timeline-active {
+  grid-template-columns: 290px minmax(0, 1fr);
+}
+
+.workspace-spacer {
+  min-width: 0;
+}
+
+.login-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: calc(100vh - 180px);
+  padding: 1rem;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 2rem;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+.login-card h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.5rem;
+  color: #0f172a;
+}
+
+.login-desc {
+  margin: 0 0 1.25rem;
+  font-size: 0.95rem;
+  color: #475569;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.login-input {
+  width: 100%;
+  height: 44px;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 1rem;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.login-submit {
+  width: 100%;
+  height: 44px;
+  margin-top: 0.25rem;
+}
+
+.tree-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tree-story-title {
+  font-size: 1rem;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.tree-count-sub {
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.map-stage-3d-viewport {
+  overflow: hidden;
+  min-height: 580px;
+  padding: 1rem;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #e0f2fe 0%, #f8fafc 100%);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.map-stage-3d-viewport:active {
+  cursor: grabbing;
+}
+
+.map-stage-3d-viewport .map-canvas {
+  min-height: 540px;
 }
 
 .chapter-tree-sidebar {
@@ -973,9 +1072,9 @@ body {
 }
 
 .reader-prose .reader-para-text {
-  font-size: 1.05rem;
-  line-height: 1.85;
-  max-width: 72ch;
+  font-size: 1.125rem;
+  line-height: 1.9;
+  max-width: 74ch;
 }
 
 .para-tag {
@@ -997,15 +1096,26 @@ body {
   color: #1e40af;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1359px) {
   .workspace-with-tree {
+    grid-template-columns: 270px minmax(0, 1fr);
+  }
+
+  .workspace-spacer {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .workspace-with-tree,
+  .workspace-with-tree.timeline-active {
     grid-template-columns: 1fr;
   }
 
   .mobile-tree-toggle {
     display: inline-flex;
     position: fixed;
-    right: 1rem;
+    left: 1rem;
     bottom: 1rem;
     z-index: 30;
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);
@@ -1018,7 +1128,7 @@ body {
   .chapter-tree-sidebar.mobile-open {
     display: block;
     position: fixed;
-    right: 0.75rem;
+    left: 0.75rem;
     bottom: 3.75rem;
     top: auto;
     width: min(320px, calc(100vw - 1.5rem));

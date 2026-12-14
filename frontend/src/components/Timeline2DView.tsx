@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type PointerEvent, type WheelEvent } from 'react'
 import {
   createCharacterLocation,
   createLocation,
@@ -76,9 +76,20 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     }
     return true
   })
-  const [tiltDeg, setTiltDeg] = useState(32)
+  const [tiltDeg, setTiltDeg] = useState(28)
   const [rotateDeg, setRotateDeg] = useState(0)
   const [zoomScale, setZoomScale] = useState(1)
+  const [panX, setPanX] = useState(0)
+  const [panY, setPanY] = useState(0)
+  const dragRef = useRef<{
+    startX: number
+    startY: number
+    basePanX: number
+    basePanY: number
+    baseRot: number
+    baseTilt: number
+    ctrl: boolean
+  } | null>(null)
 
   // Form thêm địa điểm
   const [newLocName, setNewLocName] = useState('')
@@ -260,6 +271,52 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     }
   }
 
+  function handleStagePointerDown(e: PointerEvent<HTMLDivElement>) {
+    if (editingLocId || e.button !== 0) return
+    const target = e.target as HTMLElement
+    if (target.closest('button')) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      basePanX: panX,
+      basePanY: panY,
+      baseRot: rotateDeg,
+      baseTilt: tiltDeg,
+      ctrl: e.ctrlKey,
+    }
+  }
+
+  function handleStagePointerMove(e: PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current
+    if (!d) return
+    const dx = e.clientX - d.startX
+    const dy = e.clientY - d.startY
+    if (d.ctrl || e.ctrlKey) {
+      setRotateDeg(Math.max(-60, Math.min(60, d.baseRot + dx * 0.25)))
+      if (is3D) {
+        setTiltDeg(Math.max(5, Math.min(55, d.baseTilt - dy * 0.2)))
+      }
+    } else {
+      setPanX(Math.max(-420, Math.min(420, d.basePanX + dx)))
+      setPanY(Math.max(-320, Math.min(320, d.basePanY + dy)))
+    }
+  }
+
+  function handleStagePointerUp(e: PointerEvent<HTMLDivElement>) {
+    if (!dragRef.current) return
+    dragRef.current = null
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+  }
+
+  function handleStageWheel(e: WheelEvent<HTMLDivElement>) {
+    e.preventDefault()
+    const delta = e.deltaY < 0 ? 0.1 : -0.1
+    setZoomScale((prev) => Number(Math.max(0.6, Math.min(2.4, prev + delta)).toFixed(2)))
+  }
+
   if (!timeline) {
     return <section className="panel-card"><p>Đang tải dòng thời gian...</p></section>
   }
@@ -268,26 +325,36 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
     <section className="panel-card timeline-wrapper">
       <div className="timeline-header">
         <div>
-          <h2>Dòng thời gian &amp; Bản đồ 2D</h2>
-          <p className="muted-text">
-            Theo dõi nhân vật đang ở đâu theo từng phần truyện và từng chương, có câu gốc làm bằng chứng.
-          </p>
+          <h2>Dòng thời gian</h2>
         </div>
         <div className="timeline-actions">
           <button type="button" className="secondary-btn" onClick={() => setIs3D((v) => !v)}>
-            {is3D ? 'Chuyển sang bản đồ 2D' : 'Bật bản đồ 3D nhẹ'}
+            {is3D ? 'Bản đồ 2D' : 'Bản đồ 3D'}
           </button>
           <button type="button" className="secondary-btn" onClick={() => setAnimateMoves((v) => !v)}>
-            {animateMoves ? 'Tắt animation' : 'Bật animation'}
+            {animateMoves ? 'Tắt chuyển động' : 'Bật chuyển động'}
+          </button>
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => {
+              setTiltDeg(28)
+              setRotateDeg(0)
+              setZoomScale(1)
+              setPanX(0)
+              setPanY(0)
+            }}
+          >
+            Đặt lại góc nhìn
           </button>
           <button type="button" className="secondary-btn" onClick={() => setShowArcSummary((v) => !v)}>
-            {showArcSummary ? 'Ẩn tóm tắt phần' : 'Tóm tắt phần truyện'}
+            {showArcSummary ? 'Ẩn tóm tắt phần' : 'Tóm tắt phần'}
           </button>
           <button type="button" className="secondary-btn" onClick={() => setShowAddLocation((v) => !v)}>
-            + Thêm địa điểm
+            + Địa điểm
           </button>
           <button type="button" className="secondary-btn" onClick={() => setShowAddMove((v) => !v)}>
-            + Ghi vị trí nhân vật
+            + Vị trí
           </button>
         </div>
       </div>
@@ -576,44 +643,22 @@ export function Timeline2DView({ storyId, chapters }: Timeline2DViewProps) {
         </aside>
 
         <div className="timeline-map-area">
-          {is3D && (
-            <div className="stage-3d-controls">
-              <label>
-                Góc nghiêng:
-                <input type="range" min={10} max={50} value={tiltDeg} onChange={(e) => setTiltDeg(Number(e.target.value))} />
-              </label>
-              <label>
-                Xoay:
-                <input type="range" min={-35} max={35} value={rotateDeg} onChange={(e) => setRotateDeg(Number(e.target.value))} />
-              </label>
-              <label>
-                Thu phóng:
-                <input type="range" min={0.8} max={1.35} step={0.05} value={zoomScale} onChange={(e) => setZoomScale(Number(e.target.value))} />
-              </label>
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => {
-                  setTiltDeg(32)
-                  setRotateDeg(0)
-                  setZoomScale(1)
-                }}
-              >
-                Đặt lại góc nhìn
-              </button>
-            </div>
-          )}
-
-          <div className={is3D ? 'map-stage-3d-viewport' : ''}>
+          <div
+            className="map-stage-3d-viewport"
+            role="region"
+            aria-label="Bản đồ dòng thời gian"
+            onPointerDown={handleStagePointerDown}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerUp}
+            onWheel={handleStageWheel}
+          >
             <div
               className={`${editingLocId ? 'map-canvas editing' : 'map-canvas'}${is3D ? ' mode-3d' : ''}${animateMoves ? ' animated' : ''}`}
-              style={
-                is3D
-                  ? {
-                      transform: `perspective(900px) rotateX(${tiltDeg}deg) rotateZ(${rotateDeg}deg) scale(${zoomScale})`,
-                    }
-                  : undefined
-              }
+              style={{
+                transform: is3D
+                  ? `translate(${panX}px, ${panY}px) perspective(950px) rotateX(${tiltDeg}deg) rotateZ(${rotateDeg}deg) scale(${zoomScale})`
+                  : `translate(${panX}px, ${panY}px) rotate(${rotateDeg}deg) scale(${zoomScale})`,
+              }}
             >
               {editingLocId && (
                 <button
