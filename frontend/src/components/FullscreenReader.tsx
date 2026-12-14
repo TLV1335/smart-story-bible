@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChapterDetailResponse } from '../api/stories'
+import { LinkedParagraphText } from './LinkedParagraphText'
 
 interface FullscreenReaderProps {
   storyTitle: string
   chapter: ChapterDetailResponse
   highlightedParagraphId: string | null
   theme: 'light' | 'dark'
+  hasOpenDrawer?: boolean
   onToggleTheme: () => void
   onNavigateChapter: (chapterId: string) => void
+  onSelectEntity: (entityId: string) => void
   onClose: () => void
   onMarkClue: (paragraphId: string, content: string) => void
 }
@@ -27,8 +30,10 @@ export function FullscreenReader({
   chapter,
   highlightedParagraphId,
   theme,
+  hasOpenDrawer = false,
   onToggleTheme,
   onNavigateChapter,
+  onSelectEntity,
   onClose,
   onMarkClue,
 }: FullscreenReaderProps) {
@@ -62,6 +67,9 @@ export function FullscreenReader({
         return
       }
       if (e.key === 'Escape') {
+        if (hasOpenDrawer) {
+          return
+        }
         e.preventDefault()
         onClose()
       } else if (e.key === 'ArrowLeft' && chapter.prev_chapter_id) {
@@ -74,7 +82,7 @@ export function FullscreenReader({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [chapter.prev_chapter_id, chapter.next_chapter_id, onClose, onNavigateChapter])
+  }, [chapter.prev_chapter_id, chapter.next_chapter_id, hasOpenDrawer, onClose, onNavigateChapter])
 
   // Cuộn tới đoạn được đánh dấu hoặc khôi phục vị trí đọc gần nhất
   useEffect(() => {
@@ -187,7 +195,12 @@ export function FullscreenReader({
                   className={isTarget ? 'fs-para paragraph-highlight' : 'fs-para'}
                 >
                   <p className="fs-para-text">
-                    <span className="para-num">[{para.position}]</span> {para.content}
+                    <span className="para-num">[{para.position}]</span>{' '}
+                    <LinkedParagraphText
+                      text={para.content}
+                      entityLinks={chapter.entity_links ?? []}
+                      onSelectEntity={onSelectEntity}
+                    />
                     {para.has_clue && (
                       <button
                         type="button"

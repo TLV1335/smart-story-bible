@@ -1590,7 +1590,7 @@ body {
 .entity-drawer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 140;
   background: rgba(15, 23, 42, 0.35);
   display: flex;
   justify-content: flex-end;
@@ -1607,6 +1607,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+[data-theme='dark'] .entity-slide-drawer {
+  background: #1e293b;
+  color: #e2e8f0;
 }
 
 .entity-drawer-header {
