@@ -300,7 +300,7 @@ function buildApiUrl(path: string): string {
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const targetUrl = buildApiUrl(path)
-  const response = await fetch(targetUrl, init)
+  const response = await fetch(targetUrl, { credentials: 'include', ...init })
   if (!response.ok) {
     let detail = 'Không thể kết nối tới máy chủ trên máy tác giả.'
     try {
@@ -870,4 +870,26 @@ export interface EmbeddingStatusResponse {
 
 export async function fetchEmbeddingStatus(): Promise<EmbeddingStatusResponse> {
   return requestJson<EmbeddingStatusResponse>('/api/vectors/status')
+}
+
+export interface AuthStatusResponse {
+  auth_enabled: boolean
+  authenticated: boolean
+  username: string | null
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  return requestJson<AuthStatusResponse>('/api/auth/status')
+}
+
+export async function loginAccount(username: string, password: string): Promise<AuthStatusResponse> {
+  return requestJson<AuthStatusResponse>('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export async function logoutAccount(): Promise<AuthStatusResponse> {
+  return requestJson<AuthStatusResponse>('/api/auth/logout', { method: 'POST' })
 }

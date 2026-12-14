@@ -10,9 +10,10 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import load_auth_config
 from app.backup import create_backup
 from app.db import init_db, resolve_db_path
-from app.routes import router
+from app.routes import public_router, router
 
 
 async def _scheduled_backup_loop(db_path: Path, interval_minutes: int) -> None:
@@ -24,7 +25,16 @@ async def _scheduled_backup_loop(db_path: Path, interval_minutes: int) -> None:
             pass
 
 
-def create_app(db_path: Path | str | None = None) -> FastAPI:
+def create_app(
+    db_path: Path | str | None = None,
+    *,
+    auth_password_hash: str | None = None,
+    auth_secret: str | None = None,
+    auth_username: str | None = None,
+    auth_ttl_seconds: int | None = None,
+    auth_required: bool | None = None,
+    cors_origins: list[str] | None = None,
+) -> FastAPI:
     resolved_db = resolve_db_path(db_path)
 
     @asynccontextmanager
@@ -50,19 +60,30 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.db_path = resolved_db
-
-    origins_raw = os.environ.get(
-        "CORS_ALLOW_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173",
+    app.state.auth_config = load_auth_config(
+        password_hash=auth_password_hash,
+        secret=auth_secret,
+        username=auth_username,
+        ttl_seconds=auth_ttl_seconds,
+        auth_required=auth_required,
     )
-    allow_origins = [origin.strip() for origin in origins_raw.split(",") if origin.strip()]
+
+    if cors_origins is not None:
+        allow_origins = cors_origins
+    else:
+        origins_raw = os.environ.get(
+            "CORS_ALLOW_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        )
+        allow_origins = [origin.strip() for origin in origins_raw.split(",") if origin.strip()]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allow_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization"],
     )
+    app.include_router(public_router)
     app.include_router(router)
     return app
 
