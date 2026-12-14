@@ -1420,4 +1420,7 @@ def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
                     (clue_id, story_id, content, status),
                 )
 
+    from .timeline import seed_demo_timeline
+
+    seed_demo_timeline(conn)
     return list_stories(conn)
