@@ -17,6 +17,11 @@ class StorySummary(BaseModel):
     author: str
 
 
+class StoryCreateRequest(BaseModel):
+    title: str
+    author: str = ""
+
+
 class StoryListResponse(BaseModel):
     stories: list[StorySummary]
 

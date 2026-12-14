@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 import uuid
 from collections import defaultdict, deque
 from typing import Any
@@ -58,6 +59,30 @@ def list_stories(conn: sqlite3.Connection) -> list[StorySummary]:
         "SELECT id, title, author FROM stories ORDER BY created_at ASC, id ASC"
     ).fetchall()
     return [StorySummary(id=row["id"], title=row["title"], author=row["author"]) for row in rows]
+
+
+def _slugify_story_id(title: str) -> str:
+    replaced = title.strip().replace("đ", "d").replace("Đ", "D")
+    ascii_text = unicodedata.normalize("NFKD", replaced).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+    return slug[:48] or "truyen"
+
+
+def create_story(conn: sqlite3.Connection, title: str, author: str = "") -> StorySummary:
+    clean_title = title.strip()
+    if not clean_title:
+        raise ValueError("Tên truyện không được để trống.")
+    clean_author = author.strip()
+    base_id = _slugify_story_id(clean_title)
+    story_id = base_id
+    if conn.execute("SELECT 1 FROM stories WHERE id = ?", (story_id,)).fetchone() is not None:
+        story_id = f"{base_id}-{uuid.uuid4().hex[:6]}"
+    with conn:
+        conn.execute(
+            "INSERT INTO stories (id, title, author) VALUES (?, ?, ?)",
+            (story_id, clean_title, clean_author),
+        )
+    return StorySummary(id=story_id, title=clean_title, author=clean_author)
 
 
 def get_story_overview(conn: sqlite3.Connection, story_id: str) -> StoryOverview | None:
@@ -751,16 +776,38 @@ def _clean_aliases(primary_name: str, aliases: list[str]) -> list[str]:
     return cleaned
 
 
+COMMON_ALIAS_STOPWORDS = frozenset({
+    "anh", "em", "cô", "chú", "bác", "ông", "bà", "cậu", "chị", "con",
+    "nó", "hắn", "ta", "tôi", "mình", "người", "bạn", "thầy", "trò",
+    "vua", "tên", "gã", "ả", "y", "nàng", "chàng",
+})
+
+
 def _build_name_regex(names: list[str]) -> re.Pattern[str] | None:
-    terms = sorted(
-        {normalize_for_match(n) for n in names if n.strip()},
-        key=len,
-        reverse=True,
-    )
+    filtered: list[str] = []
+    for idx, raw in enumerate(names):
+        cleaned = normalize_for_match(raw)
+        if not cleaned:
+            continue
+        if idx > 0 and (len(cleaned) < 2 or cleaned.lower() in COMMON_ALIAS_STOPWORDS):
+            continue
+        filtered.append(cleaned)
+
+    terms = sorted(set(filtered), key=len, reverse=True)
     if not terms:
         return None
-    joined = "|".join(re.escape(t) for t in terms)
-    return re.compile(rf"(?<!\w)(?:{joined})(?!\w)", re.IGNORECASE)
+
+    parts: list[str] = []
+    for term in terms:
+        escaped = re.escape(term)
+        # Tên đơn ngắn 2-3 ký tự viết hoa đầu (vd: "An") so khớp phân biệt hoa/thường để không đếm từ thường ("bình an").
+        if len(term) <= 3 and " " not in term and term[0].isupper():
+            parts.append(escaped)
+        else:
+            parts.append(f"(?i:{escaped})")
+
+    joined = "|".join(parts)
+    return re.compile(rf"(?<!\w)(?:{joined})(?!\w)")
 
 
 def _load_story_characters(conn: sqlite3.Connection, story_id: str) -> list[tuple[str, str, list[str]]]:
@@ -1589,6 +1636,25 @@ def import_facts(
                     ),
                 )
             )
+            subj_clean = item.subject.strip()
+            existing_names = {
+                r["primary_name"].strip().lower()
+                for r in conn.execute(
+                    "SELECT primary_name FROM entities WHERE story_id = ? AND kind = 'character'",
+                    (story_id,),
+                ).fetchall()
+            } | {
+                r["alias_name"].strip().lower()
+                for r in conn.execute(
+                    "SELECT alias_name FROM entity_aliases WHERE story_id = ?",
+                    (story_id,),
+                ).fetchall()
+            }
+            if subj_clean and subj_clean.lower() not in existing_names:
+                conn.execute(
+                    "INSERT INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, 'character', ?)",
+                    (f"char-{uuid.uuid4().hex[:8]}", story_id, subj_clean),
+                )
         if accepted:
             min_ch = min(f.chapter_number for f in accepted)
             max_ch = max(f.chapter_number for f in accepted)

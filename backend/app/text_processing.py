@@ -11,8 +11,18 @@ from dataclasses import dataclass
 import docx
 
 CHAPTER_HEADER_RE = re.compile(
-    r"^\s*(?:#{1,3}\s*)?(?:Chương|CHƯƠNG|Hồi|HỒI)\s+(\d+)(?:\s*[:.\-–—]\s*(.*))?$"
+    r"^\s*(?:#{1,6}\s*)?(?:Chương|CHƯƠNG|Hồi|HỒI)\s+(\d+)(?:\s*[:.\-–—]\s*(.*))?$"
 )
+
+
+def _strip_markdown_emphasis(text: str) -> str:
+    cleaned = text.strip()
+    cleaned = re.sub(r"^#{1,6}\s*", "", cleaned)
+    for marker in ("**", "__", "*", "_"):
+        if cleaned.startswith(marker) and cleaned.endswith(marker) and len(cleaned) > len(marker) * 2:
+            cleaned = cleaned[len(marker) : -len(marker)].strip()
+    cleaned = cleaned.replace("**", "").replace("__", "").strip()
+    return cleaned
 SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 MIN_SUSPECT_CHARS = 30
 
@@ -123,11 +133,12 @@ def parse_chapters_from_texts(file_texts: list[tuple[str, str]]) -> list[ParsedC
             fallback_number = max(fallback_number + 1, num + 1)
 
         for line in lines:
-            match = CHAPTER_HEADER_RE.match(line)
+            candidate = _strip_markdown_emphasis(line)
+            match = CHAPTER_HEADER_RE.match(candidate)
             if match:
                 flush_current()
                 current_num = int(match.group(1))
-                subtitle = (match.group(2) or "").strip()
+                subtitle = _strip_markdown_emphasis(match.group(2) or "")
                 current_title = (
                     f"Chương {current_num}: {subtitle}" if subtitle else f"Chương {current_num}"
                 )

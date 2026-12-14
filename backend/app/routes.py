@@ -124,6 +124,7 @@ from app.repositories import (
     add_character_knowledge,
     create_character,
     create_clue,
+    create_story,
     get_chapter_detail,
     get_chapter_queue_status,
     get_character_detail,
@@ -230,8 +231,10 @@ from app.schemas import (
     SearchResponse,
     SemanticSearchResponse,
     StoryHealthDashboardResponse,
+    StoryCreateRequest,
     StoryListResponse,
     StoryOverview,
+    StorySummary,
     StorageMoveRequest,
     StorageMoveResponse,
     StorySnapshotCreateRequest,
@@ -342,6 +345,17 @@ def get_stories(request: Request) -> StoryListResponse:
     conn = get_connection(request.app.state.db_path)
     try:
         return StoryListResponse(stories=list_stories(conn))
+    finally:
+        conn.close()
+
+
+@router.post("/stories", response_model=StorySummary)
+def post_create_story(payload: StoryCreateRequest, request: Request) -> StorySummary:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_story(conn, payload.title, payload.author)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 
