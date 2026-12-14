@@ -293,6 +293,12 @@ function assertSafeIdentifier(value: string, label: string): string {
   return value
 }
 
+export function getApiOrigin(): string {
+  const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
+  if (!safeBase) return window.location.origin
+  return new URL(safeBase).origin
+}
+
 function buildApiUrl(path: string): string {
   const safeBase = resolveSafeApiBase(import.meta.env.VITE_API_BASE_URL)
   const normalizedPath = path.startsWith('/') ? path : `/${path}`

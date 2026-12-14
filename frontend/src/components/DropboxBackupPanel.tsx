@@ -4,6 +4,7 @@ import {
   exchangeDropboxCode,
   fetchDropboxAuthUrl,
   fetchDropboxStatus,
+  getApiOrigin,
   listDropboxBackups,
   restoreDropboxTest,
   runDropboxBackup,
@@ -49,7 +50,9 @@ export function DropboxBackupPanel() {
   }, [refreshAll])
 
   useEffect(() => {
+    const expectedOrigin = getApiOrigin()
     const onMessage = (event: MessageEvent) => {
+      if (event.origin !== expectedOrigin) return
       if (event.data && typeof event.data === 'object' && event.data.type === 'ssb-dropbox-connected') {
         setPendingState(null)
         setNotice('Đã kết nối tài khoản Dropbox thành công.')
