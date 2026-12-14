@@ -13,6 +13,7 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.db import get_connection
+from app.qa import answer_question, get_qa_suggestions
 from app.repositories import (
     add_character_knowledge,
     create_character,
@@ -66,6 +67,9 @@ from app.schemas import (
     HealthResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
+    QaAnswerResponse,
+    QaRequest,
+    QaSuggestionsResponse,
     SearchResponse,
     StoryListResponse,
     StoryOverview,
@@ -316,6 +320,34 @@ def create_story_character_knowledge(
         if created is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật hoặc đoạn văn trong truyện đang chọn.")
         return created
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/qa/suggestions", response_model=QaSuggestionsResponse)
+def read_story_qa_suggestions(story_id: str, request: Request) -> QaSuggestionsResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return QaSuggestionsResponse(
+            story_id=story_id, suggestions=get_qa_suggestions(conn, story_id)
+        )
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/qa", response_model=QaAnswerResponse)
+def ask_story_question(
+    story_id: str,
+    payload: QaRequest,
+    request: Request,
+) -> QaAnswerResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return answer_question(conn, story_id, payload.question)
     finally:
         conn.close()
 

@@ -282,6 +282,20 @@ class KnowledgeItem(BaseModel):
     evidence_status: str
 
 
+class QaRequest(BaseModel):
+    question: str
+
+
+class QaCitation(BaseModel):
+    source_type: str
+    summary: str
+    chapter_id: str
+    chapter_number: int
+    paragraph_id: str | None
+    paragraph_position: int | None
+    quote_text: str
+
+
 class EvidenceRef(BaseModel):
     id: str
     chapter_id: str
@@ -291,6 +305,17 @@ class EvidenceRef(BaseModel):
     quote_text: str
 
 
+class QaAnswerResponse(BaseModel):
+    story_id: str
+    question: str
+    found: bool
+    answer: str
+    citations: list[QaCitation]
+
+
+class QaSuggestionsResponse(BaseModel):
+    story_id: str
+    suggestions: list[str]
 class ContradictionAlertItem(BaseModel):
     id: str
     story_id: str

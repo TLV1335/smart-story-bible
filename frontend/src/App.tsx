@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   addCharacterKnowledge,
+  askQuestion,
   createCharacter,
   createClue,
   dismissContradiction,
@@ -9,6 +10,7 @@ import {
   fetchCharacters,
   fetchChapters,
   fetchClues,
+  fetchQaSuggestions,
   fetchContradictions,
   fetchForgottenClues,
   fetchReviewQueue,
@@ -36,6 +38,7 @@ import {
   type FactImportResponse,
   type FactItem,
   type ForgottenCluesResponse,
+  type QaAnswerResponse,
   type SearchResponse,
   type StoryOverview,
   type StorySummary,
@@ -59,6 +62,9 @@ export function App() {
   const [importResult, setImportResult] = useState<ChapterImportResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null)
+  const [qaSuggestions, setQaSuggestions] = useState<string[]>([])
+  const [qaQuestion, setQaQuestion] = useState('')
+  const [qaAnswer, setQaAnswer] = useState<QaAnswerResponse | null>(null)
   const [characters, setCharacters] = useState<CharacterSummary[]>([])
   const [newCharName, setNewCharName] = useState('')
   const [newCharAliases, setNewCharAliases] = useState('')
@@ -95,13 +101,14 @@ export function App() {
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList, clueList, queueList, forgottenData, alertList] =
+      const [ov, chapList, charList, clueList, queueList, suggestions, forgottenData, alertList] =
         await Promise.all([
           fetchStoryOverview(storyId),
           fetchChapters(storyId),
           fetchCharacters(storyId),
           fetchClues(storyId),
           fetchReviewQueue(storyId),
+          fetchQaSuggestions(storyId),
           fetchForgottenClues(storyId),
           fetchContradictions(storyId),
         ])
@@ -110,6 +117,7 @@ export function App() {
       setCharacters(charList)
       setClues(clueList)
       setReviewQueue(queueList)
+      setQaSuggestions(suggestions)
       setForgottenClues(forgottenData)
       setThresholdInput(String(forgottenData.threshold))
       setContradictions(alertList)
@@ -155,6 +163,7 @@ export function App() {
       setCharacters([])
       setClues([])
       setReviewQueue([])
+      setQaSuggestions([])
       setForgottenClues(null)
       setContradictions([])
       return
@@ -163,6 +172,7 @@ export function App() {
     setImportResult(null)
     setFactsImportResult(null)
     setSearchResult(null)
+    setQaAnswer(null)
     setActiveCharacter(null)
     setMarkingParagraphId(null)
     setKnowledgeParaId(null)
@@ -468,6 +478,25 @@ export function App() {
     }
   }
 
+  async function submitQaQuestion(questionText: string) {
+    if (!selectedStoryId || !questionText.trim()) return
+    setBusyAction('qa-ask')
+    setErrorMessage(null)
+    try {
+      const res = await askQuestion(selectedStoryId, questionText.trim())
+      setQaAnswer(res)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không trả lời được câu hỏi.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleAskQa(event: FormEvent) {
+    event.preventDefault()
+    await submitQaQuestion(qaQuestion)
+  }
+
   async function handleCheckContradictions() {
     if (!selectedStoryId) return
     setBusyAction('check-contradictions')
@@ -588,6 +617,87 @@ export function App() {
                 <span className="stat-hint">Manh mối đã gieo chưa trả</span>
               </article>
             </div>
+
+            <section className="panel-card">
+              <h2>Hỏi đáp trên dữ kiện đã lưu</h2>
+              <p className="panel-desc">
+                Tra cứu trực tiếp trên dữ kiện đã kiểm chứng và toàn văn truyện (chạy tại máy, không
+                tự suy diễn).
+              </p>
+
+              {qaSuggestions.length > 0 && (
+                <div className="button-group" style={{ marginBottom: '0.75rem' }}>
+                  {qaSuggestions.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className="secondary-button compact-button"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        setQaQuestion(item)
+                        void submitQaQuestion(item)
+                      }}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <form className="search-form" onSubmit={handleAskQa}>
+                <input
+                  type="text"
+                  className="search-input"
+                  value={qaQuestion}
+                  onChange={(e) => setQaQuestion(e.target.value)}
+                  placeholder="Đặt câu hỏi tiếng Việt (ví dụ: Ai biết kho báu ở núi Bắc?)..."
+                  aria-label="Câu hỏi trên dữ kiện"
+                />
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={!qaQuestion.trim() || busyAction !== null}
+                >
+                  {busyAction === 'qa-ask' ? 'Đang tra cứu...' : 'Hỏi'}
+                </button>
+              </form>
+
+              {qaAnswer && (
+                <div className="report-box">
+                  <p>
+                    <strong>Trả lời:</strong> {qaAnswer.answer}
+                  </p>
+                  {qaAnswer.citations.length > 0 && (
+                    <ul className="search-results-list">
+                      {qaAnswer.citations.map((cit, idx) => (
+                        <li key={`${cit.chapter_id}-${cit.paragraph_id ?? idx}`} className="search-hit-row">
+                          <div className="search-hit-meta">
+                            <strong>
+                              {cit.summary} (Ch. {cit.chapter_number}
+                              {cit.paragraph_position !== null
+                                ? `, đoạn ${cit.paragraph_position}`
+                                : ''}
+                              )
+                            </strong>
+                            <p className="search-hit-snippet">“{cit.quote_text}”</p>
+                          </div>
+                          {cit.chapter_id && (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={busyAction !== null}
+                              onClick={() => handleOpenChapter(cit.chapter_id, cit.paragraph_id)}
+                            >
+                              Xem câu gốc
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </section>
 
             <section className="panel-card">
               <h2>Tìm kiếm trong truyện</h2>
