@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hmac
+import html
 import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import ValidationError
 
 from app.auth import (
@@ -25,6 +26,16 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.backup import create_backup, export_story_facts_json
+from app.dropbox_backup import (
+    build_dropbox_auth_url,
+    disconnect_dropbox,
+    exchange_dropbox_code,
+    get_dropbox_status,
+    list_dropbox_backups,
+    restore_dropbox_backup_to_test_dir,
+    run_dropbox_backup,
+    update_dropbox_schedule,
+)
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
@@ -97,6 +108,14 @@ from app.schemas import (
     ChapterPreviewResponse,
     ChapterSummaryItem,
     ChapterTreeResponse,
+    DropboxAuthUrlResponse,
+    DropboxBackupItem,
+    DropboxExchangeRequest,
+    DropboxRestoreTestRequest,
+    DropboxRestoreTestResponse,
+    DropboxRunResponse,
+    DropboxScheduleRequest,
+    DropboxStatusResponse,
     ClueCreateRequest,
     ClueItem,
     ClueListResponse,
@@ -727,6 +746,104 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.get("/backup/dropbox/status", response_model=DropboxStatusResponse)
+def read_dropbox_status(request: Request) -> DropboxStatusResponse:
+    return DropboxStatusResponse(**get_dropbox_status(request.app.state.db_path))
+
+
+@router.get("/backup/dropbox/auth-url", response_model=DropboxAuthUrlResponse)
+def read_dropbox_auth_url(request: Request, redirect_uri: str | None = Query(default=None)) -> DropboxAuthUrlResponse:
+    try:
+        resolved_redirect = redirect_uri
+        if resolved_redirect is None:
+            resolved_redirect = str(request.url_for("dropbox_oauth_callback"))
+        return DropboxAuthUrlResponse(**build_dropbox_auth_url(redirect_uri=resolved_redirect))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@public_router.get("/backup/dropbox/callback", name="dropbox_oauth_callback", response_class=HTMLResponse)
+def dropbox_oauth_callback(
+    request: Request,
+    code: str = Query(default=""),
+    state: str = Query(default=""),
+    error: str = Query(default=""),
+) -> HTMLResponse:
+    if error:
+        safe_err = html.escape(error)
+        return HTMLResponse(
+            f"<html><body><h3>Kết nối Dropbox bị hủy: {safe_err}</h3>"
+            "<p>Bạn có thể đóng cửa sổ này.</p></body></html>",
+            status_code=400,
+        )
+    if not code or not state:
+        return HTMLResponse(
+            "<html><body><h3>Thiếu mã xác thực Dropbox.</h3></body></html>",
+            status_code=400,
+        )
+    try:
+        exchange_dropbox_code(request.app.state.db_path, code=code, state=state)
+    except (ValueError, RuntimeError) as exc:
+        safe_msg = html.escape(str(exc))
+        return HTMLResponse(
+            f"<html><body><h3>Không kết nối được Dropbox: {safe_msg}</h3></body></html>",
+            status_code=400,
+        )
+    return HTMLResponse(
+        "<html><body><h3>Đã kết nối Dropbox thành công!</h3>"
+        "<p>Bạn có thể đóng cửa sổ này và quay lại Smart Story Bible.</p>"
+        "<script>if (window.opener) { window.opener.postMessage({ type: 'ssb-dropbox-connected' }, '*'); window.close(); }</script>"
+        "</body></html>"
+    )
+
+
+@router.post("/backup/dropbox/exchange", response_model=DropboxStatusResponse)
+def post_dropbox_exchange(payload: DropboxExchangeRequest, request: Request) -> DropboxStatusResponse:
+    try:
+        return DropboxStatusResponse(**exchange_dropbox_code(request.app.state.db_path, payload.code, payload.state))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup/dropbox/disconnect", response_model=DropboxStatusResponse)
+def post_dropbox_disconnect(request: Request) -> DropboxStatusResponse:
+    return DropboxStatusResponse(**disconnect_dropbox(request.app.state.db_path))
+
+
+@router.post("/backup/dropbox/run", response_model=DropboxRunResponse)
+def post_dropbox_run(request: Request) -> DropboxRunResponse:
+    try:
+        return DropboxRunResponse(**run_dropbox_backup(request.app.state.db_path))
+    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/backup/dropbox/list", response_model=list[DropboxBackupItem])
+def get_dropbox_backup_list(request: Request) -> list[DropboxBackupItem]:
+    try:
+        return [DropboxBackupItem(**item) for item in list_dropbox_backups(request.app.state.db_path)]
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup/dropbox/restore-test", response_model=DropboxRestoreTestResponse)
+def post_dropbox_restore_test(payload: DropboxRestoreTestRequest, request: Request) -> DropboxRestoreTestResponse:
+    try:
+        return DropboxRestoreTestResponse(
+            **restore_dropbox_backup_to_test_dir(request.app.state.db_path, payload.dropbox_path)
+        )
+    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backup/dropbox/schedule", response_model=DropboxStatusResponse)
+def post_dropbox_schedule(payload: DropboxScheduleRequest, request: Request) -> DropboxStatusResponse:
+    try:
+        return DropboxStatusResponse(**update_dropbox_schedule(request.app.state.db_path, payload.interval_minutes))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)

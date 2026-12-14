@@ -926,3 +926,90 @@ export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResp
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
 }
+
+export interface DropboxStatusResponse {
+  configured: boolean
+  connected: boolean
+  account_name: string
+  account_email: string
+  app_folder: string
+  last_backup_at: string | null
+  last_backup_file: string | null
+  last_backup_status: string
+  last_error: string | null
+  auto_interval_minutes: number
+}
+
+export interface DropboxAuthUrlResponse {
+  auth_url: string
+  state: string
+  redirect_uri: string
+}
+
+export interface DropboxRunResponse {
+  status: string
+  dropbox_path: string
+  size_bytes: number
+  created_at: string
+}
+
+export interface DropboxBackupItem {
+  name: string
+  path: string
+  size_bytes: number
+  modified_at: string
+}
+
+export interface DropboxRestoreTestResponse {
+  restored_dir: string
+  db_path: string
+  facts_files: string[]
+}
+
+export async function fetchDropboxStatus(): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/status')
+}
+
+export async function fetchDropboxAuthUrl(): Promise<DropboxAuthUrlResponse> {
+  return requestJson<DropboxAuthUrlResponse>('/api/backup/dropbox/auth-url')
+}
+
+export async function exchangeDropboxCode(code: string, state: string): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/exchange', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, state }),
+  })
+}
+
+export async function disconnectDropbox(): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/disconnect', {
+    method: 'POST',
+  })
+}
+
+export async function runDropboxBackup(): Promise<DropboxRunResponse> {
+  return requestJson<DropboxRunResponse>('/api/backup/dropbox/run', {
+    method: 'POST',
+  })
+}
+
+export async function listDropboxBackups(): Promise<DropboxBackupItem[]> {
+  return requestJson<DropboxBackupItem[]>('/api/backup/dropbox/list')
+}
+
+export async function restoreDropboxTest(dropboxPath: string): Promise<DropboxRestoreTestResponse> {
+  return requestJson<DropboxRestoreTestResponse>('/api/backup/dropbox/restore-test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dropbox_path: dropboxPath }),
+  })
+}
+
+export async function updateDropboxSchedule(intervalMinutes: number): Promise<DropboxStatusResponse> {
+  return requestJson<DropboxStatusResponse>('/api/backup/dropbox/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ interval_minutes: intervalMinutes }),
+  })
+}
