@@ -1,0 +1,206 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { fetchChapterTree, type ChapterTreeGroup, type ChapterTreeResponse } from '../api/stories'
+
+interface ChapterTreeSidebarProps {
+  storyId: string
+  activeChapterId: string | null
+  onSelectChapter: (chapterId: string) => void
+}
+
+const PAGE_STEP = 50
+
+export function ChapterTreeSidebar({
+  storyId,
+  activeChapterId,
+  onSelectChapter,
+}: ChapterTreeSidebarProps) {
+  const [tree, setTree] = useState<ChapterTreeResponse | null>(null)
+  const [search, setSearch] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [expandedArcs, setExpandedArcs] = useState<Record<string, boolean>>({})
+  const [limits, setLimits] = useState<Record<string, number>>({})
+  const activeItemRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!storyId) return
+    let alive = true
+    void fetchChapterTree(storyId)
+      .then((res) => {
+        if (!alive) return
+        setTree(res)
+      })
+      .catch(() => {
+        if (alive) setTree(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [storyId])
+
+  const filteredGroups = useMemo(() => {
+    if (!tree) return []
+    const needle = search.trim().toLowerCase()
+    if (!needle) return tree.groups
+    return tree.groups
+      .map((g) => ({
+        ...g,
+        chapters: g.chapters.filter(
+          (ch) => ch.title.toLowerCase().includes(needle) || String(ch.number).includes(needle),
+        ),
+      }))
+      .filter((g) => g.chapters.length > 0)
+  }, [tree, search])
+
+  // Tự mở hồi chứa chương đang đọc hoặc hồi hiện tại
+  useEffect(() => {
+    if (!tree) return
+    setExpandedArcs((prev) => {
+      const next = { ...prev }
+      for (const g of tree.groups) {
+        const key = g.arc_id ?? '__unassigned__'
+        const hasActive = Boolean(activeChapterId && g.chapters.some((c) => c.id === activeChapterId))
+        if (hasActive || g.is_current || search.trim().length > 0) {
+          next[key] = true
+        } else if (next[key] === undefined) {
+          next[key] = tree.groups.length <= 2
+        }
+      }
+      return next
+    })
+  }, [tree, activeChapterId, search])
+
+  // Cuộn tới chương đang đọc trong cây
+  useEffect(() => {
+    if (activeItemRef.current && typeof activeItemRef.current.scrollIntoView === 'function') {
+      activeItemRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [activeChapterId, tree])
+
+  const totalCount = useMemo(() => tree?.total_chapters ?? 0, [tree])
+
+  function toggleGroup(group: ChapterTreeGroup) {
+    const key = group.arc_id ?? '__unassigned__'
+    setExpandedArcs((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="mobile-tree-toggle secondary-button"
+        onClick={() => setMobileOpen((v) => !v)}
+      >
+        {mobileOpen ? 'Đóng mục lục' : `Mục lục chương (${totalCount})`}
+      </button>
+
+      <aside
+        className={`chapter-tree-sidebar${collapsed ? ' collapsed' : ''}${mobileOpen ? ' mobile-open' : ''}`}
+        aria-label="Cây chương theo hồi"
+      >
+        <div className="tree-header">
+          {!collapsed && <strong>Cây chương ({totalCount})</strong>}
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? 'Mở cây chương' : 'Thu gọn cây chương'}
+          >
+            {collapsed ? '«' : 'Thu gọn'}
+          </button>
+        </div>
+
+        {!collapsed && (
+          <>
+            <input
+              type="search"
+              className="tree-search"
+              placeholder="Tìm số hoặc tên chương..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+
+            <div className="tree-groups">
+              {filteredGroups.length === 0 ? (
+                <p className="muted-text">Chưa có chương phù hợp.</p>
+              ) : (
+                filteredGroups.map((group) => {
+                  const key = group.arc_id ?? '__unassigned__'
+                  const isOpen = Boolean(expandedArcs[key])
+                  const limit = limits[key] ?? PAGE_STEP
+                  const visible = group.chapters.slice(0, limit)
+                  const rangeLabel =
+                    group.start_chapter !== null && group.end_chapter !== null
+                      ? `Ch.${group.start_chapter}–${group.end_chapter}`
+                      : ''
+                  return (
+                    <div key={key} className="tree-group">
+                      <button
+                        type="button"
+                        className="tree-group-btn"
+                        onClick={() => toggleGroup(group)}
+                        aria-expanded={isOpen}
+                      >
+                        <span>
+                          {isOpen ? '▾' : '▸'} {group.name}
+                        </span>
+                        <span className="tree-group-meta">
+                          {rangeLabel ? `${rangeLabel} · ` : ''}
+                          {group.chapters.length}
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="tree-chapter-list">
+                          {visible.map((ch) => {
+                            const isActive = ch.id === activeChapterId
+                            return (
+                              <button
+                                key={ch.id}
+                                ref={isActive ? activeItemRef : undefined}
+                                type="button"
+                                className={isActive ? 'tree-chapter-btn active' : 'tree-chapter-btn'}
+                                onClick={() => {
+                                  onSelectChapter(ch.id)
+                                  setMobileOpen(false)
+                                }}
+                              >
+                                <span className="tree-chapter-title">
+                                  Ch.{ch.number}: {ch.title}
+                                </span>
+                                <span className="tree-chapter-badges">
+                                  {ch.status === 'done' && <span className="tree-badge ok">Đã xử lý</span>}
+                                  {ch.pending_clue_count > 0 && (
+                                    <span className="tree-badge clue">{ch.pending_clue_count} manh mối</span>
+                                  )}
+                                  {ch.alert_count > 0 && (
+                                    <span className="tree-badge alert">{ch.alert_count} cảnh báo</span>
+                                  )}
+                                </span>
+                              </button>
+                            )
+                          })}
+                          {group.chapters.length > visible.length && (
+                            <button
+                              type="button"
+                              className="secondary-button tree-load-more"
+                              onClick={() =>
+                                setLimits((prev) => ({ ...prev, [key]: limit + PAGE_STEP }))
+                              }
+                            >
+                              Xem thêm ({group.chapters.length - visible.length} chương)
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+    </>
+  )
+}

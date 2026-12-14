@@ -80,6 +80,8 @@ class ParagraphItem(BaseModel):
     id: str
     position: int
     content: str
+    has_clue: bool = False
+    has_fact: bool = False
 
 
 class ChapterDetailResponse(BaseModel):
@@ -88,6 +90,8 @@ class ChapterDetailResponse(BaseModel):
     number: int
     title: str
     status: str
+    prev_chapter_id: str | None = None
+    next_chapter_id: str | None = None
     paragraphs: list[ParagraphItem]
 
 
@@ -565,3 +569,27 @@ class AuthStatusResponse(BaseModel):
     auth_enabled: bool
     authenticated: bool
     username: str | None = None
+
+
+class ChapterTreeItem(BaseModel):
+    id: str
+    number: int
+    title: str
+    status: str
+    pending_clue_count: int
+    alert_count: int
+
+
+class ChapterTreeGroup(BaseModel):
+    arc_id: str | None
+    name: str
+    start_chapter: int | None
+    end_chapter: int | None
+    is_current: bool
+    chapters: list[ChapterTreeItem]
+
+
+class ChapterTreeResponse(BaseModel):
+    story_id: str
+    total_chapters: int
+    groups: list[ChapterTreeGroup]

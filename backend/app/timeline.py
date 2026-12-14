@@ -14,6 +14,9 @@ from .schemas import (
     CharacterLocationCreateRequest,
     CharacterLocationEntry,
     CharacterProfileUpdateRequest,
+    ChapterTreeGroup,
+    ChapterTreeItem,
+    ChapterTreeResponse,
     LocationCreateRequest,
     LocationItem,
     LocationUpdateRequest,
@@ -684,3 +687,97 @@ def seed_demo_timeline(conn: sqlite3.Connection) -> None:
                 "VALUES (?, ?, ?, ?, ?, ?, 'confirmed', 'approved', ?)",
                 (cloc_id, sid, cid, lid, fc, tc, ev_id),
             )
+
+
+def get_chapter_tree(
+    conn: sqlite3.Connection,
+    story_id: str,
+    q: str = "",
+) -> ChapterTreeResponse:
+    """Trả về cây chương theo hồi/phần truyện (chương chưa xếp hồi vào nhóm riêng)."""
+    _require_story(conn, story_id)
+    arcs = list_arcs(conn, story_id)
+
+    clue_rows = conn.execute(
+        "SELECT chapter_id, COUNT(*) AS cnt FROM clues "
+        "WHERE story_id = ? AND status = 'pending' AND chapter_id IS NOT NULL GROUP BY chapter_id",
+        (story_id,),
+    ).fetchall()
+    clue_counts = {str(dict(r)["chapter_id"]): int(dict(r)["cnt"]) for r in clue_rows}
+
+    alert_rows = conn.execute(
+        "SELECT e.chapter_id, COUNT(DISTINCT ca.id) AS cnt "
+        "FROM contradiction_alerts ca JOIN evidences e ON e.id = ca.evidence_a_id "
+        "WHERE ca.story_id = ? AND ca.status = 'open' GROUP BY e.chapter_id",
+        (story_id,),
+    ).fetchall()
+    alert_counts = {str(dict(r)["chapter_id"]): int(dict(r)["cnt"]) for r in alert_rows}
+
+    chap_rows = conn.execute(
+        "SELECT id, number, title, status FROM chapters WHERE story_id = ? ORDER BY number ASC",
+        (story_id,),
+    ).fetchall()
+
+    search_lower = q.strip().lower()
+    all_items: list[ChapterTreeItem] = []
+    for row in chap_rows:
+        cdata: dict[str, Any] = dict(row)
+        cid = str(cdata["id"])
+        num = int(cdata["number"])
+        title = str(cdata["title"])
+        if search_lower and search_lower not in title.lower() and search_lower not in str(num):
+            continue
+        all_items.append(
+            ChapterTreeItem(
+                id=cid,
+                number=num,
+                title=title,
+                status=str(cdata["status"]),
+                pending_clue_count=clue_counts.get(cid, 0),
+                alert_count=alert_counts.get(cid, 0),
+            )
+        )
+
+    groups: list[ChapterTreeGroup] = []
+    assigned_ids: set[str] = set()
+    for arc in arcs:
+        arc_chapters: list[ChapterTreeItem] = []
+        for item in all_items:
+            if item.id in assigned_ids:
+                continue
+            in_range = item.number >= arc.start_chapter and (
+                arc.end_chapter is None or item.number <= arc.end_chapter
+            )
+            if in_range:
+                arc_chapters.append(item)
+                assigned_ids.add(item.id)
+        if arc_chapters or not search_lower:
+            groups.append(
+                ChapterTreeGroup(
+                    arc_id=arc.id,
+                    name=arc.name,
+                    start_chapter=arc.start_chapter,
+                    end_chapter=arc.end_chapter,
+                    is_current=arc.is_current,
+                    chapters=arc_chapters,
+                )
+            )
+
+    unassigned = [item for item in all_items if item.id not in assigned_ids]
+    if unassigned:
+        groups.append(
+            ChapterTreeGroup(
+                arc_id=None,
+                name="Chưa xếp hồi",
+                start_chapter=unassigned[0].number,
+                end_chapter=unassigned[-1].number,
+                is_current=False,
+                chapters=unassigned,
+            )
+        )
+
+    return ChapterTreeResponse(
+        story_id=story_id,
+        total_chapters=len(all_items),
+        groups=groups,
+    )
