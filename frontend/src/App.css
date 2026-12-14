@@ -798,8 +798,13 @@ body {
 
 .map-canvas.mode-3d {
   transform-style: preserve-3d;
-  transition: transform 0.25s ease;
-  box-shadow: 0 18px 36px rgba(15, 23, 42, 0.18);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.16);
+}
+
+.map-canvas.interacting,
+.map-canvas.mode-3d.interacting {
+  transition: none;
 }
 
 .map-canvas.mode-3d .map-location-zone {
@@ -929,6 +934,8 @@ body {
 
 .map-stage-3d-viewport {
   overflow: hidden;
+  overscroll-behavior: contain;
+  contain: layout style;
   min-height: 580px;
   padding: 1rem;
   border-radius: 12px;
@@ -944,6 +951,8 @@ body {
 
 .map-stage-3d-viewport .map-canvas {
   min-height: 540px;
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .chapter-tree-sidebar {
