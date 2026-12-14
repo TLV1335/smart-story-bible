@@ -344,3 +344,37 @@ class FactImportResponse(BaseModel):
     deferred_count: int
     accepted: list[FactItem]
     rejected: list[RejectedFactItem]
+
+
+class NetworkNodeItem(BaseModel):
+    character_id: str
+    name: str
+    neighbors_count: int
+    fact_count: int
+    is_central: bool
+
+
+class NetworkStepItem(BaseModel):
+    start_chapter: int
+    relation: str
+    quote_text: str
+
+
+class NetworkEdgeItem(BaseModel):
+    source_name: str
+    target_name: str
+    latest_relation: str
+    change_count: int
+    fact_count: int
+    is_most_changed: bool
+    steps: list[NetworkStepItem]
+
+
+class CharacterNetworkResponse(BaseModel):
+    story_id: str
+    centrality_method: str
+    change_method: str
+    central_character: str | None
+    most_changed_pair: str | None
+    nodes: list[NetworkNodeItem]
+    edges: list[NetworkEdgeItem]

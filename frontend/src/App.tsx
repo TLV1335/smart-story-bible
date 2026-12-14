@@ -43,6 +43,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import './App.css'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -1728,6 +1729,8 @@ export function App() {
                 </ul>
               )}
             </section>
+
+            <CharacterNetworkPanel storyId={selectedStoryId} />
           </section>
         )}
       </main>

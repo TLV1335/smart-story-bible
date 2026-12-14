@@ -585,3 +585,42 @@ export async function dismissContradiction(
     },
   )
 }
+
+export interface NetworkNodeItem {
+  character_id: string
+  name: string
+  neighbors_count: number
+  fact_count: number
+  is_central: boolean
+}
+
+export interface NetworkStepItem {
+  start_chapter: number
+  relation: string
+  quote_text: string
+}
+
+export interface NetworkEdgeItem {
+  source_name: string
+  target_name: string
+  latest_relation: string
+  change_count: number
+  fact_count: number
+  is_most_changed: boolean
+  steps: NetworkStepItem[]
+}
+
+export interface CharacterNetworkResponse {
+  story_id: string
+  centrality_method: string
+  change_method: string
+  central_character: string | null
+  most_changed_pair: string | null
+  nodes: NetworkNodeItem[]
+  edges: NetworkEdgeItem[]
+}
+
+export async function fetchCharacterNetwork(storyId: string): Promise<CharacterNetworkResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network`)
+}
