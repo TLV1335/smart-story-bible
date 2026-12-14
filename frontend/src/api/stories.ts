@@ -389,6 +389,14 @@ export async function fetchStories(): Promise<StorySummary[]> {
   return data.stories
 }
 
+export async function createStory(title: string, author = ''): Promise<StorySummary> {
+  return requestJson<StorySummary>('/api/stories', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, author }),
+  })
+}
+
 export async function fetchStoryOverview(storyId: string): Promise<StoryOverview> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<StoryOverview>(`/api/stories/${safeStoryId}/overview`)

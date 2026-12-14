@@ -5,6 +5,7 @@ import {
   askQuestion,
   createCharacter,
   createClue,
+  createStory,
   dismissContradiction,
   fetchAuthStatus,
   fetchChapterDetail,
@@ -146,6 +147,9 @@ export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
   const [loginUsername, setLoginUsername] = useState('tacgia')
   const [loginPassword, setLoginPassword] = useState('')
+  const [showCreateStory, setShowCreateStory] = useState(false)
+  const [newStoryTitle, setNewStoryTitle] = useState('')
+  const [newStoryAuthor, setNewStoryAuthor] = useState('')
   const [serverOffline, setServerOffline] = useState(false)
   const [isFullscreenReader, setIsFullscreenReader] = useState(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -751,6 +755,29 @@ export function App() {
     }
   }
 
+  async function handleCreateStory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!newStoryTitle.trim()) {
+      setErrorMessage('Vui lòng nhập tên truyện.')
+      return
+    }
+    setBusyAction('create-story')
+    setErrorMessage(null)
+    try {
+      const created = await createStory(newStoryTitle.trim(), newStoryAuthor.trim())
+      const updated = await fetchStories()
+      setStories(updated)
+      setSelectedStoryId(created.id)
+      setNewStoryTitle('')
+      setNewStoryAuthor('')
+      setShowCreateStory(false)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tạo được truyện mới.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusyAction('login')
@@ -811,6 +838,14 @@ export function App() {
           <button
             type="button"
             className="secondary-button"
+            onClick={() => setShowCreateStory((prev) => !prev)}
+            disabled={busyAction !== null}
+          >
+            + Tạo truyện mới
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
             onClick={handleToggleTheme}
             aria-label="Chuyển chế độ sáng tối"
           >
@@ -834,6 +869,41 @@ export function App() {
           <div className="status-banner status-error" role="alert">
             {errorMessage}
           </div>
+        )}
+
+        {showCreateStory && !serverOffline && (!authStatus?.auth_enabled || authStatus.authenticated) && (
+          <section className="panel" style={{ marginBottom: '1rem' }}>
+            <h2>Tạo truyện thật mới</h2>
+            <p className="muted-text">
+              Truyện mới bắt đầu với kho trống để nạp chương và dữ kiện riêng, không trộn với truyện mẫu.
+            </p>
+            <form onSubmit={handleCreateStory} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="text"
+                className="text-input"
+                placeholder="Tên truyện (bắt buộc)"
+                value={newStoryTitle}
+                onChange={(e) => setNewStoryTitle(e.target.value)}
+              />
+              <input
+                type="text"
+                className="text-input"
+                placeholder="Tác giả (tùy chọn)"
+                value={newStoryAuthor}
+                onChange={(e) => setNewStoryAuthor(e.target.value)}
+              />
+              <button type="submit" className="primary-button" disabled={busyAction !== null}>
+                {busyAction === 'create-story' ? 'Đang tạo...' : 'Tạo truyện'}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setShowCreateStory(false)}
+              >
+                Hủy
+              </button>
+            </form>
+          </section>
         )}
 
         {serverOffline ? (
