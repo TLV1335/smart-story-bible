@@ -236,6 +236,13 @@ class ClueItem(BaseModel):
     paragraph_id: str | None
     paragraph_position: int | None
     quote_text: str
+    due_chapter: int | None = None
+    postpone_reason: str = ""
+
+
+class ClueDueUpdateRequest(BaseModel):
+    due_chapter: int | None = None
+    postpone_reason: str = ""
 
 
 class ClueListResponse(BaseModel):
@@ -798,3 +805,84 @@ class ImportBatchRollbackResponse(BaseModel):
     batch_id: str
     status: str
     reverted_count: int
+
+
+class StoryThreadCreateRequest(BaseModel):
+    name: str
+    color: str = "#2563eb"
+
+
+class ThreadEntryCreateRequest(BaseModel):
+    chapter_number: int
+    summary: str
+    fact_id: str | None = None
+
+
+class ThreadEntryItem(BaseModel):
+    id: str
+    thread_id: str
+    chapter_number: int
+    summary: str
+    fact_id: str | None = None
+
+
+class StoryThreadItem(BaseModel):
+    id: str
+    name: str
+    color: str
+    is_cold: bool = False
+    cold_gap: int = 0
+    entries: list[ThreadEntryItem] = []
+
+
+class PlotGridResponse(BaseModel):
+    story_id: str
+    chapters: list[ChapterSummaryItem]
+    threads: list[StoryThreadItem]
+
+
+class QuickNoteCreateRequest(BaseModel):
+    content: str
+    chapter_id: str | None = None
+    paragraph_id: str | None = None
+
+
+class QuickNoteItem(BaseModel):
+    id: str
+    story_id: str
+    chapter_id: str | None = None
+    paragraph_id: str | None = None
+    chapter_number: int | None = None
+    content: str
+    created_at: str
+
+
+class ChapterSummaryCardResponse(BaseModel):
+    chapter_id: str
+    chapter_number: int
+    title: str
+    summary_lines: list[str]
+
+
+class AbsentCharacterItem(BaseModel):
+    character_id: str
+    primary_name: str
+    last_chapter: int | None
+    gap_chapters: int
+
+
+class ColdThreadItem(BaseModel):
+    thread_id: str
+    name: str
+    last_chapter: int | None
+    gap_chapters: int
+
+
+class StoryHealthDashboardResponse(BaseModel):
+    story_id: str
+    latest_chapter: int
+    overdue_clues: list[ClueItem]
+    absent_main_characters: list[AbsentCharacterItem]
+    cold_threads: list[ColdThreadItem]
+    pending_review_count: int
+    open_contradictions_count: int

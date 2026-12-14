@@ -1090,6 +1090,8 @@ def _row_to_clue(row: sqlite3.Row) -> ClueItem:
         paragraph_id=data["paragraph_id"],
         paragraph_position=data["paragraph_position"],
         quote_text=data["quote_text"],
+        due_chapter=data.get("due_chapter"),
+        postpone_reason=str(data.get("postpone_reason") or ""),
     )
 
 
@@ -1098,7 +1100,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
         rows = conn.execute(
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-                   chapter_id, paragraph_id, paragraph_position, quote_text
+                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason
             FROM clues
             WHERE story_id = ? AND status = ?
             ORDER BY COALESCE(planted_chapter, 0) ASC, created_at ASC, id ASC
@@ -1109,7 +1111,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
         rows = conn.execute(
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-                   chapter_id, paragraph_id, paragraph_position, quote_text
+                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason
             FROM clues
             WHERE story_id = ?
             ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END,

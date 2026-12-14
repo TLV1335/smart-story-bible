@@ -212,6 +212,8 @@ export interface QaCitation {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  due_chapter?: number | null
+  postpone_reason?: string
 }
 
 export interface QaAnswerResponse {
@@ -253,6 +255,8 @@ export interface EvidenceRef {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  due_chapter?: number | null
+  postpone_reason?: string
 }
 
 export interface ContradictionAlertItem {
@@ -303,6 +307,8 @@ export interface ClueItem {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  due_chapter?: number | null
+  postpone_reason?: string
 }
 
 export interface ForgottenClueItem extends ClueItem {
@@ -1280,4 +1286,150 @@ export async function mergeCharacterAlias(
       body: JSON.stringify({ alias_name: aliasName, target_character_id: targetCharacterId }),
     },
   )
+}
+
+export interface ThreadEntryItem {
+  id: string
+  thread_id: string
+  chapter_number: number
+  summary: string
+  fact_id?: string | null
+}
+
+export interface StoryThreadItem {
+  id: string
+  name: string
+  color: string
+  is_cold: boolean
+  cold_gap: number
+  entries: ThreadEntryItem[]
+}
+
+export interface PlotGridResponse {
+  story_id: string
+  chapters: ChapterSummaryItem[]
+  threads: StoryThreadItem[]
+}
+
+export interface QuickNoteItem {
+  id: string
+  story_id: string
+  chapter_id?: string | null
+  paragraph_id?: string | null
+  chapter_number?: number | null
+  content: string
+  created_at: string
+}
+
+export interface ChapterSummaryCardResponse {
+  chapter_id: string
+  chapter_number: number
+  title: string
+  summary_lines: string[]
+}
+
+export interface StoryHealthDashboardResponse {
+  story_id: string
+  latest_chapter: number
+  overdue_clues: ClueItem[]
+  absent_main_characters: Array<{
+    character_id: string
+    primary_name: string
+    last_chapter: number | null
+    gap_chapters: number
+  }>
+  cold_threads: Array<{
+    thread_id: string
+    name: string
+    last_chapter: number | null
+    gap_chapters: number
+  }>
+  pending_review_count: number
+  open_contradictions_count: number
+}
+
+export async function updateClueDueChapter(
+  storyId: string,
+  clueId: string,
+  dueChapter: number | null,
+  postponeReason: string,
+): Promise<ClueItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeClueId = assertSafeIdentifier(clueId, 'manh mối')
+  return requestJson<ClueItem>(`/api/stories/${safeStoryId}/clues/${safeClueId}/due`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ due_chapter: dueChapter, postpone_reason: postponeReason }),
+  })
+}
+
+export async function fetchPlotGrid(storyId: string): Promise<PlotGridResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<PlotGridResponse>(`/api/stories/${safeStoryId}/plot-grid`)
+}
+
+export async function createStoryThread(storyId: string, name: string, color: string): Promise<StoryThreadItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryThreadItem>(`/api/stories/${safeStoryId}/threads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, color }),
+  })
+}
+
+export async function addThreadEntry(
+  storyId: string,
+  threadId: string,
+  chapterNumber: number,
+  summary: string,
+): Promise<ThreadEntryItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeThreadId = assertSafeIdentifier(threadId, 'tuyến truyện')
+  return requestJson<ThreadEntryItem>(`/api/stories/${safeStoryId}/threads/${safeThreadId}/entries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chapter_number: chapterNumber, summary }),
+  })
+}
+
+export async function fetchChapterSummaryCard(
+  storyId: string,
+  chapterId: string,
+): Promise<ChapterSummaryCardResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeChapId = assertSafeIdentifier(chapterId, 'chương')
+  return requestJson<ChapterSummaryCardResponse>(
+    `/api/stories/${safeStoryId}/chapters/${safeChapId}/summary-card`,
+  )
+}
+
+export async function fetchQuickNotes(storyId: string): Promise<QuickNoteItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<QuickNoteItem[]>(`/api/stories/${safeStoryId}/quick-notes`)
+}
+
+export async function createQuickNote(
+  storyId: string,
+  content: string,
+  chapterId?: string | null,
+): Promise<QuickNoteItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<QuickNoteItem>(`/api/stories/${safeStoryId}/quick-notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content, chapter_id: chapterId ?? null }),
+  })
+}
+
+export async function deleteQuickNote(storyId: string, noteId: string): Promise<void> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeNoteId = assertSafeIdentifier(noteId, 'ghi chú')
+  await requestJson<{ deleted: boolean }>(`/api/stories/${safeStoryId}/quick-notes/${safeNoteId}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function fetchStoryHealthDashboard(storyId: string): Promise<StoryHealthDashboardResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryHealthDashboardResponse>(`/api/stories/${safeStoryId}/health-dashboard`)
 }

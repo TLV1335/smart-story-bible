@@ -65,6 +65,7 @@ import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
 import { ImportBatchesPanel } from './components/ImportBatchesPanel'
 import { LinkedParagraphText } from './components/LinkedParagraphText'
+import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
@@ -2218,6 +2219,11 @@ export function App() {
             <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
             <ForeshadowingGapsPanel storyId={selectedStoryId} />
             <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
+            <StoryHealthAndPlotPanel
+              storyId={selectedStoryId}
+              activeChapterId={activeChapter?.id ?? null}
+              onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
+            />
             <DropboxBackupPanel />
               </>
             )}
