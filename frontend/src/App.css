@@ -1265,12 +1265,15 @@ body {
 
 [data-theme='dark'] .top-bar,
 [data-theme='dark'] .panel-card,
+[data-theme='dark'] .panel,
+[data-theme='dark'] .card,
 [data-theme='dark'] .stat-card,
 [data-theme='dark'] .empty-card,
 [data-theme='dark'] .login-card,
 [data-theme='dark'] .chapter-tree-sidebar,
 [data-theme='dark'] .timeline-sidebar,
-[data-theme='dark'] .fs-reader-toolbar {
+[data-theme='dark'] .fs-reader-toolbar,
+[data-theme='dark'] .network-detail-card {
   background-color: #1e293b;
   border-color: #334155;
   color: #e2e8f0;
@@ -1289,7 +1292,14 @@ body {
 [data-theme='dark'] .timeline-controls,
 [data-theme='dark'] .unknown-zone,
 [data-theme='dark'] .inline-form-card,
-[data-theme='dark'] .tree-group-btn {
+[data-theme='dark'] .tree-group-btn,
+[data-theme='dark'] .report-box,
+[data-theme='dark'] .search-hit-row,
+[data-theme='dark'] .quote-box,
+[data-theme='dark'] .stage-3d-controls,
+[data-theme='dark'] .network-step-item,
+[data-theme='dark'] .contradiction-quote-box,
+[data-theme='dark'] .network-quick-btn {
   background-color: #0f172a;
   border-color: #334155;
   color: #e2e8f0;
@@ -1299,6 +1309,9 @@ body {
 [data-theme='dark'] .login-input,
 [data-theme='dark'] .search-input,
 [data-theme='dark'] .tree-search,
+[data-theme='dark'] .network-toolbar select,
+[data-theme='dark'] .field-input,
+[data-theme='dark'] .text-input,
 [data-theme='dark'] input,
 [data-theme='dark'] select,
 [data-theme='dark'] textarea {
@@ -1307,12 +1320,32 @@ body {
   color: #f1f5f9;
 }
 
+[data-theme='dark'] input::placeholder,
+[data-theme='dark'] textarea::placeholder {
+  color: #94a3b8;
+}
+
 [data-theme='dark'] .secondary-button,
 [data-theme='dark'] .secondary-btn,
-[data-theme='dark'] .workspace-tab {
+[data-theme='dark'] .workspace-tab,
+[data-theme='dark'] .arc-btn,
+[data-theme='dark'] .tree-chapter-btn {
   background-color: #334155;
   border-color: #475569;
   color: #f1f5f9;
+}
+
+[data-theme='dark'] .tree-chapter-btn:hover,
+[data-theme='dark'] .network-quick-btn:hover {
+  background-color: #1e3a8a;
+  color: #f8fafc;
+}
+
+[data-theme='dark'] .tree-chapter-btn.active,
+[data-theme='dark'] .char-token.selected {
+  background-color: #1e3a8a;
+  border-color: #3b82f6;
+  color: #f8fafc;
 }
 
 [data-theme='dark'] .workspace-tab.active {
@@ -1324,20 +1357,62 @@ body {
 [data-theme='dark'] h1,
 [data-theme='dark'] h2,
 [data-theme='dark'] h3,
+[data-theme='dark'] h4,
 [data-theme='dark'] strong,
 [data-theme='dark'] .brand-title,
 [data-theme='dark'] .tree-story-title,
-[data-theme='dark'] .stat-value {
+[data-theme='dark'] .stat-value,
+[data-theme='dark'] .login-card h1,
+[data-theme='dark'] .panel-card h2,
+[data-theme='dark'] .char-detail-cols h3,
+[data-theme='dark'] .entity-drawer-section h4 {
   color: #f8fafc;
 }
 
+[data-theme='dark'] .story-picker-label,
+[data-theme='dark'] .reader-para,
+[data-theme='dark'] .login-field,
+[data-theme='dark'] .search-hit-snippet,
+[data-theme='dark'] .clue-quote,
+[data-theme='dark'] .network-step-quote,
+[data-theme='dark'] label {
+  color: #e2e8f0;
+}
+
 [data-theme='dark'] .muted-text,
+[data-theme='dark'] .panel-desc,
 [data-theme='dark'] .stat-hint,
 [data-theme='dark'] .stat-label,
 [data-theme='dark'] .brand-subtitle,
 [data-theme='dark'] .fs-story-name,
-[data-theme='dark'] .tree-count-sub {
-  color: #94a3b8;
+[data-theme='dark'] .tree-count-sub,
+[data-theme='dark'] .tree-group-meta,
+[data-theme='dark'] .loading-note,
+[data-theme='dark'] .chapter-sub,
+[data-theme='dark'] .para-num,
+[data-theme='dark'] .zone-level,
+[data-theme='dark'] .login-desc,
+[data-theme='dark'] .empty-state {
+  color: #cbd5e1;
+}
+
+[data-theme='dark'] .pill,
+[data-theme='dark'] .faction-pill {
+  background-color: #334155;
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .hint-banner {
+  background-color: #172554;
+  border-color: #1d4ed8;
+  color: #dbeafe;
+}
+
+[data-theme='dark'] .settings-confirm-box {
+  background-color: #422006;
+  border-color: #a16207;
+  color: #fef3c7;
 }
 
 [data-theme='dark'] .map-location-zone,
@@ -1346,8 +1421,19 @@ body {
   color: #f1f5f9;
 }
 
+[data-theme='dark'] .map-canvas {
+  background: radial-gradient(circle at 30% 30%, #172554 0%, #0f172a 100%);
+  border-color: #334155;
+}
+
 [data-theme='dark'] .map-stage-3d-viewport {
-  background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+  background: linear-gradient(180deg, #0b1120 0%, #1e293b 100%);
+  border-color: #334155;
+}
+
+[data-theme='dark'] .network-graph-viewport {
+  background: linear-gradient(180deg, #0b1120 0%, #172554 100%);
+  border-color: #334155;
 }
 
 @media (max-width: 640px) {
