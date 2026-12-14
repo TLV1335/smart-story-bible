@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,8 +10,18 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.backup import create_backup
 from app.db import init_db, resolve_db_path
 from app.routes import router
+
+
+async def _scheduled_backup_loop(db_path: Path, interval_minutes: int) -> None:
+    while True:
+        await asyncio.sleep(max(1, interval_minutes) * 60)
+        try:
+            create_backup(db_path)
+        except Exception:
+            pass
 
 
 def create_app(db_path: Path | str | None = None) -> FastAPI:
@@ -19,7 +30,19 @@ def create_app(db_path: Path | str | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_db(app.state.db_path)
-        yield
+        task: asyncio.Task[None] | None = None
+        raw_interval = os.environ.get("STORY_BIBLE_BACKUP_INTERVAL_MINUTES", "0")
+        try:
+            interval = int(raw_interval)
+        except ValueError:
+            interval = 0
+        if interval > 0:
+            task = asyncio.create_task(_scheduled_backup_loop(app.state.db_path, interval))
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
 
     app = FastAPI(
         title="Smart Story Bible",

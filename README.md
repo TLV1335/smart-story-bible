@@ -79,4 +79,10 @@ Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm 
 
 - **Khi chưa cài mô hình:** Ứng dụng vẫn khởi động và dùng mọi tính năng khác bình thường; phần tìm kiếm theo ý nghĩa sẽ hiển thị thông báo tiếng Việt hướng dẫn chạy lệnh cài một lần ở trên.
 
+## Sao lưu, xuất dữ kiện và khôi phục
+
+- **Sao lưu định kỳ trên máy tác giả:** Đặt `STORY_BIBLE_BACKUP_INTERVAL_MINUTES=60` khi chạy máy chủ hoặc chạy lệnh `.venv/bin/python scripts/backup_story_bible.py` (lưu vào `backups/`, nằm ngoài kho Git).
+- **Xuất dữ kiện JSON theo truyện:** `GET /api/stories/{story_id}/export-facts` xuất dữ kiện kèm chương, đoạn và câu gốc bằng chứng, cô lập chặt theo `story_id`.
+- **Khôi phục thử vào thư mục riêng (không ghi đè kho đang chạy):** `.venv/bin/python scripts/restore_story_bible.py backups/<thu-muc-sao-luu> <thu-muc-thu-nghiem>`.
+
 Chủ dự án: Waku. Quản lý và kiểm tra: Muse.
