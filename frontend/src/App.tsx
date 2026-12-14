@@ -18,6 +18,7 @@ import {
   fetchStoryOverview,
   importChapters,
   importFactsFile,
+  indexStoryVectors,
   previewChapters,
   resolveClue,
   retryChapter,
@@ -25,6 +26,7 @@ import {
   runContradictionsCheck,
   searchStory,
   seedDemoStories,
+  semanticSearchStory,
   updateCharacterAliases,
   updateClueThreshold,
   type ChapterDetailResponse,
@@ -40,6 +42,8 @@ import {
   type ForgottenCluesResponse,
   type QaAnswerResponse,
   type SearchResponse,
+  type SemanticSearchResponse,
+  type VectorIndexResponse,
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
@@ -62,6 +66,9 @@ export function App() {
   const [importResult, setImportResult] = useState<ChapterImportResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null)
+  const [semanticQuery, setSemanticQuery] = useState('')
+  const [semanticResult, setSemanticResult] = useState<SemanticSearchResponse | null>(null)
+  const [vectorIndexInfo, setVectorIndexInfo] = useState<VectorIndexResponse | null>(null)
   const [qaSuggestions, setQaSuggestions] = useState<string[]>([])
   const [qaQuestion, setQaQuestion] = useState('')
   const [qaAnswer, setQaAnswer] = useState<QaAnswerResponse | null>(null)
@@ -172,6 +179,8 @@ export function App() {
     setImportResult(null)
     setFactsImportResult(null)
     setSearchResult(null)
+    setSemanticResult(null)
+    setVectorIndexInfo(null)
     setQaAnswer(null)
     setActiveCharacter(null)
     setMarkingParagraphId(null)
@@ -497,6 +506,35 @@ export function App() {
     await submitQaQuestion(qaQuestion)
   }
 
+  async function handleIndexVectors() {
+    if (!selectedStoryId) return
+    setBusyAction('index-vectors')
+    setErrorMessage(null)
+    try {
+      const info = await indexStoryVectors(selectedStoryId)
+      setVectorIndexInfo(info)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tạo được chỉ mục ý nghĩa.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleSemanticSearch(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedStoryId || !semanticQuery.trim()) return
+    setBusyAction('semantic-search')
+    setErrorMessage(null)
+    try {
+      const res = await semanticSearchStory(selectedStoryId, semanticQuery.trim())
+      setSemanticResult(res)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tìm kiếm được theo ý nghĩa.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   async function handleCheckContradictions() {
     if (!selectedStoryId) return
     setBusyAction('check-contradictions')
@@ -691,6 +729,83 @@ export function App() {
                               Xem câu gốc
                             </button>
                           )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="panel-card">
+              <div className="reader-header">
+                <h2>Tìm kiếm theo ý nghĩa (chạy trên máy)</h2>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={busyAction !== null}
+                  onClick={handleIndexVectors}
+                >
+                  {busyAction === 'index-vectors'
+                    ? 'Đang tạo chỉ mục...'
+                    : 'Cập nhật chỉ mục ý nghĩa'}
+                </button>
+              </div>
+              <p className="panel-desc">
+                Tìm đoạn văn có ý nghĩa liên quan ngay cả khi dùng từ khác với văn bản gốc (chạy
+                ngoại tuyến trên máy, không gửi truyện ra ngoài).
+              </p>
+
+              {vectorIndexInfo && (
+                <div className="status-banner status-success">
+                  Đã tạo xong chỉ mục ý nghĩa tại máy cho {vectorIndexInfo.indexed_count} đoạn văn.
+                </div>
+              )}
+
+              <form className="search-form" onSubmit={handleSemanticSearch}>
+                <input
+                  type="search"
+                  className="search-input"
+                  value={semanticQuery}
+                  onChange={(e) => setSemanticQuery(e.target.value)}
+                  placeholder="Nhập ý cần tìm (ví dụ: nhân vật nào đã chết)..."
+                  aria-label="Tìm kiếm theo ý nghĩa"
+                />
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={!semanticQuery.trim() || busyAction !== null}
+                >
+                  {busyAction === 'semantic-search' ? 'Đang tìm...' : 'Tìm theo ý nghĩa'}
+                </button>
+              </form>
+
+              {semanticResult && (
+                <div className="report-box">
+                  {semanticResult.results.length === 0 ? (
+                    <p className="panel-desc">
+                      Chưa thấy đoạn phù hợp. Nếu bạn mới nhập chương, hãy bấm “Cập nhật chỉ mục ý
+                      nghĩa” trước.
+                    </p>
+                  ) : (
+                    <ul className="search-results-list">
+                      {semanticResult.results.map((hit) => (
+                        <li key={hit.paragraph_id} className="search-hit-row">
+                          <div className="search-hit-meta">
+                            <strong>
+                              {hit.chapter_title} (Đoạn {hit.paragraph_position}) · Độ liên quan{' '}
+                              {Math.round(hit.score * 100)}%
+                            </strong>
+                            <p className="search-hit-snippet">{hit.content}</p>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => handleOpenChapter(hit.chapter_id, hit.paragraph_id)}
+                          >
+                            Mở tại đoạn này
+                          </button>
                         </li>
                       ))}
                     </ul>
