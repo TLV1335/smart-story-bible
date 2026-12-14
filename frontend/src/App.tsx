@@ -2335,8 +2335,10 @@ export function App() {
           chapter={activeChapter}
           highlightedParagraphId={highlightedParagraphId}
           theme={theme}
+          hasOpenDrawer={Boolean(selectedInlineEntityId)}
           onToggleTheme={handleToggleTheme}
           onNavigateChapter={(cid) => void handleOpenChapter(cid, null, true)}
+          onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
           onClose={() => setIsFullscreenReader(false)}
           onMarkClue={(paraId, content) => {
             setMarkingParagraphId(paraId)
