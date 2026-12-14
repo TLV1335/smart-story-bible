@@ -53,6 +53,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { AgentGatewayAndGoalsPanel } from './components/AgentGatewayAndGoalsPanel'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { Timeline2DView } from './components/Timeline2DView'
@@ -2060,6 +2061,7 @@ export function App() {
               )}
             </section>
             <CharacterNetworkPanel storyId={selectedStoryId} />
+            <AgentGatewayAndGoalsPanel storyId={selectedStoryId} />
               </>
             )}
           </section>

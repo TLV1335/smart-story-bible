@@ -593,3 +593,26 @@ class ChapterTreeResponse(BaseModel):
     story_id: str
     total_chapters: int
     groups: list[ChapterTreeGroup]
+
+
+class AgentTokenCreateRequest(BaseModel):
+    agent_name: str
+    can_read: bool = True
+    can_write: bool = False
+
+
+class AgentGatewayNoteRequest(BaseModel):
+    title: str
+    note_text: str
+    planted_chapter: int = 1
+
+
+class WritingGoalsUpdateRequest(BaseModel):
+    daily_word_target: int = 1000
+    arc_word_target: int = 30000
+
+
+class WritingLogCreateRequest(BaseModel):
+    words_written: int
+    log_date: str | None = None
+    note: str = ""
