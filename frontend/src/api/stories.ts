@@ -442,6 +442,13 @@ export async function updateCharacterAliases(
   )
 }
 
+function normalizePositiveChapter(value?: number | null): number | null {
+  if (value === null || value === undefined) return null
+  const num = Number(value)
+  if (!Number.isFinite(num)) return null
+  return Math.max(1, Math.trunc(num))
+}
+
 export async function fetchCharacterDetail(
   storyId: string,
   characterId: string,
@@ -449,7 +456,8 @@ export async function fetchCharacterDetail(
 ): Promise<CharacterDetailResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
-  const suffix = atChapter != null ? `?at_chapter=${encodeURIComponent(String(atChapter))}` : ''
+  const safeChapter = normalizePositiveChapter(atChapter)
+  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
   return requestJson<CharacterDetailResponse>(
     `/api/stories/${safeStoryId}/characters/${safeCharId}${suffix}`,
   )
@@ -676,7 +684,8 @@ export async function fetchCharacterNetwork(
   atChapter?: number | null,
 ): Promise<CharacterNetworkResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  const suffix = atChapter != null ? `?at_chapter=${encodeURIComponent(String(atChapter))}` : ''
+  const safeChapter = normalizePositiveChapter(atChapter)
+  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
   return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network${suffix}`)
 }
 
