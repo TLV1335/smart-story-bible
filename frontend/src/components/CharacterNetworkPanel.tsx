@@ -3,6 +3,7 @@ import { fetchCharacterNetwork, type CharacterNetworkResponse, type NetworkEdgeI
 
 interface CharacterNetworkPanelProps {
   storyId: string
+  atChapter?: number | null
 }
 
 type RelationCategory = 'all' | 'affection' | 'ally' | 'family' | 'conflict' | 'other'
@@ -67,7 +68,7 @@ function shortenSegment(
   }
 }
 
-export function CharacterNetworkPanel({ storyId }: CharacterNetworkPanelProps) {
+export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPanelProps) {
   const [network, setNetwork] = useState<CharacterNetworkResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -101,11 +102,11 @@ export function CharacterNetworkPanel({ storyId }: CharacterNetworkPanelProps) {
     setCharFilter('all')
     setCategoryFilter('all')
     setSearchQuery('')
-    void fetchCharacterNetwork(storyId)
+    void fetchCharacterNetwork(storyId, atChapter)
       .then((res) => setNetwork(res))
       .catch((e) => setError(e instanceof Error ? e.message : 'Không tải được mạng quan hệ.'))
       .finally(() => setLoading(false))
-  }, [storyId])
+  }, [storyId, atChapter])
 
   const filteredEdges = useMemo(() => {
     if (!network) return []

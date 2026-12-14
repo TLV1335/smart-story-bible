@@ -121,6 +121,7 @@ export function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'settings'>('overview')
+  const [milestoneChapter, setMilestoneChapter] = useState<number | null>(null)
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
   const [loginUsername, setLoginUsername] = useState('tacgia')
@@ -403,7 +404,7 @@ export function App() {
     setBusyAction(`char-${characterId}`)
     setErrorMessage(null)
     try {
-      const detail = await fetchCharacterDetail(selectedStoryId, characterId)
+      const detail = await fetchCharacterDetail(selectedStoryId, characterId, milestoneChapter)
       setActiveCharacter(detail)
       setEditAliasesInput(detail.aliases.join(', '))
     } catch (err) {
@@ -857,8 +858,49 @@ export function App() {
               </button>
             </div>
 
+            {chapters.length > 0 && (
+              <div className="milestone-bar" role="region" aria-label="Mốc chương hiệu lực">
+                <label htmlFor="milestone-slider" className="milestone-label">
+                  <strong>Mốc chương hiệu lực:</strong>{' '}
+                  {milestoneChapter !== null ? `Đến Chương ${milestoneChapter}` : 'Toàn bộ truyện'}
+                </label>
+                <input
+                  id="milestone-slider"
+                  type="range"
+                  min={1}
+                  max={Math.max(1, ...chapters.map((c) => c.number))}
+                  value={milestoneChapter ?? Math.max(1, ...chapters.map((c) => c.number))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value)
+                    setMilestoneChapter(val)
+                    if (activeCharacter && selectedStoryId) {
+                      void fetchCharacterDetail(selectedStoryId, activeCharacter.id, val)
+                        .then((d) => setActiveCharacter(d))
+                        .catch(() => {})
+                    }
+                  }}
+                />
+                {milestoneChapter !== null && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => {
+                      setMilestoneChapter(null)
+                      if (activeCharacter && selectedStoryId) {
+                        void fetchCharacterDetail(selectedStoryId, activeCharacter.id, null)
+                          .then((d) => setActiveCharacter(d))
+                          .catch(() => {})
+                      }
+                    }}
+                  >
+                    Xem đến cuối
+                  </button>
+                )}
+              </div>
+            )}
+
             {activeTab === 'timeline' ? (
-              <Timeline2DView storyId={selectedStoryId} chapters={chapters} />
+              <Timeline2DView storyId={selectedStoryId} chapters={chapters} milestoneChapter={milestoneChapter} />
             ) : activeTab === 'settings' ? (
               <SystemSettingsPage onStorageMoved={() => void checkConnection()} />
             ) : (
@@ -2124,7 +2166,7 @@ export function App() {
                 </ul>
               )}
             </section>
-            <CharacterNetworkPanel storyId={selectedStoryId} />
+            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
             <DropboxBackupPanel />
               </>
             )}
