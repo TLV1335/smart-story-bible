@@ -56,7 +56,9 @@ import {
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { DropboxBackupPanel } from './components/DropboxBackupPanel'
+import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
 import { FullscreenReader } from './components/FullscreenReader'
+import { LinkedParagraphText } from './components/LinkedParagraphText'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
@@ -112,6 +114,7 @@ export function App() {
   const [contradictionNotice, setContradictionNotice] = useState<string | null>(null)
   const [dismissReasons, setDismissReasons] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
+  const [selectedInlineEntityId, setSelectedInlineEntityId] = useState<string | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
@@ -1162,7 +1165,12 @@ export function App() {
                         >
                           <div className="reader-para-row">
                             <p className="reader-para-text">
-                              <span className="para-num">[{para.position}]</span> {para.content}
+                              <span className="para-num">[{para.position}]</span>{' '}
+                              <LinkedParagraphText
+                                text={para.content}
+                                entityLinks={activeChapter.entity_links ?? []}
+                                onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
+                              />
                               {para.has_clue && <span className="para-tag clue">Manh mối</span>}
                               {para.has_fact && <span className="para-tag fact">Dữ kiện</span>}
                             </p>
@@ -2123,6 +2131,14 @@ export function App() {
           </section>
           {activeTab === 'overview' && <div className="workspace-spacer" aria-hidden="true" />}
           </div>
+        )}
+        {selectedInlineEntityId && activeChapter && (
+          <EntitySlideOverDrawer
+            storyId={selectedStoryId}
+            entityId={selectedInlineEntityId}
+            atChapter={activeChapter.number}
+            onClose={() => setSelectedInlineEntityId(null)}
+          />
         )}
       </main>
 

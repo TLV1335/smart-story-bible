@@ -116,3 +116,68 @@ def test_read_chapter_from_other_story_returns_404(client_with_two_stories):
 
     resp = test_client.get(f"/api/stories/truyen-a/chapters/{chap_b_id}")
     assert resp.status_code == 404
+
+
+def test_chapter_entity_links_and_profile_at_chapter(client_with_two_stories):
+    test_client = client_with_two_stories
+    char_res = test_client.post(
+        "/api/stories/truyen-a/characters",
+        json={"primary_name": "Lâm Phong", "aliases": ["Phong ca"]},
+    )
+    assert char_res.status_code == 200
+    char_id = char_res.json()["id"]
+
+    # Nạp 2 dữ kiện: 1 ở chương 1, 1 ở chương 2
+    imp = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "nhặt",
+                    "object": "mảnh ngọc vỡ",
+                    "start_chapter": 1,
+                    "certainty": "confirmed",
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 2,
+                        "quote_text": "Lâm Phong nhặt mảnh ngọc vỡ dưới chân cột.",
+                    },
+                },
+                {
+                    "subject": "Tô Mộc",
+                    "relation": "hỏi về",
+                    "object": "Lâm Phong",
+                    "start_chapter": 2,
+                    "certainty": "confirmed",
+                    "evidence": {
+                        "chapter_number": 2,
+                        "paragraph_position": 1,
+                        "quote_text": "Tô Mộc hỏi về nguồn gốc mảnh ngọc vỡ ấy.",
+                    },
+                },
+            ],
+            "only_first_5_chapters": False,
+        },
+    )
+    assert imp.status_code == 200
+    assert imp.json()["accepted_count"] == 2
+
+    chapters_a = test_client.get("/api/stories/truyen-a/chapters").json()["chapters"]
+    chap1 = test_client.get(f"/api/stories/truyen-a/chapters/{chapters_a[0]['id']}").json()
+    assert any(
+        link["entity_id"] == char_id and "Phong ca" in link["aliases"]
+        for link in chap1["entity_links"]
+    )
+
+    # Hồ sơ tại chương 1 chỉ thấy dữ kiện <= chương 1
+    prof1 = test_client.get(
+        f"/api/stories/truyen-a/entities/{char_id}/profile",
+        params={"at_chapter": 1},
+    )
+    assert prof1.status_code == 200
+    p1 = prof1.json()
+    assert p1["at_chapter"] == 1
+    assert len(p1["recent_facts"]) == 1
+    assert p1["latest_quote"] == "Lâm Phong nhặt mảnh ngọc vỡ dưới chân cột."
+    assert p1["latest_quote_chapter"] == 1
