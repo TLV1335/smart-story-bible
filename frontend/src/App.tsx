@@ -70,6 +70,7 @@ import { LinkedParagraphText } from './components/LinkedParagraphText'
 import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
+import { WorldbuildingP2Panel } from './components/WorldbuildingP2Panel'
 import './App.css'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -137,7 +138,7 @@ export function App() {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'settings'>('overview')
+  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'worldbuilding' | 'settings'>('overview')
   const [milestoneChapter, setMilestoneChapter] = useState<number | null>(null)
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
@@ -888,6 +889,15 @@ export function App() {
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'worldbuilding'}
+                className={activeTab === 'worldbuilding' ? 'workspace-tab active' : 'workspace-tab'}
+                onClick={() => setActiveTab('worldbuilding')}
+              >
+                Sổ tay mở rộng
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'settings'}
                 className={activeTab === 'settings' ? 'workspace-tab active' : 'workspace-tab'}
                 onClick={() => setActiveTab('settings')}
@@ -939,6 +949,12 @@ export function App() {
 
             {activeTab === 'timeline' ? (
               <Timeline2DView storyId={selectedStoryId} chapters={chapters} milestoneChapter={milestoneChapter} />
+            ) : activeTab === 'worldbuilding' ? (
+              <WorldbuildingP2Panel
+                storyId={selectedStoryId}
+                storyTitle={stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId}
+                characters={characters}
+              />
             ) : activeTab === 'settings' ? (
               <SystemSettingsPage onStorageMoved={() => void checkConnection()} />
             ) : (

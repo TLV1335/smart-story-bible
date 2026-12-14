@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS stories (
     title TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT '',
     clue_threshold INTEGER NOT NULL DEFAULT 10,
+    series_id TEXT NOT NULL DEFAULT '',
+    book_order INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -243,6 +245,75 @@ CREATE TABLE IF NOT EXISTS quick_notes (
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS series (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS series_entities (
+    id TEXT PRIMARY KEY,
+    series_id TEXT NOT NULL,
+    canonical_name TEXT NOT NULL,
+    entity_type TEXT NOT NULL DEFAULT 'character',
+    shared_summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS series_entity_states (
+    id TEXT PRIMARY KEY,
+    series_entity_id TEXT NOT NULL,
+    story_id TEXT NOT NULL,
+    status_label TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (series_entity_id) REFERENCES series_entities(id) ON DELETE CASCADE,
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    UNIQUE(series_entity_id, story_id)
+);
+
+CREATE TABLE IF NOT EXISTS custom_field_definitions (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT 'character',
+    field_key TEXT NOT NULL,
+    field_label TEXT NOT NULL,
+    field_type TEXT NOT NULL DEFAULT 'text',
+    options_json TEXT NOT NULL DEFAULT '[]',
+    template_name TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    UNIQUE(story_id, target_type, field_key)
+);
+
+CREATE TABLE IF NOT EXISTS custom_field_values (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    definition_id TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT 'character',
+    target_id TEXT NOT NULL,
+    value_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (definition_id) REFERENCES custom_field_definitions(id) ON DELETE CASCADE,
+    UNIQUE(definition_id, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS character_relationships (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    relation_category TEXT NOT NULL DEFAULT 'alliance',
+    relation_label TEXT NOT NULL DEFAULT '',
+    evidence_quote TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS character_candidates (
     id TEXT PRIMARY KEY,
     story_id TEXT NOT NULL,
@@ -266,6 +337,33 @@ CREATE TABLE IF NOT EXISTS story_timeline_events (
     is_flashback INTEGER NOT NULL DEFAULT 0,
     birth_day INTEGER,
     quote_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS world_calendars (
+    story_id TEXT PRIMARY KEY,
+    era_name TEXT NOT NULL DEFAULT 'Kỷ Nguyên Mới',
+    months_json TEXT NOT NULL DEFAULT '[]',
+    days_per_month INTEGER NOT NULL DEFAULT 30,
+    seasons_json TEXT NOT NULL DEFAULT '[]',
+    moon_cycle_days INTEGER NOT NULL DEFAULT 28,
+    moon_phase_names_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS calendar_events (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    event_type TEXT NOT NULL DEFAULT 'festival',
+    month_index INTEGER NOT NULL DEFAULT 1,
+    day_of_month INTEGER NOT NULL DEFAULT 1,
+    year_number INTEGER NOT NULL DEFAULT 1,
+    character_id TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    recurring INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -370,6 +468,10 @@ def _ensure_story_columns(conn: sqlite3.Connection) -> None:
     }
     if "clue_threshold" not in existing:
         conn.execute("ALTER TABLE stories ADD COLUMN clue_threshold INTEGER NOT NULL DEFAULT 10")
+    if "series_id" not in existing:
+        conn.execute("ALTER TABLE stories ADD COLUMN series_id TEXT NOT NULL DEFAULT ''")
+    if "book_order" not in existing:
+        conn.execute("ALTER TABLE stories ADD COLUMN book_order INTEGER NOT NULL DEFAULT 1")
 
 
 def _ensure_entity_columns(conn: sqlite3.Connection) -> None:
