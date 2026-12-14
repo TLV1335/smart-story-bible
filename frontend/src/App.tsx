@@ -2235,6 +2235,14 @@ export function App() {
                 </ul>
               )}
             </section>
+            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
+            <ForeshadowingGapsPanel storyId={selectedStoryId} />
+            <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
+            <StoryHealthAndPlotPanel
+              storyId={selectedStoryId}
+              activeChapterId={activeChapter?.id ?? null}
+              onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
+            />
             <ConsistencyAndCandidatesPanel
               storyId={selectedStoryId}
               characters={characters}
