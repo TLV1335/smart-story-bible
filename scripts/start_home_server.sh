@@ -34,11 +34,21 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-# Nạp biến môi trường cục bộ từ .env (không in giá trị bí mật ra màn hình)
-set -a
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-set +a
+# Nạp biến môi trường cục bộ từ .env an toàn (không bung ký tự $ trong chuỗi băm, không in bí mật)
+while IFS= read -r line || [[ -n "$line" ]]; do
+  [[ -z "$line" || "$line" == \#* ]] && continue
+  [[ "$line" != *"="* ]] && continue
+  key="${line%%=*}"
+  val="${line#*=}"
+  key="${key#"${key%%[![:space:]]*}"}"
+  key="${key%"${key##*[![:space:]]}"}"
+  if [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then
+      val="${BASH_REMATCH[1]}"
+    fi
+    export "$key=$val"
+  fi
+done < "$ENV_FILE"
 
 # Kiểm tra cổng 8000 đã bị chiếm chưa
 if "$PYTHON_BIN" -c "import socket, sys; s = socket.socket(); res = s.connect_ex(('127.0.0.1', int(sys.argv[1]))); s.close(); sys.exit(0 if res != 0 else 1)" "$PORT"; then

@@ -13,10 +13,12 @@ def test_home_server_launcher_syntax_and_check_mode(tmp_path: Path) -> None:
     syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
     assert syntax.returncode == 0, syntax.stderr
 
-    # Tạo tệp .env giả lập tạm thời không chứa bí mật thật để thử chế độ --check
+    # Tạo tệp .env giả lập tạm thời có ký tự $ trong chuỗi băm giả để kiểm tra không bị bung $2
     fake_env = tmp_path / "test.env"
     fake_env.write_text(
-        "STORY_BIBLE_USERNAME=tacgia\nCORS_ALLOW_ORIGINS=https://smart-story-bible.vercel.app\n",
+        "STORY_BIBLE_USERNAME=tacgia\n"
+        "STORY_BIBLE_PASSWORD_HASH=pbkdf2_sha256$200000$testsalt00000000$testdigest000000\n"
+        "CORS_ALLOW_ORIGINS=https://smart-story-bible.vercel.app\n",
         encoding="utf-8",
     )
     env = os.environ.copy()
