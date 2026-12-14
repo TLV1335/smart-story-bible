@@ -433,7 +433,7 @@ export function App() {
   async function handleOpenChapter(
     chapterId: string,
     paragraphId: string | null = null,
-    openFullscreen = true,
+    openFullscreen = false,
   ) {
     if (!selectedStoryId) return
     setBusyAction(`open-${chapterId}`)
