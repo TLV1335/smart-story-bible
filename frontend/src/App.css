@@ -853,6 +853,80 @@ body {
   min-width: 0;
 }
 
+@media (max-width: 1160px) {
+  .workspace-with-tree {
+    grid-template-columns: 270px minmax(0, 1fr);
+  }
+
+  .chapter-summary-sidebar {
+    grid-column: 1 / -1;
+    position: static;
+    max-height: none;
+  }
+
+  .workspace-spacer {
+    display: none;
+  }
+}
+
+.chapter-summary-sidebar {
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.chapter-summary-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.chapter-summary-head h2 {
+  margin: 0.15rem 0 0;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.chapter-summary-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.chapter-summary-section h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.88rem;
+  color: #334155;
+}
+
+.chapter-summary-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.chapter-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chapter-summary-entity-btn {
+  cursor: pointer;
+}
+
 .login-stage {
   display: flex;
   justify-content: center;
@@ -1434,6 +1508,66 @@ body {
 [data-theme='dark'] .network-graph-viewport {
   background: linear-gradient(180deg, #0b1120 0%, #172554 100%);
   border-color: #334155;
+}
+
+[data-theme='dark'] .chapter-summary-sidebar {
+  background-color: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .chapter-summary-section h3,
+[data-theme='dark'] .network-legend {
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .network-node-name {
+  fill: #f8fafc;
+}
+
+[data-theme='dark'] .paragraph-highlight {
+  background-color: rgba(217, 119, 6, 0.22);
+  border-left-color: #f59e0b;
+  color: #fef3c7;
+}
+
+[data-theme='dark'] .status-error {
+  background-color: rgba(185, 28, 28, 0.25);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+[data-theme='dark'] .status-success {
+  background-color: rgba(4, 120, 87, 0.25);
+  border-color: #10b981;
+  color: #a7f3d0;
+}
+
+[data-theme='dark'] .pending-locations-box,
+[data-theme='dark'] .pending-item {
+  background-color: #0f172a;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+[data-theme='dark'] .chapter-row {
+  border-color: #334155;
+}
+
+[data-theme='dark'] .tree-badge.clue,
+[data-theme='dark'] .para-tag.clue {
+  background-color: rgba(217, 119, 6, 0.28);
+  color: #fde68a;
+}
+
+[data-theme='dark'] .tree-badge.alert {
+  background-color: rgba(185, 28, 28, 0.28);
+  color: #fecaca;
+}
+
+[data-theme='dark'] .para-tag.fact {
+  background-color: rgba(37, 99, 235, 0.28);
+  color: #bfdbfe;
 }
 
 @media (max-width: 640px) {
