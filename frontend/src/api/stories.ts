@@ -682,15 +682,23 @@ export async function fetchTimeline(
   params: { chapter?: number; arcId?: string; faction?: string; status?: string; q?: string } = {},
 ): Promise<TimelineResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  const search = new URLSearchParams()
+  const parts: string[] = []
   if (params.chapter !== undefined && Number.isFinite(params.chapter)) {
-    search.set('chapter', String(Math.trunc(params.chapter)))
+    parts.push(`chapter=${encodeURIComponent(String(Math.trunc(params.chapter)))}`)
   }
-  if (params.arcId) search.set('arc_id', assertSafeIdentifier(params.arcId, 'phần truyện'))
-  if (params.faction) search.set('faction', params.faction)
-  if (params.status) search.set('status', params.status)
-  if (params.q) search.set('q', params.q)
-  const qs = search.toString()
+  if (params.arcId) {
+    parts.push(`arc_id=${encodeURIComponent(assertSafeIdentifier(params.arcId, 'phần truyện'))}`)
+  }
+  if (params.faction) {
+    parts.push(`faction=${encodeURIComponent(params.faction)}`)
+  }
+  if (params.status && ['alive', 'dead', 'missing'].includes(params.status)) {
+    parts.push(`status=${encodeURIComponent(params.status)}`)
+  }
+  if (params.q) {
+    parts.push(`q=${encodeURIComponent(params.q)}`)
+  }
+  const qs = parts.join('&')
   return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline${qs ? `?${qs}` : ''}`)
 }
 
