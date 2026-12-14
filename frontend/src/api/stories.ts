@@ -922,8 +922,7 @@ export interface ChapterTreeResponse {
   groups: ChapterTreeGroup[]
 }
 
-export async function fetchChapterTree(storyId: string, q = ''): Promise<ChapterTreeResponse> {
+export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
-  const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
-  return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree${qs}`)
+  return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
 }

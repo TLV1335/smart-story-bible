@@ -25,7 +25,7 @@ export function ChapterTreeSidebar({
   useEffect(() => {
     if (!storyId) return
     let alive = true
-    void fetchChapterTree(storyId, search)
+    void fetchChapterTree(storyId)
       .then((res) => {
         if (!alive) return
         setTree(res)
@@ -36,7 +36,21 @@ export function ChapterTreeSidebar({
     return () => {
       alive = false
     }
-  }, [storyId, search])
+  }, [storyId])
+
+  const filteredGroups = useMemo(() => {
+    if (!tree) return []
+    const needle = search.trim().toLowerCase()
+    if (!needle) return tree.groups
+    return tree.groups
+      .map((g) => ({
+        ...g,
+        chapters: g.chapters.filter(
+          (ch) => ch.title.toLowerCase().includes(needle) || String(ch.number).includes(needle),
+        ),
+      }))
+      .filter((g) => g.chapters.length > 0)
+  }, [tree, search])
 
   // Tự mở hồi chứa chương đang đọc hoặc hồi hiện tại
   useEffect(() => {
@@ -107,10 +121,10 @@ export function ChapterTreeSidebar({
             />
 
             <div className="tree-groups">
-              {!tree || tree.groups.length === 0 ? (
+              {filteredGroups.length === 0 ? (
                 <p className="muted-text">Chưa có chương phù hợp.</p>
               ) : (
-                tree.groups.map((group) => {
+                filteredGroups.map((group) => {
                   const key = group.arc_id ?? '__unassigned__'
                   const isOpen = Boolean(expandedArcs[key])
                   const limit = limits[key] ?? PAGE_STEP
