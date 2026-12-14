@@ -79,4 +79,16 @@ Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm 
 
 - **Khi chưa cài mô hình:** Ứng dụng vẫn khởi động và dùng mọi tính năng khác bình thường; phần tìm kiếm theo ý nghĩa sẽ hiển thị thông báo tiếng Việt hướng dẫn chạy lệnh cài một lần ở trên.
 
+## Mở từ xa an toàn (Đường hầm bảo mật & Vercel)
+
+- **Nguyên tắc:** Giao diện tĩnh trên Vercel (`frontend/vercel.json`) chỉ chứa mã giao diện; toàn bộ văn bản truyện, SQLite (`private-data/`) và mật khẩu băm nằm hoàn toàn trên máy tác giả.
+- **1. Chuẩn bị máy chủ trên máy tác giả:**
+  - Tạo giá trị băm mật khẩu: `.venv/bin/python scripts/hash_password.py`
+  - Thiết lập biến môi trường cục bộ (không đưa lên Git): `STORY_BIBLE_USERNAME`, `STORY_BIBLE_PASSWORD_HASH`, `STORY_BIBLE_AUTH_SECRET`, `STORY_BIBLE_COOKIE_SECURE=1`, và `CORS_ALLOW_ORIGINS=https://<ten-du-an>.vercel.app`.
+  - Khởi động FastAPI: `cd backend && ../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000`
+  - Mở đường hầm HTTPS trỏ về `http://127.0.0.1:8000` (dùng **Cloudflare Tunnel**: `cloudflared tunnel --url http://127.0.0.1:8000` hoặc **Tailscale Funnel**: `tailscale funnel 8000`).
+- **2. Triển khai giao diện lên Vercel (Waku tự bấm trên Vercel với Root Directory = `frontend`):**
+  - Đặt biến môi trường `VITE_API_BASE_URL` trên Vercel bằng địa chỉ HTTPS của đường hầm.
+  - Khi máy nhà tắt, giao diện vẫn mở và báo rõ **"Kho truyện trên máy nhà đang đóng"** cùng nút thử kết nối lại.
+
 Chủ dự án: Waku. Quản lý và kiểm tra: Muse.
