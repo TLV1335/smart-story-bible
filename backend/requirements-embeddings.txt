@@ -1,0 +1,5 @@
+# Thư viện chạy mô hình nhúng tiếng Việt cục bộ (tách riêng để ứng dụng vẫn mở được khi chưa cài).
+# Mô hình sử dụng: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+# Kích thước: ~220 MB (ONNX 384 chiều, chạy CPU, không cần GPU hay API key)
+# Giấy phép: Apache-2.0
+fastembed==0.9.1

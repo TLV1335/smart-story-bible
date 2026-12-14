@@ -378,3 +378,36 @@ class CharacterNetworkResponse(BaseModel):
     most_changed_pair: str | None
     nodes: list[NetworkNodeItem]
     edges: list[NetworkEdgeItem]
+
+
+class VectorIndexResponse(BaseModel):
+    story_id: str
+    indexed_count: int
+    model_name: str
+    offline: bool
+
+
+class SemanticHit(BaseModel):
+    chapter_id: str
+    chapter_number: int
+    chapter_title: str
+    paragraph_id: str
+    paragraph_position: int
+    content: str
+    score: float
+
+
+class SemanticSearchResponse(BaseModel):
+    story_id: str
+    query: str
+    model_name: str
+    results: list[SemanticHit]
+
+
+class EmbeddingStatusResponse(BaseModel):
+    ready: bool
+    model_name: str
+    size_label: str
+    license: str
+    install_command: str
+    message: str
