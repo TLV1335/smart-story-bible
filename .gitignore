@@ -15,3 +15,5 @@ __pycache__/
 node_modules/
 dist/
 graphify-out/
+dropbox_tokens.json
+dropbox_state.json

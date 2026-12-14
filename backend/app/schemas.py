@@ -599,3 +599,55 @@ class ChapterTreeResponse(BaseModel):
     story_id: str
     total_chapters: int
     groups: list[ChapterTreeGroup]
+
+
+class DropboxStatusResponse(BaseModel):
+    configured: bool
+    connected: bool
+    account_name: str = ""
+    account_email: str = ""
+    app_folder: str
+    last_backup_at: str | None = None
+    last_backup_file: str | None = None
+    last_backup_status: str = "never"
+    last_error: str | None = None
+    auto_interval_minutes: int = 0
+
+
+class DropboxAuthUrlResponse(BaseModel):
+    auth_url: str
+    state: str
+    redirect_uri: str = ""
+
+
+class DropboxExchangeRequest(BaseModel):
+    code: str
+    state: str
+
+
+class DropboxRunResponse(BaseModel):
+    status: str
+    dropbox_path: str
+    size_bytes: int
+    created_at: str
+
+
+class DropboxBackupItem(BaseModel):
+    name: str
+    path: str
+    size_bytes: int
+    modified_at: str
+
+
+class DropboxRestoreTestRequest(BaseModel):
+    dropbox_path: str
+
+
+class DropboxRestoreTestResponse(BaseModel):
+    restored_dir: str
+    db_path: str
+    facts_files: list[str]
+
+
+class DropboxScheduleRequest(BaseModel):
+    interval_minutes: int

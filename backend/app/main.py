@@ -12,15 +12,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import load_auth_config
 from app.backup import create_backup
+from app.dropbox_backup import run_dropbox_backup, should_run_scheduled_dropbox_backup
 from app.db import init_db, resolve_db_path
 from app.routes import public_router, router
 
 
-async def _scheduled_backup_loop(db_path: Path, interval_minutes: int) -> None:
+async def _scheduled_backup_loop(db_path: Path, local_interval_minutes: int) -> None:
+    sleep_minutes = local_interval_minutes if local_interval_minutes > 0 else 15
     while True:
-        await asyncio.sleep(max(1, interval_minutes) * 60)
+        await asyncio.sleep(sleep_minutes * 60)
         try:
-            create_backup(db_path)
+            if local_interval_minutes > 0:
+                create_backup(db_path)
+            if should_run_scheduled_dropbox_backup(db_path):
+                run_dropbox_backup(db_path)
         except Exception:
             pass
 
@@ -46,8 +51,7 @@ def create_app(
             interval = int(raw_interval)
         except ValueError:
             interval = 0
-        if interval > 0:
-            task = asyncio.create_task(_scheduled_backup_loop(app.state.db_path, interval))
+        task = asyncio.create_task(_scheduled_backup_loop(app.state.db_path, interval))
         try:
             yield
         finally:
