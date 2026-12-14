@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 from typing import Any
 
 from app.schemas import (
+    CharacterBacklinkItem,
     CharacterChapterHit,
     CharacterDetailResponse,
     CharacterSummary,
@@ -848,7 +849,13 @@ def get_character_detail(
     if at_chapter is not None:
         para_rows = conn.execute(
             """
-            SELECT c.id AS chapter_id, c.number AS chapter_number, c.title AS chapter_title, p.content AS content
+            SELECT
+                c.id AS chapter_id,
+                c.number AS chapter_number,
+                c.title AS chapter_title,
+                p.id AS paragraph_id,
+                p.position AS paragraph_position,
+                p.content AS content
             FROM paragraphs p
             JOIN chapters c ON c.id = p.chapter_id
             WHERE p.story_id = ? AND c.story_id = ? AND c.number <= ?
@@ -859,7 +866,13 @@ def get_character_detail(
     else:
         para_rows = conn.execute(
             """
-            SELECT c.id AS chapter_id, c.number AS chapter_number, c.title AS chapter_title, p.content AS content
+            SELECT
+                c.id AS chapter_id,
+                c.number AS chapter_number,
+                c.title AS chapter_title,
+                p.id AS paragraph_id,
+                p.position AS paragraph_position,
+                p.content AS content
             FROM paragraphs p
             JOIN chapters c ON c.id = p.chapter_id
             WHERE p.story_id = ? AND c.story_id = ?
@@ -868,11 +881,37 @@ def get_character_detail(
             (story_id, story_id),
         ).fetchall()
 
+    loc_rows = conn.execute(
+        """
+        SELECT cl.from_chapter, cl.to_chapter, l.name AS location_name
+        FROM character_locations cl
+        JOIN locations l ON l.id = cl.location_id
+        WHERE cl.story_id = ? AND cl.character_id = ? AND cl.review_status = 'approved'
+        ORDER BY cl.from_chapter DESC, cl.created_at DESC
+        """,
+        (story_id, character_id),
+    ).fetchall()
+    loc_spans = [
+        (int(dict(r)["from_chapter"]), dict(r)["to_chapter"], str(dict(r)["location_name"]))
+        for r in loc_rows
+    ]
+
+    character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases])
+    main_fact_para_ids = {f.paragraph_id for f in character_facts if f.paragraph_id and f.scene_context == "main"}
+    non_main_para_ids = {f.paragraph_id for f in character_facts if f.paragraph_id and f.scene_context != "main"}
+
+    def _verified_location_for_chapter(chap_num: int) -> str | None:
+        for f_ch, t_ch, loc_name in loc_spans:
+            if chap_num >= f_ch and (t_ch is None or chap_num <= int(t_ch)):
+                return loc_name
+        return None
+
     chapter_counts: dict[str, int] = defaultdict(int)
     chapter_meta: dict[str, tuple[int, str]] = {}
     co_para_counts: dict[str, int] = defaultdict(int)
     co_chapters: dict[str, set[str]] = defaultdict(set)
     chapter_present: dict[str, set[str]] = defaultdict(set)
+    backlinks: list[CharacterBacklinkItem] = []
 
     target_pattern = patterns[character_id]
     for row in para_rows:
@@ -884,8 +923,29 @@ def get_character_detail(
             continue
 
         chap_id = row["chapter_id"]
+        chap_num = int(row["chapter_number"])
+        para_id = str(row["paragraph_id"])
+        verified_loc = _verified_location_for_chapter(chap_num)
+        is_present = para_id in main_fact_para_ids or (
+            verified_loc is not None and para_id not in non_main_para_ids
+        )
+        raw_content = str(row["content"]).strip()
+        excerpt = raw_content if len(raw_content) <= 180 else f"{raw_content[:177]}..."
+        backlinks.append(
+            CharacterBacklinkItem(
+                chapter_id=str(chap_id),
+                chapter_number=chap_num,
+                chapter_title=str(row["chapter_title"]),
+                paragraph_id=para_id,
+                paragraph_position=int(row["paragraph_position"]),
+                excerpt=excerpt,
+                presence_type="present" if is_present else "mentioned_only",
+                location_name=verified_loc if is_present else None,
+            )
+        )
+
         chapter_counts[chap_id] += target_hits
-        chapter_meta[chap_id] = (int(row["chapter_number"]), row["chapter_title"])
+        chapter_meta[chap_id] = (chap_num, row["chapter_title"])
         chapter_present[chap_id].add(character_id)
 
         for other_id, other_pat in patterns.items():
@@ -948,6 +1008,7 @@ def get_character_detail(
         co_mentions=co_mentions,
         facts=character_facts,
         knowledge=knowledge_items,
+        backlinks=backlinks,
     )
 
 

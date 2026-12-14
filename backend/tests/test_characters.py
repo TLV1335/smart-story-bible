@@ -158,3 +158,55 @@ def test_demo_seed_characters_have_nonzero_mentions(client_with_stories):
     by_name = {c["primary_name"]: c for c in chars}
     assert by_name["Lâm Phong"]["total_mentions"] == 3
     assert by_name["Tô Mộc"]["total_mentions"] == 3
+
+
+def test_character_backlinks_distinguish_present_vs_mentioned_only(client_with_stories):
+    test_client, _ = client_with_stories
+    assert test_client.post("/api/stories/demo-seed").status_code == 200
+    chars = test_client.get("/api/stories/mau-giang-ho/characters").json()["characters"]
+    lam_id = next(c["id"] for c in chars if c["primary_name"] == "Lâm Phong")
+
+    # Nạp 1 dữ kiện cảnh chính ở chương 1 và 1 dữ kiện hồi tưởng ở chương 2
+    imp = test_client.post(
+        "/api/stories/mau-giang-ho/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "đến",
+                    "object": "quán trọ",
+                    "start_chapter": 1,
+                    "scene_context": "main",
+                    "certainty": "confirmed",
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 1,
+                        "quote_text": "Đoạn mở đầu của Chương 1: Đêm mưa.",
+                    },
+                },
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "được nhắc trong",
+                    "object": "hồi tưởng",
+                    "start_chapter": 2,
+                    "scene_context": "flashback",
+                    "certainty": "confirmed",
+                    "evidence": {
+                        "chapter_number": 2,
+                        "paragraph_position": 1,
+                        "quote_text": "Đoạn mở đầu của Chương 2: Quán trọ.",
+                    },
+                },
+            ]
+        },
+    )
+    assert imp.status_code == 200
+
+    detail = test_client.get(f"/api/stories/mau-giang-ho/characters/{lam_id}").json()
+    backlinks = detail["backlinks"]
+    assert len(backlinks) >= 2
+    ch1_bl = next(b for b in backlinks if b["chapter_number"] == 1)
+    ch2_bl = next(b for b in backlinks if b["chapter_number"] == 2)
+    assert ch1_bl["presence_type"] == "present"
+    assert ch2_bl["presence_type"] == "mentioned_only"
+    assert ch2_bl["location_name"] is None

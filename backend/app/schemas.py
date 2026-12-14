@@ -179,6 +179,17 @@ class CoMentionItem(BaseModel):
     shared_chapters: int
 
 
+class CharacterBacklinkItem(BaseModel):
+    chapter_id: str
+    chapter_number: int
+    chapter_title: str
+    paragraph_id: str
+    paragraph_position: int
+    excerpt: str
+    presence_type: Literal["present", "mentioned_only"]
+    location_name: str | None = None
+
+
 class CharacterDetailResponse(BaseModel):
     id: str
     story_id: str
@@ -191,6 +202,7 @@ class CharacterDetailResponse(BaseModel):
     co_mentions: list[CoMentionItem]
     facts: list["FactItem"] = []
     knowledge: list["KnowledgeItem"] = []
+    backlinks: list[CharacterBacklinkItem] = []
 
 
 class ClueCreateRequest(BaseModel):
