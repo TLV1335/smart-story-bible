@@ -47,6 +47,13 @@ from app.dropbox_backup import (
     run_dropbox_backup,
     update_dropbox_schedule,
 )
+from app.export_and_versions import (
+    create_story_snapshot,
+    diff_story_snapshot,
+    export_story_bundle,
+    list_story_snapshots,
+    rollback_story_snapshot,
+)
 from app.story_health import (
     add_thread_entry,
     create_quick_note,
@@ -194,6 +201,10 @@ from app.schemas import (
     StoryOverview,
     StorageMoveRequest,
     StorageMoveResponse,
+    StorySnapshotCreateRequest,
+    StorySnapshotDiffResponse,
+    StorySnapshotItem,
+    StorySnapshotRollbackResponse,
     StoryThreadCreateRequest,
     StoryThreadItem,
     StoryTimelineCheckResponse,
@@ -1082,6 +1093,26 @@ def read_story_import_batches(story_id: str, request: Request) -> ImportBatchLis
         conn.close()
 
 
+@router.get("/stories/{story_id}/export")
+def download_story_export(
+    story_id: str,
+    request: Request,
+    format: str = Query(default="md", pattern="^(md|docx)$"),
+) -> Response:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        content, media_type, filename = export_story_bundle(conn, story_id, fmt=format)
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
 @router.get("/stories/{story_id}/facts/{fact_id}/ripple-impact", response_model=RippleImpactResponse)
 def read_fact_ripple_impact(story_id: str, fact_id: str, request: Request) -> RippleImpactResponse:
     conn = get_connection(request.app.state.db_path)
@@ -1089,6 +1120,60 @@ def read_fact_ripple_impact(story_id: str, fact_id: str, request: Request) -> Ri
         res = get_fact_ripple_impact(conn, story_id, fact_id)
         if res is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return res
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/snapshots", response_model=list[StorySnapshotItem])
+def read_story_snapshots(story_id: str, request: Request) -> list[StorySnapshotItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_story_snapshots(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/snapshots", response_model=StorySnapshotItem)
+def post_story_snapshot(
+    story_id: str,
+    payload: StorySnapshotCreateRequest,
+    request: Request,
+) -> StorySnapshotItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_story_snapshot(conn, story_id, payload.label)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/snapshots/{snapshot_id}/diff", response_model=StorySnapshotDiffResponse)
+def read_story_snapshot_diff(story_id: str, snapshot_id: str, request: Request) -> StorySnapshotDiffResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        diff = diff_story_snapshot(conn, story_id, snapshot_id)
+        if diff is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản đã chụp.")
+        return diff
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/snapshots/{snapshot_id}/rollback", response_model=StorySnapshotRollbackResponse)
+def post_rollback_story_snapshot(
+    story_id: str,
+    snapshot_id: str,
+    request: Request,
+) -> StorySnapshotRollbackResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = rollback_story_snapshot(conn, story_id, snapshot_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên bản đã chụp.")
         return res
     finally:
         conn.close()

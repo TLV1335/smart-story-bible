@@ -61,6 +61,7 @@ import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
 import { DropboxBackupPanel } from './components/DropboxBackupPanel'
 import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
+import { ExportAndVersionsPanel } from './components/ExportAndVersionsPanel'
 import { FastReviewQueuePanel } from './components/FastReviewQueuePanel'
 import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
@@ -2217,18 +2218,14 @@ export function App() {
                 </ul>
               )}
             </section>
-            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
-            <ForeshadowingGapsPanel storyId={selectedStoryId} />
-            <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
-            <StoryHealthAndPlotPanel
-              storyId={selectedStoryId}
-              activeChapterId={activeChapter?.id ?? null}
-              onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
-            />
             <ConsistencyAndCandidatesPanel
               storyId={selectedStoryId}
               characters={characters}
               onReloadStory={() => loadStoryDetails(selectedStoryId)}
+            />
+            <ExportAndVersionsPanel
+              storyId={selectedStoryId}
+              onRolledBack={() => loadStoryDetails(selectedStoryId)}
             />
             <DropboxBackupPanel />
               </>
