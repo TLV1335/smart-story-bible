@@ -753,6 +753,8 @@ export interface NetworkNodeItem {
   neighbors_count: number
   fact_count: number
   is_central: boolean
+  x?: number | null
+  y?: number | null
 }
 
 export interface NetworkStepItem {
@@ -795,6 +797,35 @@ export async function fetchCharacterNetwork(
   const safeChapter = normalizePositiveChapter(atChapter)
   const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
   return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network${suffix}`)
+}
+
+export async function saveNetworkPositions(
+  storyId: string,
+  positions: Array<{ node_name: string; x: number; y: number }>,
+): Promise<{ saved: number }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ saved: number }>(`/api/stories/${safeStoryId}/network/positions`, {
+    method: 'PUT',
+    body: JSON.stringify({ positions }),
+  })
+}
+
+export async function saveNetworkEdgeOverride(
+  storyId: string,
+  payload: {
+    source_name: string
+    target_name: string
+    short_label: string
+    is_directed: boolean
+    direction_source: string | null
+    direction_target: string | null
+  },
+): Promise<{ saved: boolean }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ saved: boolean }>(`/api/stories/${safeStoryId}/network/edge-override`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
 }
 
 export interface StoryArcItem {

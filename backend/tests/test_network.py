@@ -251,3 +251,80 @@ def test_network_and_character_detail_rewind_at_chapter(tmp_path: Path) -> None:
     detail1 = client.get(f"/api/stories/mau-giang-ho/characters/{lam_phong_id}", params={"at_chapter": 1}).json()
     assert len(detail1["facts"]) == 1
     assert detail1["facts"][0]["relation"] == "bạn đồng hành"
+
+
+def test_network_positions_edge_overrides_and_action_label_cleanup(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    client.post("/api/stories/demo-seed")
+    client.post("/api/stories/mau-giang-ho/characters", json={"primary_name": "Linh", "aliases": []})
+    client.post("/api/stories/mau-giang-ho/characters", json={"primary_name": "Hoàng Anh", "aliases": []})
+
+    chapter_text = (
+        "Chương 4: Luật lệ\n\n"
+        "Hoàng Anh đặt luật gọi tới Linh là nô lệ trước mặt mọi người, nhưng thực chất coi cô như bạn gái."
+    )
+    assert (
+        client.post(
+            "/api/stories/mau-giang-ho/chapters/import",
+            files=[("files", ("c4.txt", chapter_text.encode("utf-8"), "text/plain"))],
+        ).status_code
+        == 200
+    )
+
+    imp = client.post(
+        "/api/stories/mau-giang-ho/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Hoàng Anh",
+                    "relation": "đặt luật gọi tới",
+                    "object": "Linh",
+                    "start_chapter": 4,
+                    "certainty": "confirmed",
+                    "evidence": {
+                        "chapter_number": 4,
+                        "paragraph_position": 1,
+                        "quote_text": "Hoàng Anh đặt luật gọi tới Linh là nô lệ trước mặt mọi người, nhưng thực chất coi cô như bạn gái.",
+                    },
+                }
+            ],
+            "only_first_5_chapters": False,
+        },
+    )
+    assert imp.status_code == 200
+
+    net = client.get("/api/stories/mau-giang-ho/network").json()
+    edge = next(e for e in net["edges"] if {e["source_name"], e["target_name"]} == {"Hoàng Anh", "Linh"})
+    assert edge["short_label"] == "nô lệ / bạn gái"
+
+    # Lưu vị trí kéo nút
+    pos_res = client.put(
+        "/api/stories/mau-giang-ho/network/positions",
+        json={"positions": [{"node_name": "Linh", "x": 320.5, "y": 190.0}]},
+    )
+    assert pos_res.status_code == 200
+
+    # Sửa nhãn & chiều quan hệ
+    ov_res = client.put(
+        "/api/stories/mau-giang-ho/network/edge-override",
+        json={
+            "source_name": "Hoàng Anh",
+            "target_name": "Linh",
+            "short_label": "chủ nhân / bạn gái",
+            "is_directed": True,
+            "direction_source": "Linh",
+            "direction_target": "Hoàng Anh",
+        },
+    )
+    assert ov_res.status_code == 200
+
+    reloaded = client.get("/api/stories/mau-giang-ho/network").json()
+    linh_node = next(n for n in reloaded["nodes"] if n["name"] == "Linh")
+    assert linh_node["x"] == 320.5
+    assert linh_node["y"] == 190.0
+
+    reloaded_edge = next(e for e in reloaded["edges"] if {e["source_name"], e["target_name"]} == {"Hoàng Anh", "Linh"})
+    assert reloaded_edge["short_label"] == "chủ nhân / bạn gái"
+    assert reloaded_edge["is_directed"] is True
+    assert reloaded_edge["direction_source"] == "Linh"
+    assert reloaded_edge["direction_target"] == "Hoàng Anh"
