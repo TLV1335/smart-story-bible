@@ -65,6 +65,12 @@ const STATUS_LABELS: Record<string, string> = {
   error: 'Gặp lỗi',
 }
 
+const CONTRADICTION_RULE_LABELS: Record<string, string> = {
+  dead_character_reappears: 'Đã chết nhưng xuất hiện lại',
+  two_places_same_time: 'Ở hai nơi cùng một mốc chương',
+  realm_regression: 'Cảnh giới tụt bất thường',
+}
+
 export function App() {
   const [stories, setStories] = useState<StorySummary[]>([])
   const [selectedStoryId, setSelectedStoryId] = useState<string>('')
@@ -603,9 +609,9 @@ export function App() {
     }
   }
 
-  async function handleDismissContradiction(alertId: string) {
+  async function handleDismissContradiction(alertId: string, overrideReason?: string) {
     if (!selectedStoryId) return
-    const reason = (dismissReasons[alertId] ?? '').trim()
+    const reason = (overrideReason ?? dismissReasons[alertId] ?? '').trim()
     if (!reason) {
       setErrorMessage('Vui lòng nhập lý do trước khi bỏ qua cảnh báo.')
       return
@@ -1684,53 +1690,56 @@ export function App() {
                 <ul className="chapter-list">
                   {contradictions
                     .filter((a) => a.status === contradictionFilter)
-                    .map((alert) => (
-                      <li key={alert.id} className="chapter-row">
-                        <div className="chapter-meta">
-                          <strong>{alert.title}</strong>
-                          <span className="clue-quote">
-                            Bằng chứng 1 (Ch. {alert.evidence_a.chapter_number}, đoạn{' '}
-                            {alert.evidence_a.paragraph_position ?? '?'}): “
-                            {alert.evidence_a.quote_text}”
-                          </span>
-                          <span className="clue-quote">
-                            Bằng chứng 2 (Ch. {alert.evidence_b.chapter_number}, đoạn{' '}
-                            {alert.evidence_b.paragraph_position ?? '?'}): “
-                            {alert.evidence_b.quote_text}”
-                          </span>
-                          {alert.dismiss_reason && (
-                            <span className="chapter-sub">Lý do bỏ qua: {alert.dismiss_reason}</span>
-                          )}
-                        </div>
-                        <div className="button-group">
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(
-                                alert.evidence_a.chapter_id,
-                                alert.evidence_a.paragraph_id,
-                              )
-                            }
-                          >
-                            Xem bằng chứng 1
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(
-                                alert.evidence_b.chapter_id,
-                                alert.evidence_b.paragraph_id,
-                              )
-                            }
-                          >
-                            Xem bằng chứng 2
-                          </button>
+                    .map((alert) => {
+                      const [olderEv, newerEv] =
+                        alert.evidence_a.chapter_number <= alert.evidence_b.chapter_number
+                          ? [alert.evidence_a, alert.evidence_b]
+                          : [alert.evidence_b, alert.evidence_a]
+                      return (
+                        <li key={alert.id} className="chapter-row contradiction-card-row">
+                          <div className="chapter-meta" style={{ width: '100%' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                              <span className="badge-tag contradiction-type-badge">
+                                Loại lỗi: {CONTRADICTION_RULE_LABELS[alert.rule_type] ?? alert.rule_type}
+                              </span>
+                              <strong>{alert.title}</strong>
+                            </div>
+                            <div className="contradiction-compare-grid">
+                              <div className="contradiction-quote-box">
+                                <div className="contradiction-quote-head">
+                                  <strong>Câu cũ (Ch. {olderEv.chapter_number}, đoạn {olderEv.paragraph_position ?? '?'})</strong>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => handleOpenChapter(olderEv.chapter_id, olderEv.paragraph_id)}
+                                  >
+                                    Mở câu cũ
+                                  </button>
+                                </div>
+                                <blockquote className="network-step-quote">“{olderEv.quote_text}”</blockquote>
+                              </div>
+                              <div className="contradiction-quote-box">
+                                <div className="contradiction-quote-head">
+                                  <strong>Câu mới (Ch. {newerEv.chapter_number}, đoạn {newerEv.paragraph_position ?? '?'})</strong>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => handleOpenChapter(newerEv.chapter_id, newerEv.paragraph_id)}
+                                  >
+                                    Mở câu mới
+                                  </button>
+                                </div>
+                                <blockquote className="network-step-quote">“{newerEv.quote_text}”</blockquote>
+                              </div>
+                            </div>
+                            {alert.dismiss_reason && (
+                              <span className="chapter-sub">Lý do bỏ qua: {alert.dismiss_reason}</span>
+                            )}
+                          </div>
                           {alert.status === 'open' && (
-                            <>
+                            <div className="button-group" style={{ flexWrap: 'wrap', width: '100%' }}>
                               <input
                                 type="text"
                                 className="search-input"
@@ -1752,11 +1761,19 @@ export function App() {
                               >
                                 Bỏ qua (hợp lý)
                               </button>
-                            </>
+                              <button
+                                type="button"
+                                className="primary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleDismissContradiction(alert.id, 'Cố ý phục bút')}
+                              >
+                                Cố ý bỏ qua (phục bút)
+                              </button>
+                            </div>
                           )}
-                        </div>
-                      </li>
-                    ))}
+                        </li>
+                      )
+                    })}
                 </ul>
               )}
             </section>
