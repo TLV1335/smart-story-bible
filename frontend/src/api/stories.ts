@@ -926,3 +926,116 @@ export async function fetchChapterTree(storyId: string): Promise<ChapterTreeResp
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<ChapterTreeResponse>(`/api/stories/${safeStoryId}/chapter-tree`)
 }
+
+export interface CharacterCandidateItem {
+  id: string
+  story_id: string
+  candidate_name: string
+  chapter_number: number
+  paragraph_id?: string | null
+  quote_text: string
+  status: string
+}
+
+export interface StoryTimelineEventItem {
+  id: string
+  chapter_number: number
+  story_day: number
+  time_label: string
+  character_name: string
+  location_name: string
+  is_flashback: boolean
+  computed_age?: number | null
+  quote_text: string
+}
+
+export interface StoryTimelineCheckResponse {
+  story_id: string
+  main_events: StoryTimelineEventItem[]
+  flashback_events: StoryTimelineEventItem[]
+  time_alerts: string[]
+}
+
+export interface RuleBenchmarkResponse {
+  story_id: string
+  expected_contradictions: number
+  detected_open: number
+  detected_dismissed: number
+  recall_rate: number
+}
+
+export interface RippleImpactResponse {
+  fact_id: string
+  affected_chapters: number[]
+  affected_clues: string[]
+  affected_characters: string[]
+  affected_fact_ids: string[]
+}
+
+export async function fetchCharacterCandidates(storyId: string): Promise<CharacterCandidateItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterCandidateItem[]>(`/api/stories/${safeStoryId}/character-candidates`)
+}
+
+export async function scanCharacterCandidates(storyId: string): Promise<CharacterCandidateItem[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<CharacterCandidateItem[]>(`/api/stories/${safeStoryId}/character-candidates/scan`, {
+    method: 'POST',
+  })
+}
+
+export async function resolveCharacterCandidate(
+  storyId: string,
+  candidateId: string,
+  decision: 'confirm' | 'merge' | 'ignore',
+  targetCharacterId?: string,
+): Promise<CharacterCandidateItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCandId = assertSafeIdentifier(candidateId, 'ứng viên')
+  return requestJson<CharacterCandidateItem>(
+    `/api/stories/${safeStoryId}/character-candidates/${safeCandId}/resolve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, target_character_id: targetCharacterId ?? null }),
+    },
+  )
+}
+
+export async function fetchStoryTimelineEvents(storyId: string): Promise<StoryTimelineCheckResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryTimelineCheckResponse>(`/api/stories/${safeStoryId}/timeline-events`)
+}
+
+export async function addStoryTimelineEvent(
+  storyId: string,
+  payload: {
+    chapter_number: number
+    story_day: number
+    time_label: string
+    character_name: string
+    location_name: string
+    is_flashback: boolean
+    birth_day: number | null
+    quote_text: string
+  },
+): Promise<StoryTimelineEventItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryTimelineEventItem>(`/api/stories/${safeStoryId}/timeline-events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function seedFlawedBenchmark(): Promise<RuleBenchmarkResponse> {
+  return requestJson<RuleBenchmarkResponse>('/api/stories/seed-flawed-benchmark', {
+    method: 'POST',
+  })
+}
+
+export async function fetchFactRippleImpact(storyId: string, factId: string): Promise<RippleImpactResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<RippleImpactResponse>(`/api/stories/${safeStoryId}/facts/${safeFactId}/ripple-impact`)
+}

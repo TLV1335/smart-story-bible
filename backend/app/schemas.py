@@ -593,3 +593,71 @@ class ChapterTreeResponse(BaseModel):
     story_id: str
     total_chapters: int
     groups: list[ChapterTreeGroup]
+
+
+class RippleImpactResponse(BaseModel):
+    fact_id: str
+    affected_chapters: list[int]
+    affected_clues: list[str]
+    affected_characters: list[str]
+    affected_fact_ids: list[str]
+
+
+class CandidateCreateRequest(BaseModel):
+    candidate_name: str
+    chapter_number: int = 1
+    paragraph_id: str | None = None
+    quote_text: str = ""
+
+
+class CandidateResolveRequest(BaseModel):
+    decision: Literal["confirm", "merge", "ignore"]
+    target_character_id: str | None = None
+
+
+class CharacterCandidateItem(BaseModel):
+    id: str
+    story_id: str
+    candidate_name: str
+    chapter_number: int
+    paragraph_id: str | None = None
+    quote_text: str
+    status: str
+
+
+class StoryTimelineEventCreateRequest(BaseModel):
+    chapter_number: int
+    story_day: int
+    time_label: str = ""
+    character_name: str
+    location_name: str = ""
+    is_flashback: bool = False
+    birth_day: int | None = None
+    quote_text: str = ""
+
+
+class StoryTimelineEventItem(BaseModel):
+    id: str
+    chapter_number: int
+    story_day: int
+    time_label: str
+    character_name: str
+    location_name: str
+    is_flashback: bool
+    computed_age: int | None = None
+    quote_text: str
+
+
+class StoryTimelineCheckResponse(BaseModel):
+    story_id: str
+    main_events: list[StoryTimelineEventItem]
+    flashback_events: list[StoryTimelineEventItem]
+    time_alerts: list[str]
+
+
+class RuleBenchmarkResponse(BaseModel):
+    story_id: str
+    expected_contradictions: int
+    detected_open: int
+    detected_dismissed: int
+    recall_rate: float
