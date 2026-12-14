@@ -50,4 +50,20 @@ Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm 
 | Sửa lỗi / phản hồi QC | [fix-bug.md](.agents/workflows/fix-bug.md) | `systematic-debugging`, `tdd-pytest` | `resume-pr`, `fastapi-sqlite` / `react-vite-ui` |
 | Cập nhật SRS & thẻ | [spec-sync.md](.agents/workflows/spec-sync.md) | Luật [story-docs.md](.agents/rules/story-docs.md) | `pr-qc-review` |
 
+## Bản đồ mã nguồn cho agent (Graphify)
+
+- **Gói & nguồn chính thức:** `graphifyy==0.9.130` (từ `Graphify-Labs/graphify`, khóa trong [backend/requirements-tools.txt](backend/requirements-tools.txt)), tách riêng khỏi `backend/requirements.txt` để không làm nặng runtime ứng dụng.
+- **Chạy cục bộ một lệnh (không cần API key, chỉ quét mã nguồn & tài liệu công khai):**
+
+  ```bash
+  .venv/bin/python scripts/run_graphify.py
+  ```
+
+- **Truy vấn nhanh:**
+  - Tìm vị trí hàm/điểm vào: `.venv/bin/graphify def import_chapters --graph graphify-out/graph.json`
+  - Tìm tệp liên quan tính năng: `.venv/bin/graphify query "import chapters" --graph graphify-out/graph.json --budget 400`
+  - Xem quan hệ trích trực tiếp (`EXTRACTED`) hay suy ra (`INFERRED`): `.venv/bin/graphify explain import_chapters --graph graphify-out/graph.json`
+- **Quy ước Git & an toàn dữ liệu:** Thư mục `graphify-out/` nằm trong `.gitignore` để tránh file đồ thị lớn gây xung đột; `.graphifyignore` và `scripts/run_graphify.py` chặn tuyệt đối `private-data/`, `backups/`, `.env` và dữ liệu truyện thật. Không bật phân tích tài liệu/ảnh qua LLM ngoài khi chưa được Waku duyệt.
+- **Khi nào dùng Graphify vs đọc mã gốc:** Dùng Graphify để định vị nhanh điểm vào và dấu vết liên kết chéo file. Trước khi sửa code hoặc kết luận hành vi, agent **vẫn bắt buộc đọc trực tiếp đoạn mã liên quan và chạy `pytest`, `npm run build`, `python3 scripts/check_harness.py`**.
+
 Chủ dự án: Waku. Quản lý và kiểm tra: Muse.
