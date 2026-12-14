@@ -105,6 +105,7 @@ export function App() {
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
   const [contradictions, setContradictions] = useState<ContradictionAlertItem[]>([])
   const [contradictionFilter, setContradictionFilter] = useState<'open' | 'dismissed'>('open')
+  const [contradictionNotice, setContradictionNotice] = useState<string | null>(null)
   const [dismissReasons, setDismissReasons] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
@@ -314,6 +315,13 @@ export function App() {
       const detail = await fetchChapterDetail(selectedStoryId, chapterId)
       setActiveChapter(detail)
       setHighlightedParagraphId(paragraphId)
+      window.setTimeout(() => {
+        if (paragraphId) {
+          document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        } else {
+          document.getElementById('chapter-reader-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      }, 60)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
     } finally {
@@ -570,10 +578,18 @@ export function App() {
     if (!selectedStoryId) return
     setBusyAction('check-contradictions')
     setErrorMessage(null)
+    setContradictionNotice('Đang rà soát mâu thuẫn trên các dữ kiện đã duyệt...')
     try {
       const alerts = await runContradictionsCheck(selectedStoryId)
       setContradictions(alerts)
+      const openCount = alerts.filter((a) => a.status === 'open').length
+      if (openCount === 0) {
+        setContradictionNotice('Đã kiểm tra xong: không có cảnh báo mâu thuẫn nào đang mở.')
+      } else {
+        setContradictionNotice(`Đã kiểm tra xong: có ${openCount} cảnh báo mâu thuẫn đang mở.`)
+      }
     } catch (err) {
+      setContradictionNotice(null)
       setErrorMessage(err instanceof Error ? err.message : 'Không kiểm tra được mâu thuẫn.')
     } finally {
       setBusyAction(null)
@@ -788,7 +804,7 @@ export function App() {
               </article>
 
               <article className="stat-card">
-                <span className="stat-label">Manh mối đang chờ</span>
+                <span className="stat-label">Manh mối chưa trả</span>
                 <strong className="stat-value">
                   {overview ? overview.pending_clue_count : '—'}
                 </strong>
@@ -1015,7 +1031,7 @@ export function App() {
             </section>
 
             {activeChapter && (
-              <section className="panel-card chapter-reader">
+              <section id="chapter-reader-section" className="panel-card chapter-reader">
                 <div className="reader-header">
                   <h2>{activeChapter.title}</h2>
                   <button
@@ -1231,7 +1247,8 @@ export function App() {
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
-                  Manh mối ({clues.filter((c) => c.status === clueFilter).length})
+                  {clueFilter === 'pending' ? 'Manh mối chưa trả' : 'Manh mối đã trả'} (
+                  {clues.filter((c) => c.status === clueFilter).length})
                 </h2>
                 <div className="button-group">
                   <button
@@ -1603,6 +1620,12 @@ export function App() {
                   </button>
                 </div>
               </div>
+
+              {contradictionNotice && (
+                <p className="panel-desc" role="status" style={{ fontWeight: 600 }}>
+                  {contradictionNotice}
+                </p>
+              )}
 
               {contradictions.filter((a) => a.status === contradictionFilter).length === 0 ? (
                 <p className="panel-desc">
