@@ -13,8 +13,17 @@ fi
 
 echo "=== Smart Story Bible — Khởi động máy nhà ==="
 
-if [[ ! -x "$ROOT_DIR/.venv/bin/uvicorn" ]]; then
-  echo "Lỗi: Chưa thấy môi trường Python (.venv/bin/uvicorn)." >&2
+UVICORN_BIN="$ROOT_DIR/.venv/bin/uvicorn"
+PYTHON_BIN="$ROOT_DIR/.venv/bin/python"
+if [[ ! -x "$UVICORN_BIN" ]]; then
+  UVICORN_BIN="$(command -v uvicorn || true)"
+fi
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  PYTHON_BIN="$(command -v python3 || command -v python || true)"
+fi
+
+if [[ -z "$UVICORN_BIN" || -z "$PYTHON_BIN" ]]; then
+  echo "Lỗi: Chưa thấy môi trường Python/uvicorn (.venv/bin/uvicorn)." >&2
   echo "Cách sửa: Tạo .venv và cài backend/requirements.txt trước." >&2
   exit 1
 fi
@@ -32,7 +41,7 @@ source "$ENV_FILE"
 set +a
 
 # Kiểm tra cổng 8000 đã bị chiếm chưa
-if "$ROOT_DIR/.venv/bin/python" -c "import socket, sys; s = socket.socket(); res = s.connect_ex(('127.0.0.1', int(sys.argv[1]))); s.close(); sys.exit(0 if res != 0 else 1)" "$PORT"; then
+if "$PYTHON_BIN" -c "import socket, sys; s = socket.socket(); res = s.connect_ex(('127.0.0.1', int(sys.argv[1]))); s.close(); sys.exit(0 if res != 0 else 1)" "$PORT"; then
   :
 else
   echo "Lỗi: Cổng $PORT đang có chương trình khác sử dụng." >&2
@@ -51,7 +60,7 @@ if ! command -v tailscale >/dev/null 2>&1; then
   exit 1
 fi
 
-TAILSCALE_DNS="$("$ROOT_DIR/.venv/bin/python" -c '
+TAILSCALE_DNS="$("$PYTHON_BIN" -c '
 import json, subprocess, sys
 out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True)
 if out.returncode != 0:
@@ -85,14 +94,14 @@ trap cleanup INT TERM EXIT
 echo "1) Đang bật máy chủ Smart Story Bible tại http://127.0.0.1:$PORT ..."
 (
   cd "$ROOT_DIR/backend"
-  exec "$ROOT_DIR/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$PORT"
+  exec "$UVICORN_BIN" app.main:app --host 127.0.0.1 --port "$PORT"
 ) &
 UVICORN_PID=$!
 
 # Chờ máy chủ sẵn sàng /api/health
 READY=0
 for _ in $(seq 1 30); do
-  if "$ROOT_DIR/.venv/bin/python" -c "import urllib.request, sys; urllib.request.urlopen(f'http://127.0.0.1:{sys.argv[1]}/api/health', timeout=2)" "$PORT" >/dev/null 2>&1; then
+  if "$PYTHON_BIN" -c "import urllib.request, sys; urllib.request.urlopen(f'http://127.0.0.1:{sys.argv[1]}/api/health', timeout=2)" "$PORT" >/dev/null 2>&1; then
     READY=1
     break
   fi
