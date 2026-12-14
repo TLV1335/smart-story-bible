@@ -131,9 +131,10 @@ export function App() {
   })
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
+    const safeTheme = theme === 'dark' ? 'dark' : 'light'
+    document.documentElement.dataset.theme = safeTheme
     try {
-      localStorage.setItem('ssb:theme', theme)
+      localStorage.setItem('ssb:theme', safeTheme)
     } catch {
       // Bỏ qua nếu bị chặn
     }

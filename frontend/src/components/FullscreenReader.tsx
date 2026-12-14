@@ -15,7 +15,7 @@ interface FullscreenReaderProps {
 function readStoredNumber(key: string, fallback: number): number {
   try {
     const raw = localStorage.getItem(key)
-    const parsed = raw ? Number(raw) : NaN
+    const parsed = raw ? Number(raw) : Number.NaN
     return Number.isFinite(parsed) ? parsed : fallback
   } catch {
     return fallback
