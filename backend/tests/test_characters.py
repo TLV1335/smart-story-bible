@@ -149,3 +149,12 @@ def test_character_detail_unknown_or_wrong_story_returns_404(client_with_stories
 
     resp = test_client.get(f"/api/stories/truyen-chinh/characters/{created['id']}")
     assert resp.status_code == 404
+
+
+def test_demo_seed_characters_have_nonzero_mentions(client_with_stories):
+    test_client, _ = client_with_stories
+    assert test_client.post("/api/stories/demo-seed").status_code == 200
+    chars = test_client.get("/api/stories/mau-giang-ho/characters").json()["characters"]
+    by_name = {c["primary_name"]: c for c in chars}
+    assert by_name["Lâm Phong"]["total_mentions"] == 3
+    assert by_name["Tô Mộc"]["total_mentions"] == 3

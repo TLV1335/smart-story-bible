@@ -1427,9 +1427,10 @@ def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
                     (chap_id,),
                 ).fetchone()
                 if existing_para is None:
+                    names_hint = ", ".join(name for _, _, name in entities)
                     sample_para = (
                         f"Đoạn mở đầu của {chap_title}. "
-                        "Nhân vật nhắc tới mảnh ngọc vỡ trong đêm mưa."
+                        f"{names_hint} cùng nhắc tới mảnh ngọc vỡ trong đêm mưa."
                     )
                     pid = f"{chap_id}-p1"
                     conn.execute(
