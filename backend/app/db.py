@@ -79,6 +79,8 @@ CREATE TABLE IF NOT EXISTS clues (
     paragraph_id TEXT,
     paragraph_position INTEGER,
     quote_text TEXT NOT NULL DEFAULT '',
+    due_chapter INTEGER,
+    postpone_reason TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -194,6 +196,34 @@ CREATE TABLE IF NOT EXISTS paragraph_vectors (
     FOREIGN KEY (paragraph_id) REFERENCES paragraphs(id) ON DELETE CASCADE,
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS story_threads (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#2563eb',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS thread_entries (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    fact_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (thread_id) REFERENCES story_threads(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS quick_notes (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    chapter_id TEXT,
+    paragraph_id TEXT,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);
@@ -253,6 +283,8 @@ def _ensure_clue_columns(conn: sqlite3.Connection) -> None:
         ("paragraph_id", "ALTER TABLE clues ADD COLUMN paragraph_id TEXT"),
         ("paragraph_position", "ALTER TABLE clues ADD COLUMN paragraph_position INTEGER"),
         ("quote_text", "ALTER TABLE clues ADD COLUMN quote_text TEXT NOT NULL DEFAULT ''"),
+        ("due_chapter", "ALTER TABLE clues ADD COLUMN due_chapter INTEGER"),
+        ("postpone_reason", "ALTER TABLE clues ADD COLUMN postpone_reason TEXT NOT NULL DEFAULT ''"),
         ("created_at", "ALTER TABLE clues ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:

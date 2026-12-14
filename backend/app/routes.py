@@ -25,6 +25,17 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.backup import create_backup, export_story_facts_json
+from app.story_health import (
+    add_thread_entry,
+    create_quick_note,
+    create_story_thread,
+    delete_quick_note,
+    get_chapter_summary_card,
+    get_plot_grid,
+    get_story_health_dashboard,
+    list_quick_notes,
+    update_clue_due_chapter,
+)
 from app.db import get_connection
 from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
@@ -95,9 +106,11 @@ from app.schemas import (
     ChapterListResponse,
     ChapterPreviewItem,
     ChapterPreviewResponse,
+    ChapterSummaryCardResponse,
     ChapterSummaryItem,
     ChapterTreeResponse,
     ClueCreateRequest,
+    ClueDueUpdateRequest,
     ClueItem,
     ClueListResponse,
     ClueResolveRequest,
@@ -115,14 +128,22 @@ from app.schemas import (
     HealthResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
+    PlotGridResponse,
     QaAnswerResponse,
     QaRequest,
     QaSuggestionsResponse,
+    QuickNoteCreateRequest,
+    QuickNoteItem,
     SearchResponse,
     SemanticSearchResponse,
+    StoryHealthDashboardResponse,
     StoryListResponse,
     StoryOverview,
+    StoryThreadCreateRequest,
+    StoryThreadItem,
     SuspectChapterItem,
+    ThreadEntryCreateRequest,
+    ThreadEntryItem,
     VectorIndexResponse,
 )
 from app.text_processing import (
@@ -727,6 +748,127 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.put("/stories/{story_id}/clues/{clue_id}/due", response_model=ClueItem)
+def put_story_clue_due(
+    story_id: str,
+    clue_id: str,
+    payload: ClueDueUpdateRequest,
+    request: Request,
+) -> ClueItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_clue_due_chapter(
+            conn, story_id, clue_id, due_chapter=payload.due_chapter, postpone_reason=payload.postpone_reason
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy manh mối trong truyện đang chọn.")
+        return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/plot-grid", response_model=PlotGridResponse)
+def read_story_plot_grid(story_id: str, request: Request) -> PlotGridResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_plot_grid(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/threads", response_model=StoryThreadItem)
+def post_story_thread(story_id: str, payload: StoryThreadCreateRequest, request: Request) -> StoryThreadItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_story_thread(conn, story_id, payload.name, payload.color)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/threads/{thread_id}/entries", response_model=ThreadEntryItem)
+def post_story_thread_entry(
+    story_id: str,
+    thread_id: str,
+    payload: ThreadEntryCreateRequest,
+    request: Request,
+) -> ThreadEntryItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return add_thread_entry(
+            conn, story_id, thread_id, chapter_number=payload.chapter_number, summary=payload.summary, fact_id=payload.fact_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/chapters/{chapter_id}/summary-card", response_model=ChapterSummaryCardResponse)
+def read_chapter_summary_card(story_id: str, chapter_id: str, request: Request) -> ChapterSummaryCardResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        card = get_chapter_summary_card(conn, story_id, chapter_id)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy chương trong truyện đang chọn.")
+        return card
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/quick-notes", response_model=list[QuickNoteItem])
+def read_story_quick_notes(story_id: str, request: Request) -> list[QuickNoteItem]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return list_quick_notes(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/quick-notes", response_model=QuickNoteItem)
+def post_story_quick_note(story_id: str, payload: QuickNoteCreateRequest, request: Request) -> QuickNoteItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return create_quick_note(
+            conn, story_id, content=payload.content, chapter_id=payload.chapter_id, paragraph_id=payload.paragraph_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/quick-notes/{note_id}")
+def delete_story_quick_note(story_id: str, note_id: str, request: Request) -> dict[str, bool]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not delete_quick_note(conn, story_id, note_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy ghi chú.")
+        return {"deleted": True}
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/health-dashboard", response_model=StoryHealthDashboardResponse)
+def read_story_health_dashboard(story_id: str, request: Request) -> StoryHealthDashboardResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return get_story_health_dashboard(conn, story_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)
