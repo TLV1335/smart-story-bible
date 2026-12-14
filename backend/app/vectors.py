@@ -48,7 +48,7 @@ def embed_text_local(text: str) -> list[float]:
             vec[HASH_DIM + c_idx] = 3.0 * min(hits, 3)
 
     magnitude = math.sqrt(sum(v * v for v in vec))
-    if magnitude == 0.0:
+    if magnitude <= 0.0:
         return vec
     return [v / magnitude for v in vec]
 
