@@ -72,6 +72,8 @@ from app.repositories import (
     list_chapters,
     list_characters,
     list_foreshadowing_gaps,
+    list_import_batches,
+    rollback_import_batch,
     update_fact_knowledge_layers,
     list_clues,
     list_review_queue,
@@ -139,6 +141,8 @@ from app.schemas import (
     ForgottenCluesResponse,
     ForeshadowingGapResponse,
     HealthResponse,
+    ImportBatchListResponse,
+    ImportBatchRollbackResponse,
     KnowledgeCreateRequest,
     KnowledgeItem,
     QaAnswerResponse,
@@ -946,6 +950,31 @@ def post_move_storage_path(payload: StorageMoveRequest, request: Request) -> Sto
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/stories/{story_id}/import-batches", response_model=ImportBatchListResponse)
+def read_story_import_batches(story_id: str, request: Request) -> ImportBatchListResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return ImportBatchListResponse(story_id=story_id, batches=list_import_batches(conn, story_id))
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/import-batches/{batch_id}/rollback", response_model=ImportBatchRollbackResponse)
+def post_rollback_import_batch(story_id: str, batch_id: str, request: Request) -> ImportBatchRollbackResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        res = rollback_import_batch(conn, story_id, batch_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy lô nhập trong truyện đang chọn.")
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
 
 
 @router.get("/stories/{story_id}/chapter-tree", response_model=ChapterTreeResponse)

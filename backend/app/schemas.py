@@ -742,3 +742,26 @@ class StorageMoveResponse(BaseModel):
     new_db_path: str
     storage_dir: str
     backup_dir: str
+
+
+class ImportBatchItem(BaseModel):
+    id: str
+    story_id: str
+    batch_kind: str
+    actor: str
+    source_chapter_range: str
+    item_count: int
+    status: str
+    created_at: str
+    rolled_back_at: str = ""
+
+
+class ImportBatchListResponse(BaseModel):
+    story_id: str
+    batches: list[ImportBatchItem]
+
+
+class ImportBatchRollbackResponse(BaseModel):
+    batch_id: str
+    status: str
+    reverted_count: int

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import uuid
@@ -25,6 +26,8 @@ from app.schemas import (
     FactItem,
     ForgottenClueItem,
     ForgottenCluesResponse,
+    ImportBatchItem,
+    ImportBatchRollbackResponse,
     KnowledgeItem,
     ParagraphItem,
     RejectedFactItem,
@@ -248,6 +251,7 @@ def import_chapters(
     conn: sqlite3.Connection,
     story_id: str,
     parsed_chapters: list[ParsedChapter],
+    actor: str = "tacgia",
 ) -> ChapterImportResponse:
     """Nhập danh sách chương vào hàng chờ và xử lý lần lượt từng chương."""
     suspects = [
@@ -258,12 +262,15 @@ def import_chapters(
     queued_items: list[tuple[str, list[str]]] = []
     imported_count = 0
     skipped_count = 0
+    created_chapter_ids: list[str] = []
+    previous_chapters: list[dict[str, Any]] = []
+    touched_numbers: list[int] = []
 
     with conn:
         for chap in parsed_chapters:
             c_hash = hash_text(chap.raw_text)
             existing = conn.execute(
-                "SELECT id, content_hash, status FROM chapters WHERE story_id = ? AND number = ?",
+                "SELECT id, title, raw_text, content_hash, status FROM chapters WHERE story_id = ? AND number = ?",
                 (story_id, chap.number),
             ).fetchone()
 
@@ -272,6 +279,15 @@ def import_chapters(
                     skipped_count += 1
                     continue
                 chap_id = existing["id"]
+                previous_chapters.append(
+                    {
+                        "id": str(existing["id"]),
+                        "title": str(existing["title"]),
+                        "raw_text": str(existing["raw_text"]),
+                        "content_hash": str(existing["content_hash"]),
+                        "status": str(existing["status"]),
+                    }
+                )
                 conn.execute(
                     "UPDATE chapters SET title = ?, raw_text = ?, content_hash = ?, status = 'queued', error_message = '' "
                     "WHERE id = ?",
@@ -279,6 +295,7 @@ def import_chapters(
                 )
             else:
                 chap_id = str(uuid.uuid4())
+                created_chapter_ids.append(chap_id)
                 conn.execute(
                     "INSERT INTO chapters (id, story_id, number, title, raw_text, content_hash, status) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'queued')",
@@ -286,7 +303,33 @@ def import_chapters(
                 )
                 imported_count += 1
 
+            touched_numbers.append(chap.number)
             queued_items.append((chap_id, chap.paragraphs))
+
+        if queued_items:
+            min_num = min(touched_numbers)
+            max_num = max(touched_numbers)
+            chap_range = f"Chương {min_num}" if min_num == max_num else f"Chương {min_num}–{max_num}"
+            conn.execute(
+                """
+                INSERT INTO import_batches (id, story_id, batch_kind, actor, source_chapter_range, item_count, status, snapshot_json)
+                VALUES (?, ?, 'chapters', ?, ?, ?, 'committed', ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    story_id,
+                    actor,
+                    chap_range,
+                    len(queued_items),
+                    json.dumps(
+                        {
+                            "created_chapter_ids": created_chapter_ids,
+                            "previous_chapters": previous_chapters,
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
 
     processed_count = 0
     total_needs_review = 0
@@ -1418,6 +1461,33 @@ def import_facts(
                     ),
                 )
             )
+        if accepted:
+            min_ch = min(f.chapter_number for f in accepted)
+            max_ch = max(f.chapter_number for f in accepted)
+            chap_range = f"Chương {min_ch}" if min_ch == max_ch else f"Chương {min_ch}–{max_ch}"
+            ev_rows = conn.execute(
+                f"SELECT evidence_id FROM facts WHERE id IN ({', '.join('?' for _ in accepted)})",
+                tuple(f.id for f in accepted),
+            ).fetchall()
+            conn.execute(
+                """
+                INSERT INTO import_batches (id, story_id, batch_kind, actor, source_chapter_range, item_count, status, snapshot_json)
+                VALUES (?, ?, 'facts', 'tacgia', ?, ?, 'committed', ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    story_id,
+                    chap_range,
+                    len(accepted),
+                    json.dumps(
+                        {
+                            "fact_ids": [f.id for f in accepted],
+                            "evidence_ids": [str(dict(r)["evidence_id"]) for r in ev_rows],
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
 
     return FactImportResponse(
         story_id=story_id,
@@ -1818,3 +1888,68 @@ def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
 
     seed_demo_timeline(conn)
     return list_stories(conn)
+
+
+def list_import_batches(conn: sqlite3.Connection, story_id: str) -> list[ImportBatchItem]:
+    rows = conn.execute(
+        """
+        SELECT id, story_id, batch_kind, actor, source_chapter_range, item_count, status, created_at, rolled_back_at
+        FROM import_batches
+        WHERE story_id = ?
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 30
+        """,
+        (story_id,),
+    ).fetchall()
+    return [ImportBatchItem(**dict(r)) for r in rows]
+
+
+def rollback_import_batch(
+    conn: sqlite3.Connection,
+    story_id: str,
+    batch_id: str,
+) -> ImportBatchRollbackResponse | None:
+    row = conn.execute(
+        "SELECT id, batch_kind, status, snapshot_json FROM import_batches WHERE id = ? AND story_id = ?",
+        (batch_id, story_id),
+    ).fetchone()
+    if row is None:
+        return None
+    bdata = dict(row)
+    if bdata["status"] == "rolled_back":
+        raise ValueError("Lô nhập này đã được quay lui trước đó.")
+
+    snap = json.loads(str(bdata["snapshot_json"] or "{}"))
+    reverted = 0
+    with conn:
+        if bdata["batch_kind"] == "chapters":
+            created_ids = [str(cid) for cid in snap.get("created_chapter_ids", [])]
+            for cid in created_ids:
+                conn.execute(
+                    "DELETE FROM paragraphs_fts WHERE paragraph_id IN (SELECT id FROM paragraphs WHERE chapter_id = ?)",
+                    (cid,),
+                )
+                conn.execute("DELETE FROM chapters WHERE id = ? AND story_id = ?", (cid, story_id))
+                reverted += 1
+            for prev in snap.get("previous_chapters", []):
+                cid = str(prev["id"])
+                conn.execute(
+                    "UPDATE chapters SET title = ?, raw_text = ?, content_hash = ?, status = ? WHERE id = ? AND story_id = ?",
+                    (prev["title"], prev["raw_text"], prev["content_hash"], prev["status"], cid, story_id),
+                )
+                _process_single_chapter(conn, cid, split_paragraphs(str(prev["raw_text"])))
+                reverted += 1
+        elif bdata["batch_kind"] == "facts":
+            fact_ids = [str(fid) for fid in snap.get("fact_ids", [])]
+            ev_ids = [str(eid) for eid in snap.get("evidence_ids", [])]
+            for fid in fact_ids:
+                conn.execute("DELETE FROM facts WHERE id = ? AND story_id = ?", (fid, story_id))
+                reverted += 1
+            for eid in ev_ids:
+                conn.execute("DELETE FROM evidences WHERE id = ? AND story_id = ?", (eid, story_id))
+
+        conn.execute(
+            "UPDATE import_batches SET status = 'rolled_back', rolled_back_at = datetime('now') WHERE id = ? AND story_id = ?",
+            (batch_id, story_id),
+        )
+    return ImportBatchRollbackResponse(batch_id=batch_id, status="rolled_back", reverted_count=reverted)

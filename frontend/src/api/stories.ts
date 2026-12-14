@@ -1171,3 +1171,43 @@ export async function fetchEntityProfileAtChapter(
     `/api/stories/${safeStoryId}/entities/${safeEntityId}/profile?at_chapter=${encodeURIComponent(String(atChapter))}`,
   )
 }
+
+export interface ImportBatchItem {
+  id: string
+  story_id: string
+  batch_kind: string
+  actor: string
+  source_chapter_range: string
+  item_count: number
+  status: string
+  created_at: string
+  rolled_back_at: string
+}
+
+export interface ImportBatchListResponse {
+  story_id: string
+  batches: ImportBatchItem[]
+}
+
+export interface ImportBatchRollbackResponse {
+  batch_id: string
+  status: string
+  reverted_count: number
+}
+
+export async function fetchImportBatches(storyId: string): Promise<ImportBatchListResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ImportBatchListResponse>(`/api/stories/${safeStoryId}/import-batches`)
+}
+
+export async function rollbackImportBatch(
+  storyId: string,
+  batchId: string,
+): Promise<ImportBatchRollbackResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeBatchId = assertSafeIdentifier(batchId, 'lô nhập')
+  return requestJson<ImportBatchRollbackResponse>(
+    `/api/stories/${safeStoryId}/import-batches/${safeBatchId}/rollback`,
+    { method: 'POST' },
+  )
+}

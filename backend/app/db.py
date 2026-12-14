@@ -198,6 +198,19 @@ CREATE TABLE IF NOT EXISTS paragraph_vectors (
     FOREIGN KEY (paragraph_id) REFERENCES paragraphs(id) ON DELETE CASCADE,
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    batch_kind TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'tacgia',
+    source_chapter_range TEXT NOT NULL DEFAULT '',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'committed',
+    snapshot_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    rolled_back_at TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
 CREATE INDEX IF NOT EXISTS idx_chapters_story ON chapters(story_id, number);
 CREATE INDEX IF NOT EXISTS idx_paragraphs_chapter ON paragraphs(chapter_id, position);
 CREATE INDEX IF NOT EXISTS idx_entities_story_kind ON entities(story_id, kind);

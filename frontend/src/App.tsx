@@ -59,6 +59,7 @@ import { DropboxBackupPanel } from './components/DropboxBackupPanel'
 import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
 import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
+import { ImportBatchesPanel } from './components/ImportBatchesPanel'
 import { LinkedParagraphText } from './components/LinkedParagraphText'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
@@ -2169,6 +2170,7 @@ export function App() {
             </section>
             <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
             <ForeshadowingGapsPanel storyId={selectedStoryId} />
+            <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
             <DropboxBackupPanel />
               </>
             )}
