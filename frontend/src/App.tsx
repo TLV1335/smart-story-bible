@@ -85,6 +85,7 @@ export function App() {
   const [newCharName, setNewCharName] = useState('')
   const [newCharAliases, setNewCharAliases] = useState('')
   const [activeCharacter, setActiveCharacter] = useState<CharacterDetailResponse | null>(null)
+  const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
   const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
   const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
@@ -1531,6 +1532,71 @@ export function App() {
                             </button>
                           </li>
                         ))}
+                      </ul>
+                    )}
+
+                    <h3 style={{ marginTop: '1rem' }}>
+                      Liên kết ngược chi tiết ({(activeCharacter.backlinks ?? []).length})
+                    </h3>
+                    <div className="button-group" style={{ marginBottom: '0.5rem' }}>
+                      <button
+                        type="button"
+                        className={backlinkFilter === 'all' ? 'primary-button' : 'secondary-button'}
+                        onClick={() => setBacklinkFilter('all')}
+                      >
+                        Tất cả
+                      </button>
+                      <button
+                        type="button"
+                        className={backlinkFilter === 'present' ? 'primary-button' : 'secondary-button'}
+                        onClick={() => setBacklinkFilter('present')}
+                      >
+                        Có mặt thật
+                      </button>
+                      <button
+                        type="button"
+                        className={backlinkFilter === 'mentioned_only' ? 'primary-button' : 'secondary-button'}
+                        onClick={() => setBacklinkFilter('mentioned_only')}
+                      >
+                        Chỉ nhắc tên
+                      </button>
+                    </div>
+                    {(activeCharacter.backlinks ?? []).filter(
+                      (b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter,
+                    ).length === 0 ? (
+                      <p className="panel-desc">Chưa có liên kết ngược nào khớp bộ lọc.</p>
+                    ) : (
+                      <ul className="chapter-list">
+                        {(activeCharacter.backlinks ?? [])
+                          .filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
+                          .map((b) => (
+                            <li key={`${b.paragraph_id}`} className="chapter-row">
+                              <div className="chapter-meta">
+                                <span>
+                                  <strong>
+                                    Chương {b.chapter_number}, đoạn {b.paragraph_position}
+                                  </strong>{' '}
+                                  <span className="badge-tag">
+                                    {b.presence_type === 'present' ? 'Có mặt thật' : 'Chỉ nhắc tên'}
+                                  </span>
+                                  {b.location_name && (
+                                    <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                                      {b.location_name}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="clue-quote">“{b.excerpt}”</span>
+                              </div>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => void handleOpenChapter(b.chapter_id, b.paragraph_id)}
+                              >
+                                Mở đoạn gốc
+                              </button>
+                            </li>
+                          ))}
                       </ul>
                     )}
                   </div>

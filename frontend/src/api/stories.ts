@@ -224,6 +224,17 @@ export interface ContradictionAlertItem {
   evidence_b: EvidenceRef
 }
 
+export interface CharacterBacklinkItem {
+  chapter_id: string
+  chapter_number: number
+  chapter_title: string
+  paragraph_id: string
+  paragraph_position: number
+  excerpt: string
+  presence_type: 'present' | 'mentioned_only'
+  location_name?: string | null
+}
+
 export interface CharacterDetailResponse {
   id: string
   story_id: string
@@ -236,6 +247,7 @@ export interface CharacterDetailResponse {
   co_mentions: CoMentionItem[]
   facts: FactItem[]
   knowledge: KnowledgeItem[]
+  backlinks?: CharacterBacklinkItem[]
 }
 
 export interface ClueItem {
