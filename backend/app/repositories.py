@@ -18,6 +18,7 @@ from app.schemas import (
     ChapterEntityMatchItem,
     ChapterEntityProfileResponse,
     ChapterImportResponse,
+    ChapterQueueStatusResponse,
     ChapterSummaryItem,
     ClueItem,
     CoMentionItem,
@@ -253,6 +254,7 @@ def import_chapters(
     story_id: str,
     parsed_chapters: list[ParsedChapter],
     actor: str = "tacgia",
+    only_first_5: bool = False,
 ) -> ChapterImportResponse:
     """Nhập danh sách chương vào hàng chờ và xử lý lần lượt từng chương."""
     suspects = [
@@ -334,7 +336,8 @@ def import_chapters(
 
     processed_count = 0
     total_needs_review = 0
-    for chap_id, paras in queued_items:
+    items_to_process = queued_items[:5] if only_first_5 else queued_items
+    for chap_id, paras in items_to_process:
         with conn:
             try:
                 _, needs_review = _process_single_chapter(conn, chap_id, paras)
@@ -372,6 +375,68 @@ def retry_chapter(
     with conn:
         summary, _ = _process_single_chapter(conn, chapter_id, None)
     return summary
+
+
+def get_chapter_queue_status(conn: sqlite3.Connection, story_id: str) -> ChapterQueueStatusResponse:
+    rows = conn.execute(
+        "SELECT status, COUNT(*) AS cnt FROM chapters WHERE story_id = ? GROUP BY status",
+        (story_id,),
+    ).fetchall()
+    counts = {str(dict(r)["status"]): int(dict(r)["cnt"]) for r in rows}
+    done = counts.get("done", 0)
+    queued = counts.get("queued", 0)
+    pending = counts.get("pending", 0)
+    error = counts.get("error", 0)
+    return ChapterQueueStatusResponse(
+        story_id=story_id,
+        total=done + queued + pending + error,
+        done=done,
+        queued=queued,
+        pending=pending,
+        error=error,
+    )
+
+
+def resume_chapter_queue(
+    conn: sqlite3.Connection,
+    story_id: str,
+    limit: int = 50,
+) -> ChapterImportResponse:
+    rows = conn.execute(
+        """
+        SELECT id, raw_text
+        FROM chapters
+        WHERE story_id = ? AND status IN ('queued', 'pending')
+        ORDER BY number ASC
+        LIMIT ?
+        """,
+        (story_id, max(1, min(300, limit))),
+    ).fetchall()
+    processed_count = 0
+    total_needs_review = 0
+    for row in rows:
+        cdata = dict(row)
+        chap_id = str(cdata["id"])
+        paras = split_paragraphs(str(cdata["raw_text"]))
+        with conn:
+            try:
+                _, needs_review = _process_single_chapter(conn, chap_id, paras)
+                processed_count += 1
+                total_needs_review += needs_review
+            except Exception as exc:
+                conn.execute(
+                    "UPDATE chapters SET status = 'error', error_message = ? WHERE id = ?",
+                    (str(exc), chap_id),
+                )
+    return ChapterImportResponse(
+        story_id=story_id,
+        total_chapters=len(rows),
+        imported_chapters=0,
+        skipped_chapters=0,
+        processed_chapters=processed_count,
+        needs_review_count=total_needs_review,
+        suspects=[],
+    )
 
 
 def get_chapter_detail(

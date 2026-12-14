@@ -63,6 +63,7 @@ from app.repositories import (
     create_character,
     create_clue,
     get_chapter_detail,
+    get_chapter_queue_status,
     get_character_detail,
     get_entity_profile_at_chapter,
     get_forgotten_clues,
@@ -81,6 +82,7 @@ from app.repositories import (
     list_review_queue,
     list_stories,
     resolve_clue,
+    resume_chapter_queue,
     retry_chapter,
     review_fact,
     search_story_paragraphs,
@@ -115,6 +117,7 @@ from app.schemas import (
     ChapterListResponse,
     ChapterPreviewItem,
     ChapterPreviewResponse,
+    ChapterQueueStatusResponse,
     ChapterSummaryItem,
     ChapterTreeResponse,
     DropboxAuthUrlResponse,
@@ -316,13 +319,40 @@ async def import_story_chapters(
     story_id: str,
     request: Request,
     files: list[UploadFile] = File(...),
+    only_first_5: bool = Query(default=False),
 ) -> ChapterImportResponse:
     parsed = await _read_uploaded_chapters(files)
     conn = get_connection(request.app.state.db_path)
     try:
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
-        return import_chapters(conn, story_id, parsed)
+        return import_chapters(conn, story_id, parsed, only_first_5=only_first_5)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/chapters/queue-status", response_model=ChapterQueueStatusResponse)
+def read_story_chapter_queue_status(story_id: str, request: Request) -> ChapterQueueStatusResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return get_chapter_queue_status(conn, story_id)
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/chapters/resume-queue", response_model=ChapterImportResponse)
+def post_resume_chapter_queue(
+    story_id: str,
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=300),
+) -> ChapterImportResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return resume_chapter_queue(conn, story_id, limit=limit)
     finally:
         conn.close()
 

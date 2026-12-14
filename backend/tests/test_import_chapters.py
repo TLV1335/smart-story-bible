@@ -323,3 +323,35 @@ def test_import_batch_audit_log_and_atomic_rollback(client_with_story):
     # Quay lui lần hai -> 400
     rb2 = test_client.post(f"/api/stories/truyen-mau/import-batches/{batch['id']}/rollback")
     assert rb2.status_code == 400
+
+
+def test_long_story_first_5_preview_and_resumable_queue(client_with_story):
+    test_client, _ = client_with_story
+    parts = [f"Chương {i}: Tiêu đề {i}\n\nNội dung đoạn chương {i}." for i in range(1, 121)]
+    text = "\n\n".join(parts)
+
+    imp = test_client.post(
+        "/api/stories/truyen-mau/chapters/import",
+        params={"only_first_5": True},
+        files=[("files", ("long_story.txt", text.encode("utf-8"), "text/plain"))],
+    )
+    assert imp.status_code == 200
+    assert imp.json()["total_chapters"] == 120
+    assert imp.json()["processed_chapters"] == 5
+
+    st1 = test_client.get("/api/stories/truyen-mau/chapters/queue-status").json()
+    assert st1["total"] == 120
+    assert st1["done"] == 5
+    assert st1["queued"] == 115
+
+    res1 = test_client.post("/api/stories/truyen-mau/chapters/resume-queue", params={"limit": 60})
+    assert res1.status_code == 200
+    assert res1.json()["processed_chapters"] == 60
+
+    res2 = test_client.post("/api/stories/truyen-mau/chapters/resume-queue", params={"limit": 100})
+    assert res2.status_code == 200
+    assert res2.json()["processed_chapters"] == 55
+
+    st2 = test_client.get("/api/stories/truyen-mau/chapters/queue-status").json()
+    assert st2["done"] == 120
+    assert st2["queued"] == 0
