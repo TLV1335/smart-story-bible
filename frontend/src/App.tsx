@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
+import { flushSync } from 'react-dom'
 import {
   addCharacterKnowledge,
   askQuestion,
@@ -164,6 +165,62 @@ export function App() {
       // Bỏ qua nếu bị chặn
     }
   }, [theme])
+
+  const handleToggleTheme = useCallback(
+    (event?: MouseEvent<HTMLButtonElement>) => {
+      const nextTheme = theme === 'dark' ? 'light' : 'dark'
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+      const docWithTransition = document as Document & {
+        startViewTransition?: (callback: () => void) => { ready: Promise<void> }
+      }
+
+      if (prefersReducedMotion || typeof docWithTransition.startViewTransition !== 'function') {
+        setTheme(nextTheme)
+        return
+      }
+
+      let x = window.innerWidth / 2
+      let y = window.innerHeight / 2
+      if (event?.currentTarget) {
+        const rect = event.currentTarget.getBoundingClientRect()
+        const hasPointerCoords = event.clientX !== 0 || event.clientY !== 0
+        x = hasPointerCoords ? event.clientX : rect.left + rect.width / 2
+        y = hasPointerCoords ? event.clientY : rect.top + rect.height / 2
+      }
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y),
+      )
+
+      const transition = docWithTransition.startViewTransition(() => {
+        flushSync(() => {
+          setTheme(nextTheme)
+        })
+        document.documentElement.dataset.theme = nextTheme
+      })
+
+      void transition.ready.then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 460,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            pseudoElement: '::view-transition-new(root)',
+          },
+        )
+      })
+    },
+    [theme],
+  )
 
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
@@ -754,7 +811,7 @@ export function App() {
           <button
             type="button"
             className="secondary-button"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            onClick={handleToggleTheme}
             aria-label="Chuyển chế độ sáng tối"
           >
             {theme === 'dark' ? 'Chế độ sáng' : 'Chế độ tối'}
@@ -2278,7 +2335,7 @@ export function App() {
           chapter={activeChapter}
           highlightedParagraphId={highlightedParagraphId}
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onToggleTheme={handleToggleTheme}
           onNavigateChapter={(cid) => void handleOpenChapter(cid, null, true)}
           onClose={() => setIsFullscreenReader(false)}
           onMarkClue={(paraId, content) => {
