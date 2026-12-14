@@ -80,6 +80,8 @@ def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> Charac
             start_chapter=int(fdata["start_chapter"]),
             relation=relation,
             quote_text=str(fdata["quote_text"]),
+            subject_name=subj_name,
+            object_name=obj_name,
         )
         pair_steps.setdefault(pair_key, []).append(step)
         neighbors.setdefault(subj_name, set()).add(obj_name)
@@ -121,18 +123,41 @@ def analyze_character_network(conn: sqlite3.Connection, story_id: str) -> Charac
     if edges_raw and edges_raw[0][2] > 0:
         most_changed_pair = f"{edges_raw[0][0][0]} — {edges_raw[0][0][1]}"
 
-    edges = [
-        NetworkEdgeItem(
-            source_name=pair_key[0],
-            target_name=pair_key[1],
-            latest_relation=latest_rel,
-            change_count=changes,
-            fact_count=len(steps),
-            is_most_changed=(most_changed_pair == f"{pair_key[0]} — {pair_key[1]}"),
-            steps=steps,
+    edges = []
+    for pair_key, latest_rel, changes, steps in edges_raw:
+        a_to_b = [s for s in steps if s.subject_name == pair_key[0]]
+        b_to_a = [s for s in steps if s.subject_name == pair_key[1]]
+        is_directed = False
+        direction_source: str | None = None
+        direction_target: str | None = None
+        short_label = latest_rel
+        if a_to_b and not b_to_a:
+            is_directed = True
+            direction_source, direction_target = pair_key[0], pair_key[1]
+        elif b_to_a and not a_to_b:
+            is_directed = True
+            direction_source, direction_target = pair_key[1], pair_key[0]
+        elif a_to_b and b_to_a:
+            rel_ab = a_to_b[-1].relation
+            rel_ba = b_to_a[-1].relation
+            if rel_ab.lower() != rel_ba.lower():
+                short_label = f"{rel_ab}/{rel_ba}"
+
+        edges.append(
+            NetworkEdgeItem(
+                source_name=pair_key[0],
+                target_name=pair_key[1],
+                latest_relation=latest_rel,
+                short_label=short_label,
+                is_directed=is_directed,
+                direction_source=direction_source,
+                direction_target=direction_target,
+                change_count=changes,
+                fact_count=len(steps),
+                is_most_changed=(most_changed_pair == f"{pair_key[0]} — {pair_key[1]}"),
+                steps=steps,
+            )
         )
-        for pair_key, latest_rel, changes, steps in edges_raw
-    ]
 
     return CharacterNetworkResponse(
         story_id=story_id,

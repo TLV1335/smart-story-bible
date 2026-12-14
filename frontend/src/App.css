@@ -1363,3 +1363,254 @@ body {
     padding: 1.25rem 0.9rem 3rem;
   }
 }
+
+/* Mạng quan hệ nhân vật dạng đồ thị */
+.network-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin-bottom: 0.85rem;
+}
+
+.network-search-input,
+.network-toolbar select {
+  padding: 0.48rem 0.72rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.92rem;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.network-search-input {
+  min-width: 190px;
+  flex: 1 1 200px;
+}
+
+.network-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.network-zoom-readout {
+  min-width: 44px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.network-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.network-graph-viewport {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  contain: layout style;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+  height: 500px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.network-graph-viewport:active {
+  cursor: grabbing;
+}
+
+.network-graph-canvas {
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+  transform-origin: center center;
+  transition: transform 0.16s ease-out;
+}
+
+.network-graph-canvas.interacting {
+  transition: none;
+}
+
+.network-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.network-edge-group {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.network-edge-group.dimmed {
+  opacity: 0.25;
+}
+
+.network-edge-pill {
+  fill: #ffffff;
+  fill-opacity: 0.94;
+}
+
+.network-edge-group.selected .network-edge-pill {
+  fill: #fef3c7;
+}
+
+.network-edge-label {
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.network-node-group {
+  cursor: pointer;
+}
+
+.network-node-initial {
+  fill: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.network-node-name-bg {
+  fill: #ffffff;
+  fill-opacity: 0.92;
+  stroke: #e2e8f0;
+  stroke-width: 0.8;
+}
+
+.network-node-name {
+  fill: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.network-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  align-items: center;
+  margin-top: 0.6rem;
+  font-size: 0.83rem;
+  color: #334155;
+}
+
+.legend-dot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.legend-line {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.network-detail-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 0.95rem 1rem;
+  background: #ffffff;
+  max-height: 500px;
+  overflow-y: auto;
+}
+
+.network-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.network-detail-head h3,
+.network-detail-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.network-steps-list,
+.network-edge-quicklist {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.network-step-item {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+  background: #f8fafc;
+}
+
+.network-step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+}
+
+.network-step-quote {
+  margin: 0.45rem 0 0;
+  padding-left: 0.65rem;
+  border-left: 3px solid #94a3b8;
+  color: #334155;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.network-quick-btn {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.network-quick-btn:hover {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+@media (max-width: 960px) {
+  .network-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .network-graph-viewport {
+    height: 400px;
+  }
+
+  .network-zoom-controls {
+    margin-left: 0;
+  }
+}
