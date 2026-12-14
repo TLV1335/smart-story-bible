@@ -49,6 +49,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { Timeline2DView } from './components/Timeline2DView'
 import './App.css'
 
@@ -1882,6 +1883,7 @@ export function App() {
                 </ul>
               )}
             </section>
+            <CharacterNetworkPanel storyId={selectedStoryId} />
               </>
             )}
           </section>

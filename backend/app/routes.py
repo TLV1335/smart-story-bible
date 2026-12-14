@@ -14,6 +14,7 @@ from app.contradictions import (
     run_contradiction_checks,
 )
 from app.db import get_connection
+from app.network import analyze_character_network
 from app.qa import answer_question, get_qa_suggestions
 from app.timeline import (
     create_arc,
@@ -61,6 +62,7 @@ from app.schemas import (
     CharacterCreateRequest,
     CharacterDetailResponse,
     CharacterListResponse,
+    CharacterNetworkResponse,
     CharacterLocationCreateRequest,
     CharacterLocationEntry,
     CharacterLocationReviewRequest,
@@ -635,6 +637,17 @@ def review_story_fact(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/network", response_model=CharacterNetworkResponse)
+def get_story_character_network(story_id: str, request: Request) -> CharacterNetworkResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return analyze_character_network(conn, story_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
         conn.close()
 
