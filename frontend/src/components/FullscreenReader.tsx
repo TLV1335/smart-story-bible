@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import type { ChapterDetailResponse } from '../api/stories'
 import { LinkedParagraphText } from './LinkedParagraphText'
 
@@ -8,7 +8,7 @@ interface FullscreenReaderProps {
   highlightedParagraphId: string | null
   theme: 'light' | 'dark'
   hasOpenDrawer?: boolean
-  onToggleTheme: () => void
+  onToggleTheme: (event: MouseEvent<HTMLButtonElement>) => void
   onNavigateChapter: (chapterId: string) => void
   onSelectEntity: (entityId: string) => void
   onClose: () => void
