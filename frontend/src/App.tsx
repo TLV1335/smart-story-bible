@@ -92,7 +92,22 @@ const CONTRADICTION_RULE_LABELS: Record<string, string> = {
 
 export function App() {
   const [stories, setStories] = useState<StorySummary[]>([])
-  const [selectedStoryId, setSelectedStoryId] = useState<string>('')
+  const [selectedStoryId, setSelectedStoryId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('ssb:selectedStoryId') || ''
+    } catch {
+      return ''
+    }
+  })
+
+  useEffect(() => {
+    if (!selectedStoryId) return
+    try {
+      localStorage.setItem('ssb:selectedStoryId', selectedStoryId)
+    } catch {
+      // Bỏ qua nếu bị chặn
+    }
+  }, [selectedStoryId])
   const [overview, setOverview] = useState<StoryOverview | null>(null)
   const [chapters, setChapters] = useState<ChapterSummaryItem[]>([])
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -140,6 +155,8 @@ export function App() {
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
+  const [loadingChapter, setLoadingChapter] = useState(false)
+  const [retryAction, setRetryAction] = useState<(() => void) | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 type WorkspaceTab = 'overview' | 'characters' | 'clues' | 'search' | 'timeline' | 'worldbuilding' | 'settings'
@@ -285,10 +302,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setForgottenClues(forgottenData)
       setThresholdInput(String(forgottenData.threshold))
       setContradictions(alertList)
+      setRetryAction(null)
+      try {
+        const lastCid = localStorage.getItem(`ssb:lastChapter:${storyId}`)
+        if (lastCid && chapList.some((c) => c.id === lastCid)) {
+          void fetchChapterDetail(storyId, lastCid)
+            .then((detail) => setActiveChapter((prev) => prev ?? detail))
+            .catch(() => {})
+        }
+      } catch {
+        // Bỏ qua nếu bộ nhớ cục bộ bị chặn
+      }
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Không tải được số liệu của truyện đang chọn.',
       )
+      setRetryAction(() => () => void loadStoryDetails(storyId))
     } finally {
       setLoadingOverview(false)
     }
@@ -297,16 +326,27 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   const loadAllStories = useCallback(async () => {
     setLoadingStories(true)
     setErrorMessage(null)
+    setRetryAction(null)
     try {
       const list = await fetchStories()
       setServerOffline(false)
       setStories(list)
       if (list.length > 0) {
-        setSelectedStoryId((prev) => prev || list[0].id)
+        setSelectedStoryId((prev) => {
+          if (prev && list.some((s) => s.id === prev)) return prev
+          try {
+            const saved = localStorage.getItem('ssb:selectedStoryId')
+            if (saved && list.some((s) => s.id === saved)) return saved
+          } catch {
+            // Bỏ qua
+          }
+          return list[0].id
+        })
       }
     } catch {
       setServerOffline(true)
       setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
+      setRetryAction(() => () => void loadAllStories())
     } finally {
       setLoadingStories(false)
     }
@@ -404,6 +444,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
   async function handleImport() {
     if (!selectedStoryId || selectedFiles.length === 0) return
+    const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
+    if (!window.confirm(`Xác nhận nhập ${selectedFiles.length} tệp chương vào truyện "${storyTitle}"?`)) {
+      return
+    }
     setBusyAction('import')
     setErrorMessage(null)
     try {
@@ -468,8 +512,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     openFullscreen = false,
   ) {
     if (!selectedStoryId) return
-    setBusyAction(`open-${chapterId}`)
+    setLoadingChapter(true)
     setErrorMessage(null)
+    setRetryAction(null)
     try {
       const detail = await fetchChapterDetail(selectedStoryId, chapterId)
       if (paragraphId || activeTab === 'timeline' || activeTab === 'worldbuilding' || activeTab === 'settings') {
@@ -494,8 +539,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
+      setRetryAction(() => () => void handleOpenChapter(chapterId, paragraphId, openFullscreen))
     } finally {
-      setBusyAction(null)
+      setLoadingChapter(false)
     }
   }
 
@@ -633,6 +679,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
   async function handleImportFacts() {
     if (!selectedStoryId || !factsFile) return
+    const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
+    if (!window.confirm(`Xác nhận nạp dữ kiện từ tệp "${factsFile.name}" vào truyện "${storyTitle}"?`)) {
+      return
+    }
     setBusyAction('import-facts')
     setErrorMessage(null)
     try {
@@ -896,8 +946,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
       <main className="main-content">
         {errorMessage && (
-          <div className="status-banner status-error" role="alert">
-            {errorMessage}
+          <div className="status-banner status-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span>{errorMessage}</span>
+            {retryAction && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => {
+                  const fn = retryAction
+                  setErrorMessage(null)
+                  setRetryAction(null)
+                  fn()
+                }}
+              >
+                Thử lại
+              </button>
+            )}
           </div>
         )}
 
@@ -1022,7 +1086,11 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             <section aria-live="polite" className="story-workspace">
             <div className="section-header">
               <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
-              {loadingOverview && <span className="loading-note">Đang cập nhật số liệu...</span>}
+              {(loadingOverview || loadingChapter) && (
+                <span className="loading-note">
+                  {loadingChapter ? 'Đang tải nội dung chương...' : 'Đang cập nhật số liệu...'}
+                </span>
+              )}
             </div>
 
             <div className="workspace-tabs" role="tablist" aria-label="Chuyển trang chức năng">

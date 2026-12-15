@@ -91,8 +91,11 @@ export function FastReviewQueuePanel({
   }
 
   async function handleOneClickMerge(fact: FactItem) {
-    const targetId = mergeTargetByFact[fact.id] ?? characters[0]?.id
-    if (!targetId) return
+    const targetId = mergeTargetByFact[fact.id] ?? ''
+    if (!targetId) {
+      setError('Vui lòng chọn nhân vật đích trước khi gộp.')
+      return
+    }
     setLocalBusy(true)
     setError(null)
     try {
@@ -109,7 +112,13 @@ export function FastReviewQueuePanel({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
         return
       }
       if (!focusedFactId || filteredItems.length === 0) return
@@ -258,11 +267,12 @@ export function FastReviewQueuePanel({
                     <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
                       <select
                         aria-label={`Chọn nhân vật gộp cho ${fact.subject}`}
-                        value={mergeTargetByFact[fact.id] ?? characters[0].id}
+                        value={mergeTargetByFact[fact.id] ?? ''}
                         onChange={(e) =>
                           setMergeTargetByFact((prev) => ({ ...prev, [fact.id]: e.target.value }))
                         }
                       >
+                        <option value="">-- Chọn nhân vật đích --</option>
                         {characters.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.primary_name}
@@ -272,7 +282,7 @@ export function FastReviewQueuePanel({
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={busyAction !== null || localBusy}
+                        disabled={busyAction !== null || localBusy || !mergeTargetByFact[fact.id]}
                         onClick={() => void handleOneClickMerge(fact)}
                       >
                         Gộp làm biệt danh
