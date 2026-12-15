@@ -22,14 +22,20 @@ def _hash_token(raw_token: str) -> str:
 def list_agent_tokens(conn: sqlite3.Connection, story_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT id, story_id, agent_name, token_prefix, can_read, can_write, revoked, created_at, last_used_at
+        SELECT id, story_id, agent_name, token_prefix, can_read, can_write, allowed_ops, revoked, created_at, last_used_at
         FROM agent_tokens
         WHERE story_id = ?
         ORDER BY created_at DESC
         """,
         (story_id,),
     ).fetchall()
-    return [dict(r) for r in rows]
+    result: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        raw_ops = str(item.get("allowed_ops") or "")
+        item["allowed_ops"] = [op.strip() for op in raw_ops.split(",") if op.strip()]
+        result.append(item)
+    return result
 
 
 def create_agent_token(
@@ -38,16 +44,19 @@ def create_agent_token(
     agent_name: str,
     can_read: bool = True,
     can_write: bool = False,
+    allowed_ops: list[str] | None = None,
 ) -> dict[str, Any]:
     token_id = _new_id("agtok")
     raw_token = f"ssb_{secrets.token_urlsafe(24)}"
     token_hash = _hash_token(raw_token)
     token_prefix = raw_token[:10]
+    clean_ops = [op.strip() for op in (allowed_ops or []) if op.strip()]
+    ops_csv = ",".join(clean_ops)
     conn.execute(
         """
         INSERT INTO agent_tokens (
-            id, story_id, agent_name, token_hash, token_prefix, can_read, can_write
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            id, story_id, agent_name, token_hash, token_prefix, can_read, can_write, allowed_ops
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             token_id,
@@ -57,6 +66,7 @@ def create_agent_token(
             token_prefix,
             1 if can_read else 0,
             1 if can_write else 0,
+            ops_csv,
         ),
     )
     conn.commit()
@@ -67,6 +77,7 @@ def create_agent_token(
         "token_prefix": token_prefix,
         "can_read": 1 if can_read else 0,
         "can_write": 1 if can_write else 0,
+        "allowed_ops": clean_ops,
         "revoked": 0,
         "raw_token": raw_token,
     }
@@ -134,6 +145,7 @@ def verify_agent_access(
     story_id: str,
     raw_token: str | None,
     required_scope: str,
+    required_op: str | None = None,
 ) -> dict[str, Any]:
     if not raw_token or not raw_token.strip():
         record_agent_audit(
@@ -152,7 +164,7 @@ def verify_agent_access(
     candidate_hash = _hash_token(raw_token.strip())
     rows = conn.execute(
         """
-        SELECT id, story_id, agent_name, token_hash, can_read, can_write, revoked
+        SELECT id, story_id, agent_name, token_hash, can_read, can_write, allowed_ops, revoked
         FROM agent_tokens
         WHERE revoked = 0
         """
@@ -218,6 +230,23 @@ def verify_agent_access(
             "Không có quyền ghi",
         )
         raise PermissionError("Mã truy cập không có quyền ghi.")
+
+    raw_ops = str(matched.get("allowed_ops") or "").strip()
+    if required_op and raw_ops:
+        ops = {op.strip() for op in raw_ops.split(",") if op.strip()}
+        if required_op not in ops:
+            record_agent_audit(
+                conn,
+                story_id,
+                matched["agent_name"],
+                matched["id"],
+                required_scope,
+                required_op,
+                story_id,
+                "denied",
+                f"Không có quyền thao tác {required_op}",
+            )
+            raise PermissionError(f"Mã truy cập không có quyền thao tác '{required_op}'.")
 
     conn.execute(
         "UPDATE agent_tokens SET last_used_at = datetime('now') WHERE id = ?",
@@ -311,6 +340,250 @@ def gateway_write_note(
         f"Ghi manh mối/ghi chú: {title.strip()}",
     )
     return {"id": clue_id, "story_id": story_id, "title": title.strip(), "status": "open"}
+
+
+def gateway_list_chapters(
+    conn: sqlite3.Connection,
+    story_id: str,
+    token_record: dict[str, Any],
+) -> dict[str, Any]:
+    story = conn.execute("SELECT id, title, author FROM stories WHERE id = ?", (story_id,)).fetchone()
+    if not story:
+        raise LookupError("Không tìm thấy truyện.")
+    rows = conn.execute(
+        """
+        SELECT c.id, c.number, c.title, c.status,
+               (SELECT COUNT(*) FROM paragraphs p WHERE p.chapter_id = c.id) AS paragraph_count
+        FROM chapters c
+        WHERE c.story_id = ?
+        ORDER BY c.number ASC
+        """,
+        (story_id,),
+    ).fetchall()
+    chapters = [dict(r) for r in rows]
+    record_agent_audit(
+        conn,
+        story_id,
+        token_record["agent_name"],
+        token_record["id"],
+        "read",
+        "chapters",
+        story_id,
+        "allowed",
+        f"Đọc danh sách {len(chapters)} chương trong kho",
+    )
+    return {"story": dict(story), "chapters": chapters}
+
+
+def gateway_read_chapter(
+    conn: sqlite3.Connection,
+    story_id: str,
+    chapter_id: str,
+    token_record: dict[str, Any],
+) -> dict[str, Any]:
+    chap = conn.execute(
+        "SELECT id, story_id, number, title, status FROM chapters WHERE id = ? AND story_id = ?",
+        (chapter_id, story_id),
+    ).fetchone()
+    if not chap:
+        raise LookupError("Không tìm thấy chương trong truyện được cấp quyền.")
+    paras = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, position, content FROM paragraphs WHERE chapter_id = ? AND story_id = ? ORDER BY position ASC",
+            (chapter_id, story_id),
+        ).fetchall()
+    ]
+    record_agent_audit(
+        conn,
+        story_id,
+        token_record["agent_name"],
+        token_record["id"],
+        "read",
+        "chapter",
+        chapter_id,
+        "allowed",
+        f"Đọc Chương {chap['number']}: {chap['title']} ({len(paras)} đoạn)",
+    )
+    return {**dict(chap), "paragraphs": paras}
+
+
+def gateway_write_facts(
+    conn: sqlite3.Connection,
+    story_id: str,
+    token_record: dict[str, Any],
+    items: list[Any],
+    only_first_5_chapters: bool = False,
+) -> dict[str, Any]:
+    from .repositories import import_facts
+
+    result = import_facts(conn, story_id, items, only_first_5_chapters=only_first_5_chapters)
+    record_agent_audit(
+        conn,
+        story_id,
+        token_record["agent_name"],
+        token_record["id"],
+        "write",
+        "facts",
+        story_id,
+        "allowed",
+        f"Nạp {result.accepted_count} dữ kiện (trùng: {result.skipped_count}, loại: {result.rejected_count})",
+    )
+    return result.model_dump()
+
+
+def gateway_write_clue(
+    conn: sqlite3.Connection,
+    story_id: str,
+    token_record: dict[str, Any],
+    chapter_id: str,
+    paragraph_id: str,
+    content: str,
+    quote_text: str,
+) -> dict[str, Any]:
+    from .repositories import create_clue
+
+    clean_content = content.strip()
+    existing = conn.execute(
+        """
+        SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
+               chapter_id, paragraph_id, paragraph_position, quote_text
+        FROM clues
+        WHERE story_id = ? AND paragraph_id = ? AND LOWER(TRIM(content)) = LOWER(?)
+        LIMIT 1
+        """,
+        (story_id, paragraph_id, clean_content),
+    ).fetchone()
+    if existing is not None:
+        record_agent_audit(
+            conn,
+            story_id,
+            token_record["agent_name"],
+            token_record["id"],
+            "write",
+            "clue",
+            str(existing["id"]),
+            "allowed",
+            f"Bỏ qua trùng manh mối: {clean_content}",
+        )
+        return {"duplicate": True, "clue": dict(existing)}
+
+    created = create_clue(conn, story_id, chapter_id, paragraph_id, clean_content, quote_text)
+    if created is None:
+        raise LookupError("Không tìm thấy chương/đoạn trong truyện này.")
+    record_agent_audit(
+        conn,
+        story_id,
+        token_record["agent_name"],
+        token_record["id"],
+        "write",
+        "clue",
+        created.id,
+        "allowed",
+        f"Ghi manh mối kèm câu gốc: {clean_content}",
+    )
+    return {"duplicate": False, "clue": created.model_dump()}
+
+
+def gateway_write_edge_override(
+    conn: sqlite3.Connection,
+    story_id: str,
+    token_record: dict[str, Any],
+    source_name: str,
+    target_name: str,
+    short_label: str,
+    is_directed: bool,
+    direction_source: str | None,
+    direction_target: str | None,
+) -> dict[str, Any]:
+    from .network import save_network_edge_override
+
+    res = save_network_edge_override(
+        conn,
+        story_id,
+        source_name,
+        target_name,
+        short_label,
+        is_directed,
+        direction_source,
+        direction_target,
+        actor=f"agent:{token_record['agent_name']}",
+    )
+    status = "denied" if res.get("author_locked") else "allowed"
+    summary = (
+        f"Bỏ qua ghi đè nhãn đã chốt tay ({source_name} — {target_name})"
+        if res.get("author_locked")
+        else f"Cập nhật nhãn quan hệ {source_name} — {target_name}: {short_label}"
+    )
+    record_agent_audit(
+        conn,
+        story_id,
+        token_record["agent_name"],
+        token_record["id"],
+        "write",
+        "edge_override",
+        str(res.get("edge_key", "")),
+        status,
+        summary,
+    )
+    return res
+
+
+def gateway_write_knowledge(
+    conn: sqlite3.Connection,
+    story_id: str,
+    token_record: dict[str, Any],
+    character_id: str,
+    knowledge_content: str,
+    chapter_id: str,
+    paragraph_id: str,
+    quote_text: str,
+) -> dict[str, Any]:
+    from .repositories import add_character_knowledge
+
+    clean_content = knowledge_content.strip()
+    existing = conn.execute(
+        """
+        SELECT k.id, k.character_id, k.knowledge_content
+        FROM character_knowledge k
+        JOIN evidences e ON e.id = k.evidence_id
+        WHERE k.story_id = ? AND k.character_id = ? AND e.paragraph_id = ?
+          AND LOWER(TRIM(k.knowledge_content)) = LOWER(?)
+        LIMIT 1
+        """,
+        (story_id, character_id, paragraph_id, clean_content),
+    ).fetchone()
+    if existing is not None:
+        record_agent_audit(
+            conn,
+            story_id,
+            token_record["agent_name"],
+            token_record["id"],
+            "write",
+            "knowledge",
+            str(existing["id"]),
+            "allowed",
+            f"Bỏ qua trùng tri thức nhân vật: {clean_content}",
+        )
+        return {"duplicate": True, "item": dict(existing)}
+
+    created = add_character_knowledge(
+        conn, story_id, character_id, clean_content, chapter_id, paragraph_id, quote_text
+    )
+    if created is None:
+        raise LookupError("Không tìm thấy nhân vật hoặc đoạn văn trong truyện này.")
+    record_agent_audit(
+        conn,
+        story_id,
+        token_record["agent_name"],
+        token_record["id"],
+        "write",
+        "knowledge",
+        created.id,
+        "allowed",
+        f"Ghi tri thức nhân vật kèm câu gốc: {clean_content}",
+    )
+    return {"duplicate": False, "item": created.model_dump()}
 
 
 def _compute_streak(log_dates: list[str], today: date) -> int:

@@ -103,7 +103,13 @@ from app.worldbuilding import (
 )
 from app.gateway_and_goals import (
     create_agent_token,
+    gateway_list_chapters,
+    gateway_read_chapter,
     gateway_read_snapshot,
+    gateway_write_clue,
+    gateway_write_edge_override,
+    gateway_write_facts,
+    gateway_write_knowledge,
     gateway_write_note,
     get_writing_goals,
     list_agent_logs,
@@ -1996,6 +2002,7 @@ def post_create_agent_token(story_id: str, payload: AgentTokenCreateRequest, req
             payload.agent_name,
             can_read=payload.can_read,
             can_write=payload.can_write,
+            allowed_ops=payload.allowed_ops,
         )
     finally:
         conn.close()
@@ -2223,6 +2230,151 @@ def gateway_write_note_route(
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.get("/gateway/stories/{story_id}/chapters")
+def gateway_list_chapters_route(
+    story_id: str,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "read", required_op="read_chapters")
+        return gateway_list_chapters(conn, story_id, token_record)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.get("/gateway/stories/{story_id}/chapters/{chapter_id}")
+def gateway_read_chapter_route(
+    story_id: str,
+    chapter_id: str,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "read", required_op="read_chapters")
+        return gateway_read_chapter(conn, story_id, chapter_id, token_record)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/facts")
+def gateway_write_facts_route(
+    story_id: str,
+    payload: FactImportRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_facts")
+        return gateway_write_facts(
+            conn, story_id, token_record, payload.facts, only_first_5_chapters=payload.only_first_5_chapters
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/clues")
+def gateway_write_clue_route(
+    story_id: str,
+    payload: ClueCreateRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_clues")
+        return gateway_write_clue(
+            conn,
+            story_id,
+            token_record,
+            payload.chapter_id,
+            payload.paragraph_id,
+            payload.content,
+            payload.quote_text,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.put("/gateway/stories/{story_id}/network/edge-override")
+def gateway_write_edge_override_route(
+    story_id: str,
+    payload: NetworkEdgeOverrideRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
+        return gateway_write_edge_override(
+            conn,
+            story_id,
+            token_record,
+            payload.source_name,
+            payload.target_name,
+            payload.short_label,
+            payload.is_directed,
+            payload.direction_source,
+            payload.direction_target,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/characters/{character_id}/knowledge")
+def gateway_write_knowledge_route(
+    story_id: str,
+    character_id: str,
+    payload: KnowledgeCreateRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
+        return gateway_write_knowledge(
+            conn,
+            story_id,
+            token_record,
+            character_id,
+            payload.knowledge_content,
+            payload.chapter_id,
+            payload.paragraph_id,
+            payload.quote_text,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 

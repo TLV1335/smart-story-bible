@@ -1859,6 +1859,7 @@ export interface AgentTokenItem {
   token_prefix: string
   can_read: number
   can_write: number
+  allowed_ops?: string[]
   revoked: number
   created_at: string
   last_used_at: string
@@ -1908,12 +1909,18 @@ export async function createAgentToken(
   agentName: string,
   canRead: boolean,
   canWrite: boolean,
+  allowedOps: string[] = [],
 ): Promise<AgentTokenItem> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<AgentTokenItem>(`/api/stories/${safeStoryId}/agent-tokens`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ agent_name: agentName, can_read: canRead, can_write: canWrite }),
+    body: JSON.stringify({
+      agent_name: agentName,
+      can_read: canRead,
+      can_write: canWrite,
+      allowed_ops: allowedOps,
+    }),
   })
 }
 
