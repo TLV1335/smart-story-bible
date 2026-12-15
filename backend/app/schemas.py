@@ -454,6 +454,8 @@ class NetworkNodeItem(BaseModel):
     neighbors_count: int
     fact_count: int
     is_central: bool
+    x: float | None = None
+    y: float | None = None
 
 
 class NetworkStepItem(BaseModel):
@@ -462,6 +464,25 @@ class NetworkStepItem(BaseModel):
     quote_text: str
     subject_name: str = ""
     object_name: str = ""
+
+
+class NetworkPositionItem(BaseModel):
+    node_name: str
+    x: float
+    y: float
+
+
+class NetworkPositionsUpdateRequest(BaseModel):
+    positions: list[NetworkPositionItem]
+
+
+class NetworkEdgeOverrideRequest(BaseModel):
+    source_name: str
+    target_name: str
+    short_label: str
+    is_directed: bool = False
+    direction_source: str | None = None
+    direction_target: str | None = None
 
 
 class NetworkEdgeItem(BaseModel):

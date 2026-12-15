@@ -202,6 +202,26 @@ CREATE TABLE IF NOT EXISTS paragraph_vectors (
     FOREIGN KEY (paragraph_id) REFERENCES paragraphs(id) ON DELETE CASCADE,
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS network_node_positions (
+    story_id TEXT NOT NULL,
+    node_name TEXT NOT NULL,
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (story_id, node_name),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS network_edge_overrides (
+    story_id TEXT NOT NULL,
+    edge_key TEXT NOT NULL,
+    short_label TEXT NOT NULL DEFAULT '',
+    is_directed INTEGER NOT NULL DEFAULT 0,
+    direction_source TEXT NOT NULL DEFAULT '',
+    direction_target TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (story_id, edge_key),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS import_batches (
     id TEXT PRIMARY KEY,
     story_id TEXT NOT NULL,

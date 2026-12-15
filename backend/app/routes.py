@@ -67,7 +67,11 @@ from app.story_health import (
 )
 from app.system_settings import get_system_settings, move_storage_directory, update_system_settings
 from app.db import get_connection
-from app.network import analyze_character_network
+from app.network import (
+    analyze_character_network,
+    save_network_edge_override,
+    save_network_positions,
+)
 from app.qa import answer_question, get_qa_suggestions
 from app.worldbuilding import (
     apply_genre_template,
@@ -220,6 +224,8 @@ from app.schemas import (
     KnowledgeCreateRequest,
     KnowledgeItem,
     MergeCharacterAliasRequest,
+    NetworkEdgeOverrideRequest,
+    NetworkPositionsUpdateRequest,
     PlotGridResponse,
     QaAnswerResponse,
     QaRequest,
@@ -990,6 +996,50 @@ def get_story_character_network(
         return analyze_character_network(conn, story_id, at_chapter=at_chapter)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/network/positions")
+def put_story_network_positions(
+    story_id: str,
+    payload: NetworkPositionsUpdateRequest,
+    request: Request,
+) -> dict[str, int]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        saved = save_network_positions(
+            conn,
+            story_id,
+            [(p.node_name, p.x, p.y) for p in payload.positions],
+        )
+        return {"saved": saved}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/network/edge-override")
+def put_story_network_edge_override(
+    story_id: str,
+    payload: NetworkEdgeOverrideRequest,
+    request: Request,
+) -> dict[str, object]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return save_network_edge_override(
+            conn,
+            story_id,
+            payload.source_name,
+            payload.target_name,
+            payload.short_label,
+            payload.is_directed,
+            payload.direction_source,
+            payload.direction_target,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 

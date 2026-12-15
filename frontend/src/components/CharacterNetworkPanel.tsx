@@ -1,5 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { fetchCharacterNetwork, type CharacterNetworkResponse, type NetworkEdgeItem } from '../api/stories'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
+import {
+  fetchCharacterNetwork,
+  saveNetworkEdgeOverride,
+  saveNetworkPositions,
+  type CharacterNetworkResponse,
+  type NetworkEdgeItem,
+} from '../api/stories'
 
 interface CharacterNetworkPanelProps {
   storyId: string
@@ -78,19 +93,49 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const [categoryFilter, setCategoryFilter] = useState<RelationCategory>('all')
   const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null)
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null)
+  const [customPositions, setCustomPositions] = useState<Record<string, { x: number; y: number }>>({})
+  const [editingLabel, setEditingLabel] = useState('')
+  const [editingDirected, setEditingDirected] = useState(false)
+  const [editingDirSource, setEditingDirSource] = useState('')
+  const [editingDirTarget, setEditingDirTarget] = useState('')
+  const [savingEdge, setSavingEdge] = useState(false)
+  const [edgeSaveMsg, setEdgeSaveMsg] = useState<string | null>(null)
 
   const [zoomScale, setZoomScale] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLDivElement | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
   const viewRef = useRef({ x: 0, y: 0, scale: 1 })
   const rafRef = useRef<number | null>(null)
   const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null)
+  const nodeDragRef = useRef<{
+    name: string
+    startClientX: number
+    startClientY: number
+    startX: number
+    startY: number
+    lastX: number
+    lastY: number
+    moved: boolean
+  } | null>(null)
+  const suppressNodeClickRef = useRef(false)
 
   const applyTransform = useCallback((v: { x: number; y: number; scale: number }) => {
     const el = canvasRef.current
     if (!el) return
     el.style.transform = `translate3d(${v.x}px, ${v.y}px, 0) scale(${v.scale})`
+  }, [])
+
+  const applyNetworkData = useCallback((res: CharacterNetworkResponse) => {
+    setNetwork(res)
+    const saved: Record<string, { x: number; y: number }> = {}
+    for (const node of res.nodes) {
+      if (typeof node.x === 'number' && typeof node.y === 'number') {
+        saved[node.name] = { x: node.x, y: node.y }
+      }
+    }
+    setCustomPositions(saved)
   }, [])
 
   useEffect(() => {
@@ -103,10 +148,10 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
     setCategoryFilter('all')
     setSearchQuery('')
     void fetchCharacterNetwork(storyId, atChapter)
-      .then((res) => setNetwork(res))
+      .then(applyNetworkData)
       .catch((e) => setError(e instanceof Error ? e.message : 'Không tải được mạng quan hệ.'))
       .finally(() => setLoading(false))
-  }, [storyId, atChapter])
+  }, [storyId, atChapter, applyNetworkData])
 
   const filteredEdges = useMemo(() => {
     if (!network) return []
@@ -149,11 +194,16 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
 
     const ringNodes = centralIdx >= 0 ? visibleNodes.filter((_, i) => i !== centralIdx) : visibleNodes
     if (centralIdx >= 0) {
-      map.set(visibleNodes[centralIdx].name, { x: cx, y: cy })
+      const centralName = visibleNodes[centralIdx].name
+      map.set(centralName, customPositions[centralName] ?? { x: cx, y: cy })
     }
 
     const total = ringNodes.length
     ringNodes.forEach((n, idx) => {
+      if (customPositions[n.name]) {
+        map.set(n.name, customPositions[n.name])
+        return
+      }
       const innerCount = Math.min(8, total)
       const isOuter = idx >= 8
       const ringIdx = isOuter ? idx - 8 : idx
@@ -168,12 +218,21 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
       })
     })
     return map
-  }, [visibleNodes])
+  }, [visibleNodes, customPositions])
 
   const selectedEdge = useMemo(() => {
     if (!selectedEdgeKey) return null
     return filteredEdges.find((e) => getEdgeKey(e) === selectedEdgeKey) ?? null
   }, [filteredEdges, selectedEdgeKey])
+
+  useEffect(() => {
+    if (!selectedEdge) return
+    setEditingLabel(selectedEdge.short_label || selectedEdge.latest_relation || '')
+    setEditingDirected(Boolean(selectedEdge.is_directed))
+    setEditingDirSource(selectedEdge.direction_source || selectedEdge.source_name)
+    setEditingDirTarget(selectedEdge.direction_target || selectedEdge.target_name)
+    setEdgeSaveMsg(null)
+  }, [selectedEdge])
 
   const hasGraph = Boolean(network && filteredEdges.length > 0)
 
@@ -212,6 +271,74 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
       }
     }
   }, [applyTransform, hasGraph])
+
+  function handleNodePointerDown(ev: PointerEvent<SVGGElement>, name: string, pos: { x: number; y: number }) {
+    if (ev.button !== 0) return
+    ev.stopPropagation()
+    ev.currentTarget.setPointerCapture(ev.pointerId)
+    nodeDragRef.current = {
+      name,
+      startClientX: ev.clientX,
+      startClientY: ev.clientY,
+      startX: pos.x,
+      startY: pos.y,
+      lastX: pos.x,
+      lastY: pos.y,
+      moved: false,
+    }
+  }
+
+  function handleNodePointerMove(ev: PointerEvent<SVGGElement>) {
+    const d = nodeDragRef.current
+    if (!d) return
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0 || rect.height <= 0) return
+    if (Math.hypot(ev.clientX - d.startClientX, ev.clientY - d.startClientY) > 3) {
+      d.moved = true
+    }
+    const nextX = Math.max(36, Math.min(684, Math.round((d.startX + ((ev.clientX - d.startClientX) / rect.width) * 720) * 10) / 10))
+    const nextY = Math.max(32, Math.min(448, Math.round((d.startY + ((ev.clientY - d.startClientY) / rect.height) * 480) * 10) / 10))
+    d.lastX = nextX
+    d.lastY = nextY
+    setCustomPositions((prev) => ({ ...prev, [d.name]: { x: nextX, y: nextY } }))
+  }
+
+  function handleNodePointerUp(ev: PointerEvent<SVGGElement>) {
+    const d = nodeDragRef.current
+    if (!d) return
+    nodeDragRef.current = null
+    if (ev.currentTarget.hasPointerCapture(ev.pointerId)) {
+      ev.currentTarget.releasePointerCapture(ev.pointerId)
+    }
+    if (d.moved) {
+      suppressNodeClickRef.current = true
+      void saveNetworkPositions(storyId, [{ node_name: d.name, x: d.lastX, y: d.lastY }]).catch(() => {})
+    }
+  }
+
+  async function handleSaveEdgeOverride(ev: FormEvent) {
+    ev.preventDefault()
+    if (!selectedEdge) return
+    setSavingEdge(true)
+    setEdgeSaveMsg(null)
+    try {
+      await saveNetworkEdgeOverride(storyId, {
+        source_name: selectedEdge.source_name,
+        target_name: selectedEdge.target_name,
+        short_label: editingLabel.trim(),
+        is_directed: editingDirected,
+        direction_source: editingDirected ? editingDirSource : null,
+        direction_target: editingDirected ? editingDirTarget : null,
+      })
+      const refreshed = await fetchCharacterNetwork(storyId, atChapter)
+      applyNetworkData(refreshed)
+      setEdgeSaveMsg('Đã lưu nhãn quan hệ.')
+    } catch (e) {
+      setEdgeSaveMsg(e instanceof Error ? e.message : 'Không lưu được nhãn quan hệ.')
+    } finally {
+      setSavingEdge(false)
+    }
+  }
 
   function handlePointerDown(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return
@@ -385,7 +512,7 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                     className="network-graph-canvas"
                     style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoomScale})` }}
                   >
-                    <svg viewBox="0 0 720 480" className="network-svg" aria-label="Biểu đồ mạng quan hệ nhân vật">
+                    <svg ref={svgRef} viewBox="0 0 720 480" className="network-svg" aria-label="Biểu đồ mạng quan hệ nhân vật">
                       <defs>
                         {(Object.keys(CATEGORY_META) as Exclude<RelationCategory, 'all'>[]).map((cat) => (
                           <marker
@@ -488,11 +615,19 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                           <g
                             key={node.character_id}
                             className={`network-node-group${isSelected ? ' selected' : ''}`}
+                            style={{ cursor: 'grab' }}
                             role="button"
                             tabIndex={0}
                             aria-label={`Nhân vật ${node.name}`}
+                            onPointerDown={(ev) => handleNodePointerDown(ev, node.name, pos)}
+                            onPointerMove={handleNodePointerMove}
+                            onPointerUp={handleNodePointerUp}
                             onClick={(ev) => {
                               ev.stopPropagation()
+                              if (suppressNodeClickRef.current) {
+                                suppressNodeClickRef.current = false
+                                return
+                              }
                               setSelectedNodeName((prev) => (prev === node.name ? null : node.name))
                             }}
                             onKeyDown={(ev) =>
@@ -581,6 +716,54 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                       Nhãn ngắn: <strong>{selectedEdge.short_label || selectedEdge.latest_relation}</strong> ·{' '}
                       {selectedEdge.fact_count} mốc bằng chứng ({selectedEdge.change_count} lần đổi)
                     </p>
+                    <form onSubmit={(ev) => void handleSaveEdgeOverride(ev)} className="network-edge-editor">
+                      <label style={{ display: 'block', marginBottom: 6 }}>
+                        <span className="muted-text" style={{ fontSize: '0.82rem', display: 'block', marginBottom: 4 }}>
+                          Sửa nhãn hiển thị
+                        </span>
+                        <input
+                          type="text"
+                          value={editingLabel}
+                          onChange={(e) => setEditingLabel(e.target.value)}
+                          placeholder="Ví dụ: bạn gái, kẻ thù..."
+                          style={{ width: '100%' }}
+                        />
+                      </label>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                        <button
+                          type="button"
+                          className={!editingDirected ? 'primary-btn' : 'secondary-btn'}
+                          onClick={() => setEditingDirected(false)}
+                        >
+                          Hai chiều (—)
+                        </button>
+                        <button
+                          type="button"
+                          className={editingDirected ? 'primary-btn' : 'secondary-btn'}
+                          onClick={() => setEditingDirected(true)}
+                        >
+                          Một chiều (→)
+                        </button>
+                        {editingDirected && (
+                          <button
+                            type="button"
+                            className="secondary-btn"
+                            onClick={() => {
+                              setEditingDirSource(editingDirTarget)
+                              setEditingDirTarget(editingDirSource)
+                            }}
+                          >
+                            ⇄ Đảo chiều ({editingDirSource} → {editingDirTarget})
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        <button type="submit" className="primary-btn" disabled={savingEdge}>
+                          {savingEdge ? 'Đang lưu...' : 'Lưu nhãn'}
+                        </button>
+                        {edgeSaveMsg && <span className="muted-text">{edgeSaveMsg}</span>}
+                      </div>
+                    </form>
                     <ul className="network-steps-list">
                       {selectedEdge.steps.map((step, idx) => (
                         <li key={idx} className="network-step-item">

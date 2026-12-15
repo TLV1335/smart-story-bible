@@ -22,6 +22,138 @@ CHANGE_METHOD = (
 )
 
 
+RELATION_ROLE_KEYWORDS: tuple[str, ...] = (
+    "nô lệ",
+    "bạn gái",
+    "bạn trai",
+    "chủ nhân",
+    "sư phụ",
+    "đồ đệ",
+    "đồng minh",
+    "bạn đồng hành",
+    "kẻ thù",
+    "đối thủ",
+    "phu thê",
+    "vợ",
+    "chồng",
+    "cha",
+    "mẹ",
+    "con",
+    "huynh đệ",
+    "tỷ muội",
+    "anh em",
+    "người yêu",
+    "thích",
+    "ghét",
+    "nghi ngờ",
+    "bảo vệ",
+    "phản bội",
+)
+
+ACTION_PREFIXES: tuple[str, ...] = (
+    "đặt luật gọi tới ",
+    "đặt luật gọi ",
+    "đặt luật ",
+    "gọi tới ",
+    "trở thành ",
+    "xem như ",
+    "xem là ",
+    "coi như ",
+    "coi là ",
+    "nhận làm ",
+)
+
+
+def _shorten_relation_label(predicate: str, quote_text: str = "") -> str:
+    """Rút gọn nhãn quan hệ, tránh lấy cụm hành động dài làm nhãn đường nối."""
+    raw = predicate.strip()
+    lowered = raw.lower()
+    if any(lowered.startswith(verb) for verb in ("đặt ", "gọi ", "nói ", "bước ", "ra lệnh")):
+        combined = f"{raw} {quote_text}".lower()
+        hits = [kw for kw in RELATION_ROLE_KEYWORDS if kw in combined]
+        if hits:
+            return " / ".join(hits[:2])
+    for prefix in ACTION_PREFIXES:
+        if lowered.startswith(prefix):
+            stripped = raw[len(prefix) :].strip()
+            if stripped and stripped.lower() not in {"tới", "với", "cho", "lên", "xuống"}:
+                return stripped
+    return raw
+
+
+def _canonical_edge_key(a: str, b: str) -> str:
+    first, second = (a, b) if a < b else (b, a)
+    return f"{first}|||{second}"
+
+
+def save_network_positions(
+    conn: sqlite3.Connection,
+    story_id: str,
+    positions: list[tuple[str, float, float]],
+) -> int:
+    if conn.execute("SELECT 1 FROM stories WHERE id = ?", (story_id,)).fetchone() is None:
+        raise ValueError("Không tìm thấy truyện được chọn.")
+    with conn:
+        for node_name, x, y in positions:
+            clean_name = node_name.strip()
+            if not clean_name:
+                continue
+            conn.execute(
+                """
+                INSERT INTO network_node_positions (story_id, node_name, x, y, updated_at)
+                VALUES (?, ?, ?, ?, datetime('now'))
+                ON CONFLICT(story_id, node_name) DO UPDATE SET
+                    x = excluded.x,
+                    y = excluded.y,
+                    updated_at = datetime('now')
+                """,
+                (story_id, clean_name, float(x), float(y)),
+            )
+    return len(positions)
+
+
+def save_network_edge_override(
+    conn: sqlite3.Connection,
+    story_id: str,
+    source_name: str,
+    target_name: str,
+    short_label: str,
+    is_directed: bool,
+    direction_source: str | None,
+    direction_target: str | None,
+) -> dict[str, Any]:
+    if conn.execute("SELECT 1 FROM stories WHERE id = ?", (story_id,)).fetchone() is None:
+        raise ValueError("Không tìm thấy truyện được chọn.")
+    clean_label = short_label.strip()
+    if not clean_label:
+        raise ValueError("Nhãn quan hệ không được để trống.")
+    edge_key = _canonical_edge_key(source_name.strip(), target_name.strip())
+    dir_src = (direction_source or "").strip() if is_directed else ""
+    dir_tgt = (direction_target or "").strip() if is_directed else ""
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO network_edge_overrides (
+                story_id, edge_key, short_label, is_directed, direction_source, direction_target, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(story_id, edge_key) DO UPDATE SET
+                short_label = excluded.short_label,
+                is_directed = excluded.is_directed,
+                direction_source = excluded.direction_source,
+                direction_target = excluded.direction_target,
+                updated_at = datetime('now')
+            """,
+            (story_id, edge_key, clean_label, 1 if is_directed else 0, dir_src, dir_tgt),
+        )
+    return {
+        "edge_key": edge_key,
+        "short_label": clean_label,
+        "is_directed": is_directed,
+        "direction_source": dir_src or None,
+        "direction_target": dir_tgt or None,
+    }
+
+
 def analyze_character_network(
     conn: sqlite3.Connection,
     story_id: str,
@@ -108,6 +240,22 @@ def analyze_character_network(
     if ranked_chars and len(neighbors.get(ranked_chars[0][1], set())) > 0:
         central_name = ranked_chars[0][1]
 
+    pos_rows = conn.execute(
+        "SELECT node_name, x, y FROM network_node_positions WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    saved_positions = {str(r["node_name"]): (float(r["x"]), float(r["y"])) for r in pos_rows}
+
+    override_rows = conn.execute(
+        """
+        SELECT edge_key, short_label, is_directed, direction_source, direction_target
+        FROM network_edge_overrides
+        WHERE story_id = ?
+        """,
+        (story_id,),
+    ).fetchall()
+    saved_overrides = {str(r["edge_key"]): dict(r) for r in override_rows}
+
     nodes = [
         NetworkNodeItem(
             character_id=cid,
@@ -115,6 +263,8 @@ def analyze_character_network(
             neighbors_count=len(neighbors.get(pname, set())),
             fact_count=fact_counts.get(pname, 0),
             is_central=(pname == central_name),
+            x=saved_positions[pname][0] if pname in saved_positions else None,
+            y=saved_positions[pname][1] if pname in saved_positions else None,
         )
         for cid, pname in ranked_chars
     ]
@@ -140,7 +290,7 @@ def analyze_character_network(
         is_directed = False
         direction_source: str | None = None
         direction_target: str | None = None
-        short_label = latest_rel
+        short_label = _shorten_relation_label(latest_rel, steps[-1].quote_text)
         if a_to_b and not b_to_a:
             is_directed = True
             direction_source, direction_target = pair_key[0], pair_key[1]
@@ -148,10 +298,18 @@ def analyze_character_network(
             is_directed = True
             direction_source, direction_target = pair_key[1], pair_key[0]
         elif a_to_b and b_to_a:
-            rel_ab = a_to_b[-1].relation
-            rel_ba = b_to_a[-1].relation
+            rel_ab = _shorten_relation_label(a_to_b[-1].relation, a_to_b[-1].quote_text)
+            rel_ba = _shorten_relation_label(b_to_a[-1].relation, b_to_a[-1].quote_text)
             if rel_ab.lower() != rel_ba.lower():
                 short_label = f"{rel_ab}/{rel_ba}"
+
+        edge_key = _canonical_edge_key(pair_key[0], pair_key[1])
+        if edge_key in saved_overrides:
+            ov = saved_overrides[edge_key]
+            short_label = str(ov["short_label"]) or short_label
+            is_directed = bool(ov["is_directed"])
+            direction_source = (str(ov["direction_source"]) or None) if is_directed else None
+            direction_target = (str(ov["direction_target"]) or None) if is_directed else None
 
         edges.append(
             NetworkEdgeItem(
