@@ -497,6 +497,23 @@ CREATE TABLE IF NOT EXISTS story_summaries (
 
 CREATE INDEX IF NOT EXISTS idx_snapshots_story_char_ch ON character_chapter_snapshots(story_id, character_id, chapter_number);
 CREATE INDEX IF NOT EXISTS idx_summaries_story_scope ON story_summaries(story_id, scope_kind, scope_id, version);
+
+CREATE TABLE IF NOT EXISTS secret_knowledge_states (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    fact_id TEXT NOT NULL,
+    character_name TEXT NOT NULL,
+    knowledge_state TEXT NOT NULL DEFAULT 'unknown_unspecified',
+    since_chapter INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    quote_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, fact_id, character_name),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (fact_id) REFERENCES facts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_secret_know_story_fact ON secret_knowledge_states(story_id, fact_id);
 """
 
 

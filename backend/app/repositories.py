@@ -14,6 +14,7 @@ from app.schemas import (
     CharacterBacklinkItem,
     CharacterChapterHit,
     CharacterDetailResponse,
+    CharacterSecretStateItem,
     CharacterSummary,
     ChapterDetailResponse,
     ChapterEntityMatchItem,
@@ -1294,21 +1295,150 @@ def get_character_detail(
     )
 
 
-def _row_to_clue(row: sqlite3.Row) -> ClueItem:
+HANGING_CLUE_KEYWORDS: tuple[str, ...] = (
+    "bí mật",
+    "giá rẻ",
+    "lời hứa",
+    "hứa",
+    "món nợ",
+    "nợ",
+    "che giấu",
+    "ẩn giấu",
+)
+
+VALID_SECRET_KNOWLEDGE_STATES = frozenset(
+    {"known", "unknown", "suspected", "false_belief", "unknown_unspecified"}
+)
+
+
+def _infer_knowledge_state(note: str) -> str:
+    clean = note.strip().lower()
+    if not clean or "chưa xác định" in clean or "chưa ghi" in clean:
+        return "unknown_unspecified"
+    if "nghi ngờ" in clean or "nghi" in clean:
+        return "suspected"
+    if "hiểu sai" in clean or "nhầm" in clean or "tưởng" in clean:
+        return "false_belief"
+    if "chưa biết" in clean or "không biết" in clean:
+        return "unknown"
+    return "known"
+
+
+def _sync_hanging_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> None:
+    """Tự động đồng bộ manh mối treo thật từ các bí mật/lời hứa/món nợ hoặc khoảng lệch 3 lớp biết."""
+    fact_rows = conn.execute(
+        """
+        SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter,
+               f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
+               e.chapter_id, e.paragraph_id
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        WHERE f.story_id = ? AND f.review_status = 'approved'
+        ORDER BY f.start_chapter ASC, f.created_at ASC
+        """,
+        (story_id,),
+    ).fetchall()
+    if not fact_rows:
+        return
+
+    existing_rows = conn.execute(
+        "SELECT paragraph_id, content FROM clues WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    existing_keys = {
+        (str(r["paragraph_id"] or ""), str(r["content"]).strip().lower())
+        for r in existing_rows
+    }
+    to_insert: list[tuple[str, str, str, str, str, int]] = []
+    for row in fact_rows:
+        r = dict(row)
+        world_truth = str(r.get("world_truth") or "").strip()
+        char_note = str(r.get("character_knowledge_note") or "").strip()
+        reader_note = str(r.get("reader_seen_note") or "").strip()
+        reader_ch = int(r["reader_seen_chapter"]) if r.get("reader_seen_chapter") is not None else None
+        start_ch = int(r["start_chapter"])
+        has_gap = _compute_foreshadowing_gap(world_truth, char_note, reader_note, start_ch, reader_ch)
+        combined = f"{r['subject_name']} {r['predicate']} {r['object_name']} {world_truth}".lower()
+        is_clue_topic = any(kw in combined for kw in HANGING_CLUE_KEYWORDS)
+        if not (has_gap or is_clue_topic):
+            continue
+        content = world_truth or f"{r['subject_name']} {r['predicate']} {r['object_name']}".strip()
+        para_id = str(r["paragraph_id"] or "")
+        key = (para_id, content.lower())
+        if key in existing_keys:
+            continue
+        existing_keys.add(key)
+        to_insert.append(
+            (
+                str(uuid.uuid4()),
+                story_id,
+                str(r["chapter_id"] or ""),
+                para_id,
+                content,
+                start_ch,
+            )
+        )
+    if to_insert:
+        with conn:
+            conn.executemany(
+                """
+                INSERT INTO clues (id, story_id, chapter_id, paragraph_id, content, planted_chapter, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending')
+                """,
+                to_insert,
+            )
+
+
+def _compute_clue_lifecycle(
+    status: str,
+    postpone_reason: str,
+    planted_chapter: int | None,
+    due_chapter: int | None,
+    current_chapter: int,
+    threshold: int,
+) -> str:
+    if status == "resolved":
+        return "resolved"
+    if postpone_reason.strip():
+        return "postponed"
+    if due_chapter is not None and current_chapter > due_chapter:
+        return "overdue"
+    if planted_chapter is not None and (current_chapter - planted_chapter) > threshold:
+        return "overdue"
+    return "pending"
+
+
+def _row_to_clue(
+    row: sqlite3.Row,
+    current_chapter: int = 0,
+    threshold: int = 10,
+) -> ClueItem:
     data: dict[str, Any] = dict(row)
+    postpone_reason = str(data.get("postpone_reason") or "")
+    due_chap = data.get("due_chapter")
+    planted_chap = data["planted_chapter"]
+    lifecycle = _compute_clue_lifecycle(
+        str(data["status"]),
+        postpone_reason,
+        int(planted_chap) if planted_chap is not None else None,
+        int(due_chap) if due_chap is not None else None,
+        current_chapter,
+        threshold,
+    )
     return ClueItem(
         id=data["id"],
         story_id=data["story_id"],
         content=data["content"],
-        planted_chapter=data["planted_chapter"],
+        planted_chapter=planted_chap,
         resolved_chapter=data["resolved_chapter"],
         status=data["status"],
         chapter_id=data["chapter_id"],
         paragraph_id=data["paragraph_id"],
         paragraph_position=data["paragraph_position"],
         quote_text=data["quote_text"],
-        due_chapter=data.get("due_chapter"),
-        postpone_reason=str(data.get("postpone_reason") or ""),
+        due_chapter=due_chap,
+        postpone_reason=postpone_reason,
+        lifecycle_state=lifecycle,
     )
 
 
@@ -1391,6 +1521,13 @@ def _sync_hanging_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> N
 
 def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = None) -> list[ClueItem]:
     _sync_hanging_clues_from_facts(conn, story_id)
+    story_row = conn.execute("SELECT clue_threshold FROM stories WHERE id = ?", (story_id,)).fetchone()
+    threshold = int(story_row["clue_threshold"]) if story_row is not None else 10
+    max_row = conn.execute(
+        "SELECT COALESCE(MAX(number), 0) AS max_chap FROM chapters WHERE story_id = ?",
+        (story_id,),
+    ).fetchone()
+    current_chapter = int(max_row["max_chap"]) if max_row is not None else 0
     if status in ("pending", "resolved"):
         rows = conn.execute(
             """
@@ -1416,7 +1553,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """,
             (story_id,),
         ).fetchall()
-    return [_row_to_clue(row) for row in rows]
+    return [_row_to_clue(row, current_chapter=current_chapter, threshold=threshold) for row in rows]
 
 
 def create_clue(
@@ -1517,6 +1654,7 @@ def resolve_clue(
 
 
 def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenCluesResponse | None:
+    _sync_hanging_clues_from_facts(conn, story_id)
     story_row = conn.execute(
         "SELECT clue_threshold FROM stories WHERE id = ?",
         (story_id,),
@@ -2232,6 +2370,73 @@ def update_fact_inline(
     return _row_to_fact(row)
 
 
+def upsert_secret_character_state(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    character_name: str,
+    knowledge_state: str,
+    since_chapter: int | None = None,
+    note: str = "",
+    quote_text: str = "",
+) -> CharacterSecretStateItem | None:
+    clean_char = character_name.strip()
+    clean_state = knowledge_state.strip().lower()
+    if not clean_char:
+        raise ValueError("Tên nhân vật không được để trống.")
+    if clean_state not in VALID_SECRET_KNOWLEDGE_STATES:
+        raise ValueError("Mức biết phải là known, unknown, suspected, false_belief hoặc unknown_unspecified.")
+
+    fact_row = conn.execute(
+        "SELECT id FROM facts WHERE id = ? AND story_id = ?",
+        (fact_id, story_id),
+    ).fetchone()
+    if fact_row is None:
+        return None
+
+    clean_quote = quote_text.strip()
+    if clean_quote:
+        norm_q = normalize_for_match(clean_quote)
+        para_rows = conn.execute(
+            "SELECT content FROM paragraphs WHERE story_id = ?",
+            (story_id,),
+        ).fetchall()
+        if not any(norm_q in normalize_for_match(str(r["content"])) for r in para_rows):
+            raise ValueError("Câu trích dẫn chứng không tồn tại trong văn bản truyện.")
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO secret_knowledge_states (
+                id, story_id, fact_id, character_name, knowledge_state, since_chapter, note, quote_text, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(story_id, fact_id, character_name) DO UPDATE SET
+                knowledge_state = excluded.knowledge_state,
+                since_chapter = excluded.since_chapter,
+                note = excluded.note,
+                quote_text = excluded.quote_text,
+                updated_at = datetime('now')
+            """,
+            (
+                f"sks-{uuid.uuid4().hex[:10]}",
+                story_id,
+                fact_id,
+                clean_char,
+                clean_state,
+                since_chapter,
+                note.strip(),
+                clean_quote,
+            ),
+        )
+    return CharacterSecretStateItem(
+        character_name=clean_char,
+        knowledge_state=clean_state,
+        since_chapter=since_chapter,
+        note=note.strip(),
+        quote_text=clean_quote,
+    )
+
+
 def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[FactItem]:
     rows = conn.execute(
         """
@@ -2251,7 +2456,48 @@ def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[Fac
         """,
         (story_id, story_id),
     ).fetchall()
-    return [item for item in (_row_to_fact(r) for r in rows) if item.has_foreshadowing_gap]
+    state_rows = conn.execute(
+        """
+        SELECT fact_id, character_name, knowledge_state, since_chapter, note, quote_text
+        FROM secret_knowledge_states
+        WHERE story_id = ?
+        ORDER BY character_name ASC
+        """,
+        (story_id,),
+    ).fetchall()
+    states_by_fact: dict[str, list[CharacterSecretStateItem]] = defaultdict(list)
+    for sr in state_rows:
+        sd = dict(sr)
+        states_by_fact[str(sd["fact_id"])].append(
+            CharacterSecretStateItem(
+                character_name=str(sd["character_name"]),
+                knowledge_state=str(sd["knowledge_state"]),
+                since_chapter=sd["since_chapter"],
+                note=str(sd["note"] or ""),
+                quote_text=str(sd["quote_text"] or ""),
+            )
+        )
+
+    items: list[FactItem] = []
+    for r in rows:
+        item = _row_to_fact(r)
+        if not item.has_foreshadowing_gap:
+            continue
+        char_states = list(states_by_fact.get(item.id, []))
+        if not any(cs.character_name.lower() == item.subject.strip().lower() for cs in char_states):
+            char_states.insert(
+                0,
+                CharacterSecretStateItem(
+                    character_name=item.subject,
+                    knowledge_state=_infer_knowledge_state(item.character_knowledge_note),
+                    since_chapter=item.start_chapter if _infer_knowledge_state(item.character_knowledge_note) == "known" else None,
+                    note=item.character_knowledge_note or "Chưa ghi",
+                    quote_text=item.quote_text,
+                ),
+            )
+        item.character_states = char_states
+        items.append(item)
+    return items
 
 
 def merge_character_alias(

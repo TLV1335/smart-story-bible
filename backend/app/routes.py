@@ -164,6 +164,7 @@ from app.repositories import (
     rollback_import_batch,
     update_fact_inline,
     update_fact_knowledge_layers,
+    upsert_secret_character_state,
     list_clues,
     list_review_queue,
     list_stories,
@@ -183,6 +184,8 @@ from app.schemas import (
     CharacterAliasesUpdateRequest,
     CharacterCreateRequest,
     CharacterDetailResponse,
+    CharacterSecretStateItem,
+    CharacterSecretStateUpsertRequest,
     CharacterListResponse,
     CharacterNetworkResponse,
     CharacterLocationCreateRequest,
@@ -2584,6 +2587,34 @@ def gateway_put_character_snapshot_route(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}/character-knowledge", response_model=CharacterSecretStateItem)
+def put_secret_character_knowledge_route(
+    story_id: str,
+    fact_id: str,
+    payload: CharacterSecretStateUpsertRequest,
+    request: Request,
+) -> CharacterSecretStateItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = upsert_secret_character_state(
+            conn,
+            story_id,
+            fact_id,
+            payload.character_name,
+            payload.knowledge_state,
+            since_chapter=payload.since_chapter,
+            note=payload.note,
+            quote_text=payload.quote_text,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bí mật/dữ kiện trong truyện đang chọn.")
+        return updated
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

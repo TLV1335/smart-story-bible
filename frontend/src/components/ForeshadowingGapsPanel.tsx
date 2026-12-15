@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   fetchForeshadowingGaps,
   updateFactKnowledgeLayers,
+  upsertSecretCharacterKnowledge,
+  type CharacterSecretStateItem,
   type FactItem,
   type ForeshadowingGapResponse,
 } from '../api/stories'
@@ -14,11 +16,18 @@ interface SecretGroup {
   key: string
   primary: FactItem
   chapters: number[]
-  characterRows: Array<{ name: string; status: string; note: string }>
+  characterRows: CharacterSecretStateItem[]
 }
 
 const PAGE_SIZE = 8
 
+const KNOWLEDGE_STATE_LABELS: Record<string, string> = {
+  known: 'Biết',
+  unknown: 'Chưa biết',
+  suspected: 'Nghi ngờ',
+  false_belief: 'Hiểu sai',
+  unknown_unspecified: 'Chưa xác định',
+}
 function stripVietnameseAccents(value: string): string {
   return value
     .normalize('NFD')
@@ -28,16 +37,6 @@ function stripVietnameseAccents(value: string): string {
     .toLowerCase()
 }
 
-function classifyCharacterKnowledge(note: string | null | undefined): string {
-  const clean = (note ?? '').trim().toLowerCase()
-  if (!clean || clean.includes('chưa biết') || clean.includes('không biết') || clean.includes('chưa ghi')) {
-    return 'Chưa biết'
-  }
-  if (clean.includes('hiểu sai') || clean.includes('nhầm') || clean.includes('tưởng')) {
-    return 'Hiểu sai'
-  }
-  return 'Biết'
-}
 
 export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps) {
   const [data, setData] = useState<ForeshadowingGapResponse | null>(null)
@@ -55,6 +54,10 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
   const [charKnows, setCharKnows] = useState('')
   const [readerSees, setReaderSees] = useState('')
   const [readerChapter, setReaderChapter] = useState('')
+  const [charStateName, setCharStateName] = useState('')
+  const [charStateLevel, setCharStateLevel] = useState('unknown_unspecified')
+  const [charStateSince, setCharStateSince] = useState('')
+  const [charStateQuote, setCharStateQuote] = useState('')
   const [saving, setSaving] = useState(false)
 
   const reload = useCallback(async () => {
@@ -96,27 +99,39 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
     for (const item of data.items) {
       const truthText = (item.world_truth || `${item.subject} ${item.relation} ${item.object}`).trim()
       const key = stripVietnameseAccents(truthText).replace(/\s+/g, ' ')
+      const states: CharacterSecretStateItem[] =
+        item.character_states && item.character_states.length > 0
+          ? item.character_states
+          : [
+              {
+                character_name: item.subject,
+                knowledge_state: 'unknown_unspecified',
+                since_chapter: null,
+                note: item.character_knowledge_note || 'Chưa ghi',
+                quote_text: item.quote_text,
+              },
+            ]
       const existing = map.get(key)
-      const status = classifyCharacterKnowledge(item.character_knowledge_note)
-      const charRow = {
-        name: item.subject,
-        status,
-        note: item.character_knowledge_note || 'Chưa ghi',
-      }
       if (!existing) {
         map.set(key, {
           key,
           primary: item,
           chapters: [item.start_chapter],
-          characterRows: [charRow],
+          characterRows: [...states],
         })
       } else {
         if (!existing.chapters.includes(item.start_chapter)) {
           existing.chapters.push(item.start_chapter)
           existing.chapters.sort((a, b) => a - b)
         }
-        if (!existing.characterRows.some((r) => r.name === charRow.name && r.note === charRow.note)) {
-          existing.characterRows.push(charRow)
+        for (const st of states) {
+          if (
+            !existing.characterRows.some(
+              (r) => r.character_name.toLowerCase() === st.character_name.toLowerCase(),
+            )
+          ) {
+            existing.characterRows.push(st)
+          }
         }
       }
     }
@@ -135,7 +150,7 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
     const set = new Set<string>()
     for (const g of groupedSecrets) {
       for (const r of g.characterRows) {
-        if (r.name.trim()) set.add(r.name.trim())
+        if (r.character_name.trim()) set.add(r.character_name.trim())
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'))
@@ -151,7 +166,10 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
       if (chapterFilter !== 'all' && !group.chapters.some((ch) => String(ch) === chapterFilter)) {
         return false
       }
-      if (characterFilter !== 'all' && !group.characterRows.some((r) => r.name.trim() === characterFilter)) {
+      if (
+        characterFilter !== 'all' &&
+        !group.characterRows.some((r) => r.character_name.trim() === characterFilter)
+      ) {
         return false
       }
       if (!q) return true
@@ -164,7 +182,9 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
           item.character_knowledge_note ?? '',
           item.reader_seen_note ?? '',
           item.quote_text ?? '',
-          ...group.characterRows.map((r) => `${r.name} ${r.note}`),
+          ...group.characterRows.map(
+            (r) => `${r.character_name} ${KNOWLEDGE_STATE_LABELS[r.knowledge_state] ?? r.knowledge_state} ${r.note}`,
+          ),
         ].join(' '),
       )
       return haystack.includes(q)
@@ -179,6 +199,10 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
     setCharKnows(item.character_knowledge_note || '')
     setReaderSees(item.reader_seen_note || '')
     setReaderChapter(item.reader_seen_chapter ? String(item.reader_seen_chapter) : '')
+    setCharStateName(item.subject)
+    setCharStateLevel(item.character_states?.[0]?.knowledge_state || 'unknown_unspecified')
+    setCharStateSince(item.character_states?.[0]?.since_chapter ? String(item.character_states[0].since_chapter) : '')
+    setCharStateQuote('')
   }
 
   async function handleSaveLayers(e: FormEvent) {
@@ -194,10 +218,20 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
         reader_seen_note: readerSees,
         reader_seen_chapter: Number.isFinite(parsedChap) ? parsedChap : null,
       })
+      if (charStateName.trim()) {
+        const sinceChap = charStateSince.trim() ? Math.max(1, Math.trunc(Number(charStateSince))) : null
+        await upsertSecretCharacterKnowledge(storyId, editingFact.id, {
+          character_name: charStateName.trim(),
+          knowledge_state: charStateLevel,
+          since_chapter: Number.isFinite(sinceChap) ? sinceChap : null,
+          note: charKnows.trim(),
+          quote_text: charStateQuote.trim(),
+        })
+      }
       setEditingFact(null)
       await reload()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không lưu được ba lớp biết.')
+      setError(err instanceof Error ? err.message : 'Không lưu được thông tin ba lớp biết.')
     } finally {
       setSaving(false)
     }
@@ -207,9 +241,9 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
     <section className="panel-card" aria-label="Ba lớp biết và phục bút đang treo">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
         <div>
-          <h2>Ba lớp biết &amp; Bí mật phục bút ({filteredGroups.length})</h2>
+          <h2>Ba lớp biết &amp; Bí mật 5 mức biết ({filteredGroups.length})</h2>
           <p className="panel-desc">
-            Gộp trùng theo từng bí mật, đối chiếu Độc giả / từng Nhân vật / Sự thật kèm mốc chương và câu gốc.
+            Mỗi bí mật một thẻ; tách rõ Độc giả / từng Nhân vật (Biết · Chưa biết · Nghi ngờ · Hiểu sai · Chưa xác định) / Sự thật kèm mốc chương.
           </p>
         </div>
         <button type="button" className="secondary-btn" onClick={() => void reload()} disabled={loading}>
@@ -278,7 +312,7 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
                         {group.chapters.join(', ')})
                       </strong>
                       <button type="button" className="secondary-btn" onClick={() => startEdit(item)}>
-                        Cập nhật 3 lớp biết
+                        Cập nhật 5 mức biết
                       </button>
                     </div>
                     <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.45rem', fontSize: '0.9rem' }}>
@@ -298,9 +332,13 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
                         </tr>
                         {group.characterRows.map((cr, idx) => (
                           <tr key={`${group.key}-char-${idx}`}>
-                            <td style={{ padding: '0.2rem 0.4rem 0.2rem 0', fontWeight: 600 }}>{cr.name}</td>
+                            <td style={{ padding: '0.2rem 0.4rem 0.2rem 0', fontWeight: 600 }}>{cr.character_name}</td>
                             <td style={{ padding: '0.2rem 0' }}>
-                              <span className="badge-tag">{cr.status}</span> {cr.note}
+                              <span className="badge-tag">
+                                {KNOWLEDGE_STATE_LABELS[cr.knowledge_state] ?? cr.knowledge_state}
+                                {cr.since_chapter ? ` (Ch. ${cr.since_chapter})` : ''}
+                              </span>{' '}
+                              {cr.note}
                             </td>
                           </tr>
                         ))}
@@ -369,7 +407,7 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
               <h3 id="three-layers-modal-title" style={{ margin: 0 }}>
-                Cập nhật 3 lớp biết
+                Cập nhật 3 lớp &amp; 5 mức biết
               </h3>
               <button type="button" className="secondary-btn" onClick={() => setEditingFact(null)}>
                 Đóng
@@ -389,26 +427,53 @@ export function ForeshadowingGapsPanel({ storyId }: ForeshadowingGapsPanelProps)
               />
               <input
                 type="text"
-                placeholder="2. Nhân vật biết gì (vd: Chưa biết / Hiểu sai / Biết từ chương 3)"
-                value={charKnows}
-                onChange={(e) => setCharKnows(e.target.value)}
-              />
-              <input
-                type="text"
-                placeholder="3. Độc giả đã được thấy gì"
+                placeholder="2. Độc giả đã thấy gì"
                 value={readerSees}
                 onChange={(e) => setReaderSees(e.target.value)}
               />
               <input
                 type="number"
                 min={1}
-                placeholder="Mốc chương độc giả được thấy (để trống nếu chưa lộ)"
+                placeholder="Mốc chương độc giả được thấy"
                 value={readerChapter}
                 onChange={(e) => setReaderChapter(e.target.value)}
               />
+              <hr style={{ width: '100%', opacity: 0.25 }} />
+              <input
+                type="text"
+                placeholder="Tên nhân vật cần ghi mức biết"
+                value={charStateName}
+                onChange={(e) => setCharStateName(e.target.value)}
+              />
+              <select value={charStateLevel} onChange={(e) => setCharStateLevel(e.target.value)}>
+                <option value="known">Biết</option>
+                <option value="unknown">Chưa biết</option>
+                <option value="suspected">Nghi ngờ</option>
+                <option value="false_belief">Hiểu sai</option>
+                <option value="unknown_unspecified">Chưa xác định</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                placeholder="Từ chương nào (tùy chọn)"
+                value={charStateSince}
+                onChange={(e) => setCharStateSince(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="Ghi chú nhân vật biết gì"
+                value={charKnows}
+                onChange={(e) => setCharKnows(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="Câu gốc chứng minh trong truyện (tùy chọn)"
+                value={charStateQuote}
+                onChange={(e) => setCharStateQuote(e.target.value)}
+              />
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
                 <button type="submit" className="primary-button" disabled={saving}>
-                  {saving ? 'Đang lưu...' : 'Lưu 3 lớp biết'}
+                  {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
                 </button>
                 <button type="button" className="secondary-btn" onClick={() => setEditingFact(null)}>
                   Hủy

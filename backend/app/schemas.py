@@ -248,6 +248,7 @@ class ClueItem(BaseModel):
     quote_text: str
     due_chapter: int | None = None
     postpone_reason: str = ""
+    lifecycle_state: str = "pending"
 
 
 class ClueDueUpdateRequest(BaseModel):
@@ -312,6 +313,22 @@ class RejectedFactItem(BaseModel):
     reason: str
 
 
+class CharacterSecretStateItem(BaseModel):
+    character_name: str
+    knowledge_state: str = "unknown_unspecified"
+    since_chapter: int | None = None
+    note: str = ""
+    quote_text: str = ""
+
+
+class CharacterSecretStateUpsertRequest(BaseModel):
+    character_name: str
+    knowledge_state: str
+    since_chapter: int | None = None
+    note: str = ""
+    quote_text: str = ""
+
+
 class FactItem(BaseModel):
     id: str
     subject: str
@@ -337,6 +354,7 @@ class FactItem(BaseModel):
     reader_seen_note: str = ""
     reader_seen_chapter: int | None = None
     has_foreshadowing_gap: bool = False
+    character_states: list[CharacterSecretStateItem] = []
 
 
 class FactKnowledgeLayersUpdateRequest(BaseModel):
