@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import html
 import json
+import secrets
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
@@ -15,6 +16,7 @@ from app.auth import (
     SESSION_COOKIE_NAME,
     create_session_token,
     extract_token_from_request,
+    hash_password,
     require_authenticated,
     verify_password,
     verify_session_token,
@@ -65,7 +67,12 @@ from app.story_health import (
     list_quick_notes,
     update_clue_due_chapter,
 )
-from app.system_settings import get_system_settings, move_storage_directory, update_system_settings
+from app.system_settings import (
+    get_system_settings,
+    move_storage_directory,
+    persist_auth_credentials,
+    update_system_settings,
+)
 from app.db import get_connection
 from app.network import (
     analyze_character_network,
@@ -159,6 +166,8 @@ from app.repositories import (
     update_clue_threshold,
 )
 from app.schemas import (
+    ChangePasswordRequest,
+    ChangePasswordResponse,
     CharacterAliasesUpdateRequest,
     CharacterCreateRequest,
     CharacterDetailResponse,
@@ -344,6 +353,45 @@ def auth_logout(request: Request, response: Response) -> AuthStatusResponse:
     config: AuthConfig = request.app.state.auth_config
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     return AuthStatusResponse(auth_enabled=config.enabled, authenticated=not config.enabled, username=None)
+
+
+@router.post("/auth/change-password", response_model=ChangePasswordResponse)
+def auth_change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+) -> ChangePasswordResponse:
+    config: AuthConfig = request.app.state.auth_config
+    new_pw = payload.new_password
+    if len(new_pw) < 8:
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có ít nhất 8 ký tự.")
+    if new_pw != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Mật khẩu mới và phần nhập lại không khớp.")
+    if config.password_hash:
+        if not payload.current_password:
+            raise HTTPException(status_code=400, detail="Vui lòng nhập mật khẩu hiện tại.")
+        if not verify_password(payload.current_password, config.password_hash):
+            raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không đúng.")
+        if verify_password(new_pw, config.password_hash):
+            raise HTTPException(status_code=400, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
+
+    new_hash = hash_password(new_pw)
+    new_secret = secrets.token_urlsafe(32)
+    request.app.state.auth_config = AuthConfig(
+        username=config.username,
+        password_hash=new_hash,
+        secret=new_secret,
+        ttl_seconds=config.ttl_seconds,
+        cookie_secure=config.cookie_secure,
+        auth_required=config.auth_required,
+    )
+    persist_auth_credentials(new_hash, new_secret)
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return ChangePasswordResponse(
+        changed=True,
+        logged_out=request.app.state.auth_config.enabled,
+        message="Đã đổi mật khẩu thành công. Vui lòng đăng nhập lại bằng mật khẩu mới.",
+    )
 
 
 @router.get("/stories", response_model=StoryListResponse)

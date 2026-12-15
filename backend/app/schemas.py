@@ -697,6 +697,18 @@ class AuthStatusResponse(BaseModel):
     username: str | None = None
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = ""
+    new_password: str
+    confirm_password: str
+
+
+class ChangePasswordResponse(BaseModel):
+    changed: bool
+    logged_out: bool
+    message: str
+
+
 class ChapterTreeItem(BaseModel):
     id: str
     number: int
