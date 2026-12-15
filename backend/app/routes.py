@@ -1038,10 +1038,13 @@ def get_story_character_network(
     story_id: str,
     request: Request,
     at_chapter: int | None = Query(default=None, ge=1),
+    include_background: bool = Query(default=False),
 ) -> CharacterNetworkResponse:
     conn = get_connection(request.app.state.db_path)
     try:
-        return analyze_character_network(conn, story_id, at_chapter=at_chapter)
+        return analyze_character_network(
+            conn, story_id, at_chapter=at_chapter, include_background=include_background
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:

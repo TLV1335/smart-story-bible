@@ -91,6 +91,7 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const [searchQuery, setSearchQuery] = useState('')
   const [charFilter, setCharFilter] = useState('all')
   const [categoryFilter, setCategoryFilter] = useState<RelationCategory>('all')
+  const [includeBackground, setIncludeBackground] = useState(false)
   const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null)
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null)
   const [customPositions, setCustomPositions] = useState<Record<string, { x: number; y: number }>>({})
@@ -147,11 +148,11 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
     setCharFilter('all')
     setCategoryFilter('all')
     setSearchQuery('')
-    void fetchCharacterNetwork(storyId, atChapter)
+    void fetchCharacterNetwork(storyId, atChapter, includeBackground)
       .then(applyNetworkData)
       .catch((e) => setError(e instanceof Error ? e.message : 'Không tải được mạng quan hệ.'))
       .finally(() => setLoading(false))
-  }, [storyId, atChapter, applyNetworkData])
+  }, [storyId, atChapter, includeBackground, applyNetworkData])
 
   const filteredEdges = useMemo(() => {
     if (!network) return []
@@ -464,6 +465,14 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                 </option>
               ))}
             </select>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.88rem' }}>
+              <input
+                type="checkbox"
+                checked={includeBackground}
+                onChange={(e) => setIncludeBackground(e.target.checked)}
+              />
+              Hiện nhân vật phụ
+            </label>
             {hasActiveFilters && (
               <button
                 type="button"
