@@ -83,6 +83,18 @@ function shortenSegment(
   }
 }
 
+function readBoundedNumber(key: string, min: number, max: number, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return fallback
+    return Math.max(min, Math.min(max, parsed))
+  } catch {
+    return fallback
+  }
+}
+
 export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPanelProps) {
   const [network, setNetwork] = useState<CharacterNetworkResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -239,26 +251,25 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const hasGraph = Boolean(network && filteredEdges.length > 0)
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('ssb:networkView')
-      if (raw) {
-        const parsed = JSON.parse(raw) as { x?: number; y?: number; scale?: number }
-        const nx = typeof parsed.x === 'number' ? Math.max(-360, Math.min(360, parsed.x)) : 0
-        const ny = typeof parsed.y === 'number' ? Math.max(-260, Math.min(260, parsed.y)) : 0
-        const ns = typeof parsed.scale === 'number' ? Math.max(0.6, Math.min(2.4, parsed.scale)) : 1
-        viewRef.current = { x: nx, y: ny, scale: ns }
-        setPan({ x: nx, y: ny })
-        setZoomScale(ns)
-        applyTransform(viewRef.current)
-      }
-    } catch {
-      // Bỏ qua nếu bộ nhớ cục bộ bị chặn
-    }
+    const nx = readBoundedNumber('ssb:networkViewX', -360, 360, 0)
+    const ny = readBoundedNumber('ssb:networkViewY', -260, 260, 0)
+    const ns = readBoundedNumber('ssb:networkViewScale', 0.6, 2.4, 1)
+    viewRef.current = { x: nx, y: ny, scale: ns }
+    setPan({ x: nx, y: ny })
+    setZoomScale(ns)
+    applyTransform(viewRef.current)
   }, [applyTransform])
 
   useEffect(() => {
+    const safeX = Number.isFinite(pan.x) ? Math.round(Math.max(-360, Math.min(360, pan.x))) : 0
+    const safeY = Number.isFinite(pan.y) ? Math.round(Math.max(-260, Math.min(260, pan.y))) : 0
+    const safeScale = Number.isFinite(zoomScale)
+      ? Math.round(Math.max(0.6, Math.min(2.4, zoomScale)) * 1000) / 1000
+      : 1
     try {
-      localStorage.setItem('ssb:networkView', JSON.stringify({ x: pan.x, y: pan.y, scale: zoomScale }))
+      localStorage.setItem('ssb:networkViewX', String(safeX))
+      localStorage.setItem('ssb:networkViewY', String(safeY))
+      localStorage.setItem('ssb:networkViewScale', String(safeScale))
     } catch {
       // Bỏ qua
     }

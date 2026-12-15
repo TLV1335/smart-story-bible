@@ -91,24 +91,23 @@ const CONTRADICTION_RULE_LABELS: Record<string, string> = {
   realm_regression: 'Cảnh giới tụt bất thường',
 }
 
+const SAFE_STORY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+
 export function App() {
   const [stories, setStories] = useState<StorySummary[]>([])
-  const [selectedStoryId, setSelectedStoryId] = useState<string>(() => {
-    try {
-      return localStorage.getItem('ssb:selectedStoryId') || ''
-    } catch {
-      return ''
-    }
-  })
+  const [selectedStoryId, setSelectedStoryId] = useState<string>('')
 
   useEffect(() => {
-    if (!selectedStoryId) return
+    const verified = stories.find((s) => s.id === selectedStoryId)
+    if (!verified || !SAFE_STORY_ID_RE.test(verified.id)) return
+    const cleanId = verified.id.replaceAll(/[^A-Za-z0-9_-]/g, '')
+    if (!cleanId) return
     try {
-      localStorage.setItem('ssb:selectedStoryId', selectedStoryId)
+      localStorage.setItem('ssb:selectedStoryId', cleanId)
     } catch {
       // Bỏ qua nếu bị chặn
     }
-  }, [selectedStoryId])
+  }, [selectedStoryId, stories])
   const [overview, setOverview] = useState<StoryOverview | null>(null)
   const [chapters, setChapters] = useState<ChapterSummaryItem[]>([])
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -339,7 +338,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
           if (prev && list.some((s) => s.id === prev)) return prev
           try {
             const saved = localStorage.getItem('ssb:selectedStoryId')
-            if (saved && list.some((s) => s.id === saved)) return saved
+            if (saved && SAFE_STORY_ID_RE.test(saved)) {
+              const matched = list.find((s) => s.id === saved)
+              if (matched) return matched.id
+            }
           } catch {
             // Bỏ qua
           }
