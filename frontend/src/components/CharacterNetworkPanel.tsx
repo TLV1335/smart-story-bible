@@ -805,22 +805,46 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                         {edgeSaveMsg && <span className="muted-text">{edgeSaveMsg}</span>}
                       </div>
                     </form>
-                    <ul className="network-steps-list">
-                      {selectedEdge.steps.map((step, idx) => (
-                        <li key={idx} className="network-step-item">
-                          <div className="network-step-meta">
-                            <span className="badge-tag">Chương {step.start_chapter}</span>
-                            <span>
-                              {step.subject_name && step.object_name
-                                ? `${step.subject_name} → ${step.object_name}: `
-                                : ''}
-                              <strong>{step.relation}</strong>
-                            </span>
-                          </div>
-                          <blockquote className="network-step-quote">“{step.quote_text}”</blockquote>
-                        </li>
-                      ))}
-                    </ul>
+                    <div style={{ marginTop: '0.75rem' }}>
+                      <strong>Tầng 2 — Mốc chuyển biến quan trọng</strong>
+                      <ul className="network-steps-list">
+                        {selectedEdge.steps
+                          .filter(
+                            (st, i, arr) =>
+                              i === 0 || st.relation.toLowerCase() !== arr[i - 1].relation.toLowerCase(),
+                          )
+                          .slice(0, 5)
+                          .map((step, idx) => (
+                            <li key={`tier2-${idx}`} className="network-step-item">
+                              <div className="network-step-meta">
+                                <span className="badge-tag">Chương {step.start_chapter}</span>
+                                <strong>{step.relation}</strong>
+                              </div>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                    <details style={{ marginTop: '0.5rem' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Tầng 3 — Toàn bộ dữ kiện &amp; câu gốc ({selectedEdge.steps.length})
+                      </summary>
+                      <ul className="network-steps-list" style={{ marginTop: '0.45rem' }}>
+                        {selectedEdge.steps.map((step, idx) => (
+                          <li key={idx} className="network-step-item">
+                            <div className="network-step-meta">
+                              <span className="badge-tag">Chương {step.start_chapter}</span>
+                              <span>
+                                {step.subject_name && step.object_name
+                                  ? `${step.subject_name} → ${step.object_name}: `
+                                  : ''}
+                                <strong>{step.relation}</strong>
+                              </span>
+                            </div>
+                            <blockquote className="network-step-quote">“{step.quote_text}”</blockquote>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   </>
                 ) : (
                   <div>

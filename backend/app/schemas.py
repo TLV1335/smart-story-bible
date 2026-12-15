@@ -1115,6 +1115,50 @@ class AgentGatewayNoteRequest(BaseModel):
     planted_chapter: int = 1
 
 
+class CharacterSnapshotUpsertRequest(BaseModel):
+    location_name: str = ""
+    activity_summary: str = ""
+    relationship_status: str = ""
+    secret_note: str = ""
+    quote_text: str = ""
+
+
+class CharacterSnapshotItem(BaseModel):
+    character_id: str
+    chapter_number: int
+    location_name: str = ""
+    activity_summary: str = ""
+    relationship_status: str = ""
+    secret_note: str = ""
+    quote_text: str = ""
+    updated_by: str = "author"
+    updated_at: str = ""
+
+
+class VersionedSummaryCreateRequest(BaseModel):
+    scope_kind: str = "chapter"
+    scope_id: str
+    summary_text: str
+    key_points: list[str] = []
+    source_fact_ids: list[str] = []
+    quote_texts: list[str] = []
+    lock_author: bool = True
+
+
+class VersionedSummaryItem(BaseModel):
+    id: str
+    story_id: str
+    scope_kind: str
+    scope_id: str
+    version: int
+    summary_text: str
+    key_points: list[str] = []
+    source_fact_ids: list[str] = []
+    generated_by: str = "author"
+    is_author_locked: bool = False
+    created_at: str = ""
+
+
 class WritingGoalsUpdateRequest(BaseModel):
     daily_word_target: int = 1000
     arc_word_target: int = 30000

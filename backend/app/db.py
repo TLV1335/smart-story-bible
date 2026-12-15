@@ -462,6 +462,41 @@ CREATE INDEX IF NOT EXISTS idx_arcs_story ON story_arcs(story_id, arc_order);
 CREATE INDEX IF NOT EXISTS idx_locations_story ON locations(story_id, level);
 CREATE INDEX IF NOT EXISTS idx_char_locations_story ON character_locations(story_id, character_id, from_chapter);
 CREATE INDEX IF NOT EXISTS idx_vectors_story ON paragraph_vectors(story_id);
+
+CREATE TABLE IF NOT EXISTS character_chapter_snapshots (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    character_id TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL,
+    location_name TEXT NOT NULL DEFAULT '',
+    activity_summary TEXT NOT NULL DEFAULT '',
+    relationship_status TEXT NOT NULL DEFAULT '',
+    secret_note TEXT NOT NULL DEFAULT '',
+    evidence_id TEXT,
+    updated_by TEXT NOT NULL DEFAULT 'author',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, character_id, chapter_number),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES entities(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS story_summaries (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    summary_text TEXT NOT NULL,
+    key_points_json TEXT NOT NULL DEFAULT '[]',
+    source_fact_ids_json TEXT NOT NULL DEFAULT '[]',
+    generated_by TEXT NOT NULL DEFAULT 'author',
+    is_author_locked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_snapshots_story_char_ch ON character_chapter_snapshots(story_id, character_id, chapter_number);
+CREATE INDEX IF NOT EXISTS idx_summaries_story_scope ON story_summaries(story_id, scope_kind, scope_id, version);
 """
 
 
