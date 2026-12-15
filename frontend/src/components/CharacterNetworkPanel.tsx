@@ -238,10 +238,8 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const hasGraph = Boolean(network && filteredEdges.length > 0)
 
   useEffect(() => {
-    if (!storyId) return
-    const safeStorageKey = `ssb:networkView:${storyId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
     try {
-      const raw = localStorage.getItem(safeStorageKey)
+      const raw = localStorage.getItem('ssb:networkView')
       if (raw) {
         const parsed = JSON.parse(raw) as { x?: number; y?: number; scale?: number }
         const nx = typeof parsed.x === 'number' ? Math.max(-360, Math.min(360, parsed.x)) : 0
@@ -255,17 +253,15 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
     } catch {
       // Bỏ qua nếu bộ nhớ cục bộ bị chặn
     }
-  }, [storyId, applyTransform])
+  }, [applyTransform])
 
   useEffect(() => {
-    if (!storyId) return
-    const safeStorageKey = `ssb:networkView:${storyId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
     try {
-      localStorage.setItem(safeStorageKey, JSON.stringify({ x: pan.x, y: pan.y, scale: zoomScale }))
+      localStorage.setItem('ssb:networkView', JSON.stringify({ x: pan.x, y: pan.y, scale: zoomScale }))
     } catch {
       // Bỏ qua
     }
-  }, [storyId, pan, zoomScale])
+  }, [pan, zoomScale])
 
   useEffect(() => {
     const viewport = viewportRef.current
