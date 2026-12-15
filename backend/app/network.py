@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .repositories import is_background_character_name, is_compound_character_name
 from .schemas import (
     CharacterNetworkResponse,
     NetworkEdgeItem,
@@ -65,7 +66,7 @@ ACTION_PREFIXES: tuple[str, ...] = (
 
 
 def _shorten_relation_label(predicate: str, quote_text: str = "") -> str:
-    """Rút gọn nhãn quan hệ, tránh lấy cụm hành động dài làm nhãn đường nối."""
+    """Rút gọn nhãn quan hệ, tránh lấy cụm hành động dài hoặc mệnh đề cắt dở làm nhãn đường nối."""
     raw = predicate.strip()
     lowered = raw.lower()
     if any(lowered.startswith(verb) for verb in ("đặt ", "gọi ", "nói ", "bước ", "ra lệnh")):
@@ -77,7 +78,22 @@ def _shorten_relation_label(predicate: str, quote_text: str = "") -> str:
         if lowered.startswith(prefix):
             stripped = raw[len(prefix) :].strip()
             if stripped and stripped.lower() not in {"tới", "với", "cho", "lên", "xuống"}:
-                return stripped
+                raw = stripped
+                lowered = raw.lower()
+                break
+    if len(raw) > 22 or len(raw.split()) > 4:
+        combined = f"{raw} {quote_text}".lower()
+        hits = [kw for kw in RELATION_ROLE_KEYWORDS if kw in combined]
+        if hits:
+            return " / ".join(hits[:2])
+        for sep in (",", ";", "(", " khi ", " để ", " vì ", " nhưng "):
+            if sep in raw:
+                head = raw.split(sep, 1)[0].strip()
+                if 2 <= len(head) <= 24:
+                    return head
+        words = raw.split()
+        if len(words) > 4:
+            return " ".join(words[:4]) + "…"
     return raw
 
 
@@ -121,6 +137,7 @@ def save_network_edge_override(
     is_directed: bool,
     direction_source: str | None,
     direction_target: str | None,
+    actor: str = "author",
 ) -> dict[str, Any]:
     if conn.execute("SELECT 1 FROM stories WHERE id = ?", (story_id,)).fetchone() is None:
         raise ValueError("Không tìm thấy truyện được chọn.")
@@ -130,20 +147,35 @@ def save_network_edge_override(
     edge_key = _canonical_edge_key(source_name.strip(), target_name.strip())
     dir_src = (direction_source or "").strip() if is_directed else ""
     dir_tgt = (direction_target or "").strip() if is_directed else ""
+    clean_actor = actor.strip() or "author"
+    if clean_actor != "author":
+        existing = conn.execute(
+            "SELECT updated_by, short_label FROM network_edge_overrides WHERE story_id = ? AND edge_key = ?",
+            (story_id, edge_key),
+        ).fetchone()
+        if existing is not None and str(existing["updated_by"]) == "author":
+            return {
+                "edge_key": edge_key,
+                "short_label": str(existing["short_label"]),
+                "saved": False,
+                "author_locked": True,
+                "message": "Nhãn này đã được tác giả sửa tay nên không ghi đè.",
+            }
     with conn:
         conn.execute(
             """
             INSERT INTO network_edge_overrides (
-                story_id, edge_key, short_label, is_directed, direction_source, direction_target, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+                story_id, edge_key, short_label, is_directed, direction_source, direction_target, updated_by, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
             ON CONFLICT(story_id, edge_key) DO UPDATE SET
                 short_label = excluded.short_label,
                 is_directed = excluded.is_directed,
                 direction_source = excluded.direction_source,
                 direction_target = excluded.direction_target,
+                updated_by = excluded.updated_by,
                 updated_at = datetime('now')
             """,
-            (story_id, edge_key, clean_label, 1 if is_directed else 0, dir_src, dir_tgt),
+            (story_id, edge_key, clean_label, 1 if is_directed else 0, dir_src, dir_tgt, clean_actor),
         )
     return {
         "edge_key": edge_key,
@@ -151,6 +183,8 @@ def save_network_edge_override(
         "is_directed": is_directed,
         "direction_source": dir_src or None,
         "direction_target": dir_tgt or None,
+        "saved": True,
+        "author_locked": False,
     }
 
 
@@ -158,22 +192,30 @@ def analyze_character_network(
     conn: sqlite3.Connection,
     story_id: str,
     at_chapter: int | None = None,
+    include_background: bool = False,
 ) -> CharacterNetworkResponse:
     story_row = conn.execute("SELECT id FROM stories WHERE id = ?", (story_id,)).fetchone()
     if story_row is None:
         raise ValueError("Không tìm thấy truyện được chọn.")
 
     char_rows = conn.execute(
-        "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character' ORDER BY primary_name ASC",
+        "SELECT id, primary_name, is_background FROM entities WHERE story_id = ? AND kind = 'character' ORDER BY primary_name ASC",
         (story_id,),
     ).fetchall()
 
     name_to_canonical: dict[str, tuple[str, str]] = {}
     canonical_chars: dict[str, str] = {}
+    bg_by_name: dict[str, bool] = {}
     for row in char_rows:
         cdata: dict[str, Any] = dict(row)
         cid = str(cdata["id"])
         pname = str(cdata["primary_name"])
+        if is_compound_character_name(pname):
+            continue
+        is_bg = bool(cdata.get("is_background")) or is_background_character_name(pname)
+        bg_by_name[pname] = is_bg
+        if is_bg and not include_background:
+            continue
         canonical_chars[cid] = pname
         name_to_canonical[pname.strip().lower()] = (cid, pname)
 
@@ -194,7 +236,7 @@ def analyze_character_network(
         params.extend([at_chapter, at_chapter])
 
     fact_rows = conn.execute(
-        f"SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text "
+        f"SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, COALESCE(f.fact_tier, 'core') AS fact_tier, e.quote_text "
         f"FROM facts f JOIN evidences e ON e.id = f.evidence_id "
         f"WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main'{chapter_clause} "
         f"ORDER BY f.start_chapter ASC, f.created_at ASC",
@@ -207,6 +249,8 @@ def analyze_character_network(
 
     for row in fact_rows:
         fdata: dict[str, Any] = dict(row)
+        if str(fdata.get("fact_tier") or "core") == "detail":
+            continue
         subj_key = str(fdata["subject_name"]).strip().lower()
         obj_key = str(fdata["object_name"]).strip().lower()
         if not obj_key or subj_key not in name_to_canonical or obj_key not in name_to_canonical:
@@ -263,6 +307,7 @@ def analyze_character_network(
             neighbors_count=len(neighbors.get(pname, set())),
             fact_count=fact_counts.get(pname, 0),
             is_central=(pname == central_name),
+            is_background=bg_by_name.get(pname, False),
             x=saved_positions[pname][0] if pname in saved_positions else None,
             y=saved_positions[pname][1] if pname in saved_positions else None,
         )

@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS entities (
     primary_name TEXT NOT NULL,
     faction TEXT NOT NULL DEFAULT '',
     life_status TEXT NOT NULL DEFAULT 'alive',
+    is_background INTEGER NOT NULL DEFAULT 0,
     avatar_url TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -110,6 +111,8 @@ CREATE TABLE IF NOT EXISTS facts (
     scene_context TEXT NOT NULL DEFAULT 'main',
     certainty TEXT NOT NULL DEFAULT 'confirmed',
     review_status TEXT NOT NULL DEFAULT 'approved',
+    fact_tier TEXT NOT NULL DEFAULT 'core',
+    evidence_type TEXT NOT NULL DEFAULT 'narrator',
     review_note TEXT NOT NULL DEFAULT '',
     reviewed_at TEXT NOT NULL DEFAULT '',
     world_truth TEXT NOT NULL DEFAULT '',
@@ -218,6 +221,7 @@ CREATE TABLE IF NOT EXISTS network_edge_overrides (
     is_directed INTEGER NOT NULL DEFAULT 0,
     direction_source TEXT NOT NULL DEFAULT '',
     direction_target TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT 'author',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (story_id, edge_key),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
@@ -273,6 +277,7 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
     token_prefix TEXT NOT NULL,
     can_read INTEGER NOT NULL DEFAULT 1,
     can_write INTEGER NOT NULL DEFAULT 0,
+    allowed_ops TEXT NOT NULL DEFAULT '',
     revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     last_used_at TEXT NOT NULL DEFAULT '',
@@ -457,6 +462,58 @@ CREATE INDEX IF NOT EXISTS idx_arcs_story ON story_arcs(story_id, arc_order);
 CREATE INDEX IF NOT EXISTS idx_locations_story ON locations(story_id, level);
 CREATE INDEX IF NOT EXISTS idx_char_locations_story ON character_locations(story_id, character_id, from_chapter);
 CREATE INDEX IF NOT EXISTS idx_vectors_story ON paragraph_vectors(story_id);
+
+CREATE TABLE IF NOT EXISTS character_chapter_snapshots (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    character_id TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL,
+    location_name TEXT NOT NULL DEFAULT '',
+    activity_summary TEXT NOT NULL DEFAULT '',
+    relationship_status TEXT NOT NULL DEFAULT '',
+    secret_note TEXT NOT NULL DEFAULT '',
+    evidence_id TEXT,
+    updated_by TEXT NOT NULL DEFAULT 'author',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, character_id, chapter_number),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (character_id) REFERENCES entities(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS story_summaries (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    summary_text TEXT NOT NULL,
+    key_points_json TEXT NOT NULL DEFAULT '[]',
+    source_fact_ids_json TEXT NOT NULL DEFAULT '[]',
+    generated_by TEXT NOT NULL DEFAULT 'author',
+    is_author_locked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_snapshots_story_char_ch ON character_chapter_snapshots(story_id, character_id, chapter_number);
+CREATE INDEX IF NOT EXISTS idx_summaries_story_scope ON story_summaries(story_id, scope_kind, scope_id, version);
+
+CREATE TABLE IF NOT EXISTS secret_knowledge_states (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    fact_id TEXT NOT NULL,
+    character_name TEXT NOT NULL,
+    knowledge_state TEXT NOT NULL DEFAULT 'unknown_unspecified',
+    since_chapter INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    quote_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, fact_id, character_name),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (fact_id) REFERENCES facts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_secret_know_story_fact ON secret_knowledge_states(story_id, fact_id);
 """
 
 
@@ -518,6 +575,8 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
     }
     migrations = (
         ("review_status", "ALTER TABLE facts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'"),
+        ("fact_tier", "ALTER TABLE facts ADD COLUMN fact_tier TEXT NOT NULL DEFAULT 'core'"),
+        ("evidence_type", "ALTER TABLE facts ADD COLUMN evidence_type TEXT NOT NULL DEFAULT 'narrator'"),
         ("review_note", "ALTER TABLE facts ADD COLUMN review_note TEXT NOT NULL DEFAULT ''"),
         ("reviewed_at", "ALTER TABLE facts ADD COLUMN reviewed_at TEXT NOT NULL DEFAULT ''"),
         ("world_truth", "ALTER TABLE facts ADD COLUMN world_truth TEXT NOT NULL DEFAULT ''"),
@@ -549,6 +608,7 @@ def _ensure_entity_columns(conn: sqlite3.Connection) -> None:
     migrations = (
         ("faction", "ALTER TABLE entities ADD COLUMN faction TEXT NOT NULL DEFAULT ''"),
         ("life_status", "ALTER TABLE entities ADD COLUMN life_status TEXT NOT NULL DEFAULT 'alive'"),
+        ("is_background", "ALTER TABLE entities ADD COLUMN is_background INTEGER NOT NULL DEFAULT 0"),
         ("avatar_url", "ALTER TABLE entities ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:
@@ -564,6 +624,23 @@ def _ensure_vector_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE paragraph_vectors ADD COLUMN chapter_id TEXT NOT NULL DEFAULT ''")
 
 
+def _ensure_gateway_and_network_columns(conn: sqlite3.Connection) -> None:
+    edge_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(network_edge_overrides)").fetchall()
+    }
+    if "updated_by" not in edge_cols:
+        conn.execute(
+            "ALTER TABLE network_edge_overrides ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'author'"
+        )
+    tok_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(agent_tokens)").fetchall()
+    }
+    if "allowed_ops" not in tok_cols:
+        conn.execute(
+            "ALTER TABLE agent_tokens ADD COLUMN allowed_ops TEXT NOT NULL DEFAULT ''"
+        )
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -574,5 +651,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_fact_columns(conn)
         _ensure_entity_columns(conn)
         _ensure_vector_columns(conn)
+        _ensure_gateway_and_network_columns(conn)
     finally:
         conn.close()

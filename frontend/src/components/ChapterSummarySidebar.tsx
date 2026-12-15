@@ -41,7 +41,11 @@ export function ChapterSummarySidebar({
     }
   }, [storyId, chapter.id])
 
-  const characterLinks = (chapter.entity_links ?? []).filter((e) => e.kind === 'character')
+  const characterLinks = (chapter.entity_links ?? []).filter(
+    (e) => e.kind === 'character' && (e.mention_count ?? 0) > 0,
+  )
+  const presentCharacters = characterLinks.filter((e) => e.is_present !== false)
+  const mentionedCharacters = characterLinks.filter((e) => e.is_present === false)
   const keyParagraphs = chapter.paragraphs.filter((p) => p.has_clue || p.has_fact).slice(0, 5)
   const summaryLines =
     summaryCard && summaryCard.summary_lines.length > 0
@@ -84,21 +88,42 @@ export function ChapterSummarySidebar({
       </div>
 
       <div className="chapter-summary-section">
-        <h3>Nhân vật xuất hiện ({characterLinks.length})</h3>
-        {characterLinks.length === 0 ? (
-          <p className="muted-text">Chưa ghi nhận nhân vật trong chương này.</p>
+        <h3>Nhân vật có mặt ({presentCharacters.length})</h3>
+        {presentCharacters.length === 0 ? (
+          <p className="muted-text">Chưa ghi nhận nhân vật có mặt trực tiếp trong chương này.</p>
         ) : (
           <div className="chapter-summary-pills">
-            {characterLinks.map((ent) => (
+            {presentCharacters.map((ent) => (
               <button
                 key={ent.entity_id}
                 type="button"
                 className="pill chapter-summary-entity-btn"
                 onClick={() => onSelectEntity(ent.entity_id)}
+                title="Bấm để xem dữ kiện và câu gốc"
               >
-                {ent.primary_name}
+                {ent.primary_name} ({ent.mention_count ?? 0})
               </button>
             ))}
+          </div>
+        )}
+        {mentionedCharacters.length > 0 && (
+          <div style={{ marginTop: '0.6rem' }}>
+            <h4 style={{ margin: '0 0 0.35rem', fontSize: '0.88rem' }}>
+              Chỉ nhắc tên ({mentionedCharacters.length})
+            </h4>
+            <div className="chapter-summary-pills">
+              {mentionedCharacters.map((ent) => (
+                <button
+                  key={ent.entity_id}
+                  type="button"
+                  className="pill chapter-summary-entity-btn"
+                  onClick={() => onSelectEntity(ent.entity_id)}
+                  title="Bấm để xem câu gốc nhắc tên"
+                >
+                  {ent.primary_name} ({ent.mention_count ?? 0})
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

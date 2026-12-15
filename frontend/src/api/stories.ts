@@ -67,6 +67,8 @@ export interface ChapterEntityMatchItem {
   primary_name: string
   kind: string
   aliases: string[]
+  mention_count?: number
+  is_present?: boolean
 }
 
 export interface EntityProfileFactItem {
@@ -127,6 +129,8 @@ export interface CharacterSummary {
   total_mentions: number
   first_chapter: number | null
   last_chapter: number | null
+  is_suspect?: boolean
+  suspect_reason?: string | null
 }
 
 export interface CharacterChapterHit {
@@ -159,6 +163,8 @@ export interface FactItem {
   quote_text: string
   evidence_status: string
   review_status: 'pending' | 'approved' | 'rejected' | string
+  fact_tier?: 'core' | 'detail' | string
+  evidence_type?: 'narrator' | 'dialogue' | 'action' | 'ai_inferred' | string
   review_note: string
   reviewed_at: string
   world_truth?: string
@@ -166,6 +172,15 @@ export interface FactItem {
   reader_seen_note?: string
   reader_seen_chapter?: number | null
   has_foreshadowing_gap?: boolean
+  character_states?: CharacterSecretStateItem[]
+}
+
+export interface CharacterSecretStateItem {
+  character_name: string
+  knowledge_state: 'known' | 'unknown' | 'suspected' | 'false_belief' | 'unknown_unspecified' | string
+  since_chapter: number | null
+  note: string
+  quote_text: string
 }
 
 export interface ForeshadowingGapResponse {
@@ -187,6 +202,8 @@ export interface FactImportResponse {
   skipped_count: number
   rejected_count: number
   deferred_count: number
+  replaced_count?: number
+  removed_compound_entities?: number
   accepted: FactItem[]
   rejected: RejectedFactItem[]
 }
@@ -214,6 +231,16 @@ export interface QaCitation {
   quote_text: string
   due_chapter?: number | null
   postpone_reason?: string
+  lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
+}
+
+export interface SourceManifestEntry {
+  source_kind: string
+  source_id: string
+  chapter_number: number
+  paragraph_position: number | null
+  evidence_type: string
+  quote_text: string
 }
 
 export interface QaAnswerResponse {
@@ -222,6 +249,29 @@ export interface QaAnswerResponse {
   found: boolean
   answer: string
   citations: QaCitation[]
+  conclusion?: string
+  evidence_summary?: string[]
+  inferences?: string[]
+  missing_data?: string[]
+  source_manifest?: SourceManifestEntry[]
+  retrieval_mode?: string
+}
+
+export interface ThreadBriefReportItem {
+  scope_kind: string
+  scope_id: string
+  title: string
+  current_state: string
+  recent_changes: string[]
+  hanging_clues: string[]
+  fact_count: number
+}
+
+export async function fetchThreadReports(storyId: string): Promise<{ story_id: string; reports: ThreadBriefReportItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ story_id: string; reports: ThreadBriefReportItem[] }>(
+    `/api/stories/${safeStoryId}/thread-reports`,
+  )
 }
 
 export interface VectorIndexResponse {
@@ -257,6 +307,7 @@ export interface EvidenceRef {
   quote_text: string
   due_chapter?: number | null
   postpone_reason?: string
+  lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
 }
 
 export interface ContradictionAlertItem {
@@ -309,6 +360,7 @@ export interface ClueItem {
   quote_text: string
   due_chapter?: number | null
   postpone_reason?: string
+  lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
 }
 
 export interface ForgottenClueItem extends ClueItem {
@@ -620,11 +672,13 @@ export async function importFactsFile(
   storyId: string,
   file: File,
   onlyFirst5Chapters: boolean,
+  replaceExisting = false,
 ): Promise<FactImportResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const formData = new FormData()
   formData.append('file', file)
   formData.append('only_first_5_chapters', String(onlyFirst5Chapters))
+  formData.append('replace_existing', String(replaceExisting))
   return requestJson<FactImportResponse>(`/api/stories/${safeStoryId}/facts/import-file`, {
     method: 'POST',
     body: formData,
@@ -753,6 +807,7 @@ export interface NetworkNodeItem {
   neighbors_count: number
   fact_count: number
   is_central: boolean
+  is_background?: boolean
   x?: number | null
   y?: number | null
 }
@@ -792,10 +847,15 @@ export interface CharacterNetworkResponse {
 export async function fetchCharacterNetwork(
   storyId: string,
   atChapter?: number | null,
+  includeBackground = false,
 ): Promise<CharacterNetworkResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeChapter = normalizePositiveChapter(atChapter)
-  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
+  const params = new URLSearchParams()
+  if (safeChapter !== null) params.set('at_chapter', String(safeChapter))
+  if (includeBackground) params.set('include_background', 'true')
+  const qs = params.toString()
+  const suffix = qs ? `?${qs}` : ''
   return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network${suffix}`)
 }
 
@@ -1203,6 +1263,8 @@ export interface SystemSettingsResponse {
   session_ttl_hours: number
   dropbox_configured: boolean
   dropbox_connected: boolean
+  omniroute_enabled?: boolean
+  omniroute_configured?: boolean
 }
 
 export interface SystemSettingsUpdatePayload {
@@ -1211,6 +1273,7 @@ export interface SystemSettingsUpdatePayload {
   local_backup_interval_minutes?: number
   default_clue_threshold?: number
   autostart_enabled?: boolean
+  omniroute_enabled?: boolean
 }
 
 export interface StorageMoveResponse {
@@ -1254,6 +1317,29 @@ export async function updateFactKnowledgeLayers(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
+}
+
+export async function upsertSecretCharacterKnowledge(
+  storyId: string,
+  factId: string,
+  payload: {
+    character_name: string
+    knowledge_state: string
+    since_chapter: number | null
+    note: string
+    quote_text: string
+  },
+): Promise<CharacterSecretStateItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<CharacterSecretStateItem>(
+    `/api/stories/${safeStoryId}/facts/${safeFactId}/character-knowledge`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
 }
 
 export async function updateFactInline(
@@ -1851,6 +1937,7 @@ export interface AgentTokenItem {
   token_prefix: string
   can_read: number
   can_write: number
+  allowed_ops?: string[]
   revoked: number
   created_at: string
   last_used_at: string
@@ -1900,12 +1987,18 @@ export async function createAgentToken(
   agentName: string,
   canRead: boolean,
   canWrite: boolean,
+  allowedOps: string[] = [],
 ): Promise<AgentTokenItem> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   return requestJson<AgentTokenItem>(`/api/stories/${safeStoryId}/agent-tokens`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ agent_name: agentName, can_read: canRead, can_write: canWrite }),
+    body: JSON.stringify({
+      agent_name: agentName,
+      can_read: canRead,
+      can_write: canWrite,
+      allowed_ops: allowedOps,
+    }),
   })
 }
 

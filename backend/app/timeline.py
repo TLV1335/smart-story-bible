@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .repositories import _build_name_regex, is_compound_character_name
 from .schemas import (
     ArcMovementItem,
     ArcSummary,
@@ -29,6 +30,218 @@ from .text_processing import normalize_for_match
 
 ALLOWED_LEVELS = {"realm", "country", "region", "place"}
 ALLOWED_LIFE_STATUSES = {"alive", "dead", "missing"}
+
+SCENE_LOCATION_PHRASES: tuple[tuple[str, str], ...] = (
+    ("quán massage", "Quán massage"),
+    ("tiệm massage", "Tiệm massage"),
+    ("căn hộ", "Căn hộ"),
+    ("chung cư", "Chung cư"),
+    ("văn phòng", "Văn phòng"),
+    ("công ty", "Công ty"),
+    ("bệnh viện", "Bệnh viện"),
+    ("quán cà phê", "Quán cà phê"),
+    ("nhà hàng", "Nhà hàng"),
+    ("khách sạn", "Khách sạn"),
+    ("phòng trọ", "Phòng trọ"),
+    ("biệt thự", "Biệt thự"),
+    ("nhà riêng", "Nhà riêng"),
+    ("trụ sở", "Trụ sở"),
+)
+
+LOCATION_PREDICATE_PREFIXES: tuple[str, ...] = (
+    "ở ",
+    "tại ",
+    "đến ",
+    "tới ",
+    "chuyển về",
+    "làm việc tại",
+    "gặp tại",
+    "bước vào",
+    "xuất hiện tại",
+)
+
+MENTION_ONLY_LOCATION_HINTS: tuple[str, ...] = (
+    "nhắc tới",
+    "nhắc đến",
+    "nghe nói",
+    "từng ở",
+    "nghĩ về",
+    "kể về",
+)
+
+
+def _get_or_create_scene_location(
+    conn: sqlite3.Connection,
+    story_id: str,
+    loc_name: str,
+    loc_by_lower: dict[str, str],
+) -> str:
+    clean = loc_name.strip()
+    key = clean.lower()
+    if key in loc_by_lower:
+        return loc_by_lower[key]
+    idx = len(loc_by_lower)
+    map_x = _clamp_coord(20.0 + (idx % 4) * 20.0)
+    map_y = _clamp_coord(25.0 + ((idx // 4) % 3) * 24.0)
+    loc_id = f"loc-{uuid.uuid4().hex[:8]}"
+    conn.execute(
+        """
+        INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color)
+        VALUES (?, ?, ?, 'place', NULL, ?, ?, ?)
+        """,
+        (loc_id, story_id, clean, map_x, map_y, "#38bdf8"),
+    )
+    loc_by_lower[key] = loc_id
+    return loc_id
+
+
+def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) -> None:
+    """Tự nhận diện địa điểm cảnh (vd: quán massage, căn hộ) từ dữ kiện & đoạn văn chương có bằng chứng."""
+    char_rows = conn.execute(
+        "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character'",
+        (story_id,),
+    ).fetchall()
+    if not char_rows:
+        return
+
+    alias_rows = conn.execute(
+        "SELECT entity_id, alias_name FROM entity_aliases WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    aliases_map: dict[str, list[str]] = {}
+    for ar in alias_rows:
+        aliases_map.setdefault(str(ar["entity_id"]), []).append(str(ar["alias_name"]))
+
+    chars: list[tuple[str, str, list[str]]] = []
+    char_by_name_lower: dict[str, str] = {}
+    for cr in char_rows:
+        cid = str(cr["id"])
+        pname = str(cr["primary_name"])
+        if is_compound_character_name(pname):
+            continue
+        als = aliases_map.get(cid, [])
+        chars.append((cid, pname, als))
+        char_by_name_lower[pname.strip().lower()] = cid
+        for a in als:
+            char_by_name_lower[a.strip().lower()] = cid
+
+    if not chars:
+        return
+
+    existing_locs = conn.execute(
+        "SELECT id, name FROM locations WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    loc_by_lower = {str(r["name"]).strip().lower(): str(r["id"]) for r in existing_locs}
+
+    occupied_char_chap = {
+        (str(r["character_id"]), int(r["from_chapter"]))
+        for r in conn.execute(
+            "SELECT character_id, from_chapter FROM character_locations WHERE story_id = ?",
+            (story_id,),
+        ).fetchall()
+    }
+
+    with conn:
+        # 1. Từ dữ kiện đã duyệt có chỉ dẫn địa điểm
+        fact_rows = conn.execute(
+            """
+            SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter,
+                   f.evidence_id, e.quote_text
+            FROM facts f
+            JOIN evidences e ON e.id = f.evidence_id
+            WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main'
+            ORDER BY f.start_chapter ASC
+            """,
+            (story_id,),
+        ).fetchall()
+        for fr in fact_rows:
+            subj = str(fr["subject_name"]).strip().lower()
+            if subj not in char_by_name_lower:
+                continue
+            cid = char_by_name_lower[subj]
+            chap_num = int(fr["start_chapter"])
+            if (cid, chap_num) in occupied_char_chap:
+                continue
+            pred_l = str(fr["predicate"]).strip().lower()
+            obj_raw = str(fr["object_name"]).strip()
+            obj_l = obj_raw.lower()
+            matched_place: str | None = None
+            for phrase, label in SCENE_LOCATION_PHRASES:
+                if phrase in obj_l:
+                    matched_place = label
+                    break
+            if matched_place is None and any(pred_l.startswith(p) or pred_l == p.strip() for p in LOCATION_PREDICATE_PREFIXES):
+                if 2 <= len(obj_raw) <= 60 and obj_l not in char_by_name_lower:
+                    matched_place = obj_raw[0].upper() + obj_raw[1:]
+            if matched_place:
+                loc_id = _get_or_create_scene_location(conn, story_id, matched_place, loc_by_lower)
+                conn.execute(
+                    """
+                    INSERT INTO character_locations (
+                        id, story_id, character_id, location_id, from_chapter, to_chapter,
+                        certainty, review_status, evidence_id
+                    ) VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?)
+                    """,
+                    (f"cl-{uuid.uuid4().hex[:8]}", story_id, cid, loc_id, chap_num, str(fr["evidence_id"])),
+                )
+                occupied_char_chap.add((cid, chap_num))
+
+        # 2. Từ đoạn văn gốc chứa địa điểm cảnh rõ ràng cùng nhân vật có mặt
+        para_rows = conn.execute(
+            """
+            SELECT c.id AS chapter_id, c.number AS chapter_number, p.id AS paragraph_id, p.content
+            FROM paragraphs p
+            JOIN chapters c ON c.id = p.chapter_id
+            WHERE p.story_id = ? AND c.story_id = ?
+            ORDER BY c.number ASC, p.position ASC
+            """,
+            (story_id, story_id),
+        ).fetchall()
+
+        char_patterns = {
+            cid: _build_name_regex([pname, *als])
+            for cid, pname, als in chars
+        }
+        for pr in para_rows:
+            content = str(pr["content"])
+            norm_content = normalize_for_match(content)
+            lowered = norm_content.lower()
+            matched_label: str | None = None
+            for phrase, label in SCENE_LOCATION_PHRASES:
+                match = re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", lowered)
+                if match:
+                    prefix_window = lowered[max(0, match.start() - 28) : match.start()]
+                    if any(hint in prefix_window for hint in MENTION_ONLY_LOCATION_HINTS):
+                        continue
+                    matched_label = label
+                    break
+            if matched_label is None:
+                continue
+            chap_num = int(pr["chapter_number"])
+            for cid, pat in char_patterns.items():
+                if (cid, chap_num) in occupied_char_chap or pat is None:
+                    continue
+                if pat.search(norm_content):
+                    loc_id = _get_or_create_scene_location(conn, story_id, matched_label, loc_by_lower)
+                    ev_id = f"ev-{uuid.uuid4().hex[:8]}"
+                    conn.execute(
+                        """
+                        INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status)
+                        VALUES (?, ?, ?, ?, ?, 'valid')
+                        """,
+                        (ev_id, story_id, str(pr["chapter_id"]), str(pr["paragraph_id"]), content[:260]),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO character_locations (
+                            id, story_id, character_id, location_id, from_chapter, to_chapter,
+                            certainty, review_status, evidence_id
+                        ) VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?)
+                        """,
+                        (f"cl-{uuid.uuid4().hex[:8]}", story_id, cid, loc_id, chap_num, ev_id),
+                    )
+                    occupied_char_chap.add((cid, chap_num))
 
 
 def _clamp_coord(value: float) -> float:
@@ -328,6 +541,7 @@ def get_timeline(
     q: str = "",
 ) -> TimelineResponse:
     _require_story(conn, story_id)
+    _sync_scene_locations_from_story(conn, story_id)
     arcs = list_arcs(conn, story_id)
     locations = list_locations(conn, story_id)
 
@@ -388,6 +602,8 @@ def get_timeline(
         cdata_row: dict[str, Any] = dict(row)
         char_id = str(cdata_row["id"])
         primary_name = str(cdata_row["primary_name"])
+        if is_compound_character_name(primary_name):
+            continue
         char_faction = str(cdata_row["faction"])
         life_status = str(cdata_row["life_status"]) or "alive"
         avatar_url = str(cdata_row["avatar_url"])

@@ -143,3 +143,54 @@ def test_qa_answers_with_citations_and_reports_no_data_for_missing_or_other_stor
     assert d3["found"] is False
     assert d3["citations"] == []
     assert "không có dữ liệu" in d3["answer"].lower()
+
+
+def test_abstract_qa_source_manifest_and_thread_reports(client_with_stories):
+    test_client = client_with_stories
+
+    # Thiết lập nhãn quan hệ có hướng & tuyến truyện để kiểm tra truy hồi trừu tượng
+    assert (
+        test_client.put(
+            "/api/stories/truyen-a/network/edge-override",
+            json={
+                "source_name": "Lâm Phong",
+                "target_name": "Tô Mộc",
+                "short_label": "chủ nhân / đồng minh",
+                "is_directed": True,
+                "direction_source": "Lâm Phong",
+                "direction_target": "Tô Mộc",
+            },
+        ).status_code
+        == 200
+    )
+    th = test_client.post(
+        "/api/stories/truyen-a/threads",
+        json={"name": "Tuyến giao ước", "color": "#2563eb"},
+    )
+    assert th.status_code == 200
+    thread_id = th.json()["id"]
+    assert (
+        test_client.post(
+            f"/api/stories/truyen-a/threads/{thread_id}/entries",
+            json={"chapter_number": 2, "summary": "Lâm Phong nắm thế chủ động trong cuộc gặp"},
+        ).status_code
+        == 200
+    )
+
+    abs_res = test_client.post(
+        "/api/stories/truyen-a/qa",
+        json={"question": "Ai đang nắm quyền trong quan hệ này?"},
+    )
+    assert abs_res.status_code == 200
+    body = abs_res.json()
+    assert body["found"] is True
+    assert body["retrieval_mode"] == "abstract_hybrid"
+    assert body["conclusion"]
+    assert len(body["inferences"]) >= 1
+    assert len(body["source_manifest"]) >= 1
+    assert len(body["evidence_summary"]) >= 1
+
+    rep_res = test_client.get("/api/stories/truyen-a/thread-reports")
+    assert rep_res.status_code == 200
+    reports = rep_res.json()["reports"]
+    assert any(r["scope_kind"] == "thread" and "Tuyến giao ước" in r["title"] for r in reports)

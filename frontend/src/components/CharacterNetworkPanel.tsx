@@ -83,6 +83,18 @@ function shortenSegment(
   }
 }
 
+function readBoundedNumber(key: string, min: number, max: number, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return fallback
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return fallback
+    return Math.max(min, Math.min(max, parsed))
+  } catch {
+    return fallback
+  }
+}
+
 export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPanelProps) {
   const [network, setNetwork] = useState<CharacterNetworkResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -91,6 +103,7 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const [searchQuery, setSearchQuery] = useState('')
   const [charFilter, setCharFilter] = useState('all')
   const [categoryFilter, setCategoryFilter] = useState<RelationCategory>('all')
+  const [includeBackground, setIncludeBackground] = useState(false)
   const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null)
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null)
   const [customPositions, setCustomPositions] = useState<Record<string, { x: number; y: number }>>({})
@@ -100,6 +113,7 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const [editingDirTarget, setEditingDirTarget] = useState('')
   const [savingEdge, setSavingEdge] = useState(false)
   const [edgeSaveMsg, setEdgeSaveMsg] = useState<string | null>(null)
+  const [layoutNotice, setLayoutNotice] = useState<string | null>(null)
 
   const [zoomScale, setZoomScale] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -147,11 +161,11 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
     setCharFilter('all')
     setCategoryFilter('all')
     setSearchQuery('')
-    void fetchCharacterNetwork(storyId, atChapter)
+    void fetchCharacterNetwork(storyId, atChapter, includeBackground)
       .then(applyNetworkData)
       .catch((e) => setError(e instanceof Error ? e.message : 'Không tải được mạng quan hệ.'))
       .finally(() => setLoading(false))
-  }, [storyId, atChapter, applyNetworkData])
+  }, [storyId, atChapter, includeBackground, applyNetworkData])
 
   const filteredEdges = useMemo(() => {
     if (!network) return []
@@ -237,10 +251,36 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const hasGraph = Boolean(network && filteredEdges.length > 0)
 
   useEffect(() => {
+    const nx = readBoundedNumber('ssb:networkViewX', -360, 360, 0)
+    const ny = readBoundedNumber('ssb:networkViewY', -260, 260, 0)
+    const ns = readBoundedNumber('ssb:networkViewScale', 0.6, 2.4, 1)
+    viewRef.current = { x: nx, y: ny, scale: ns }
+    setPan({ x: nx, y: ny })
+    setZoomScale(ns)
+    applyTransform(viewRef.current)
+  }, [applyTransform])
+
+  useEffect(() => {
+    const safeX = Number.isFinite(pan.x) ? Math.round(Math.max(-360, Math.min(360, pan.x))) : 0
+    const safeY = Number.isFinite(pan.y) ? Math.round(Math.max(-260, Math.min(260, pan.y))) : 0
+    const safeScale = Number.isFinite(zoomScale)
+      ? Math.round(Math.max(0.6, Math.min(2.4, zoomScale)) * 1000) / 1000
+      : 1
+    try {
+      localStorage.setItem('ssb:networkViewX', String(safeX))
+      localStorage.setItem('ssb:networkViewY', String(safeY))
+      localStorage.setItem('ssb:networkViewScale', String(safeScale))
+    } catch {
+      // Bỏ qua
+    }
+  }, [pan, zoomScale])
+
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport || !hasGraph) return
     let wheelTimer: number | null = null
     const handleNativeWheel = (e: globalThis.WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       e.stopPropagation()
       const factor = e.deltaMode === 1 ? 16 : 1
@@ -312,7 +352,10 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
     }
     if (d.moved) {
       suppressNodeClickRef.current = true
-      void saveNetworkPositions(storyId, [{ node_name: d.name, x: d.lastX, y: d.lastY }]).catch(() => {})
+      setLayoutNotice('Đang lưu bố cục...')
+      void saveNetworkPositions(storyId, [{ node_name: d.name, x: d.lastX, y: d.lastY }])
+        .then(() => setLayoutNotice('Đã lưu bố cục.'))
+        .catch(() => setLayoutNotice('Không lưu được bố cục.'))
     }
   }
 
@@ -464,6 +507,14 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                 </option>
               ))}
             </select>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.88rem' }}>
+              <input
+                type="checkbox"
+                checked={includeBackground}
+                onChange={(e) => setIncludeBackground(e.target.checked)}
+              />
+              Hiện nhân vật phụ
+            </label>
             {hasActiveFilters && (
               <button
                 type="button"
@@ -659,16 +710,16 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                               {node.name.slice(0, 2).toUpperCase()}
                             </text>
                             <rect
-                              x={pos.x - Math.max(36, node.name.length * 4.2 + 8)}
+                              x={pos.x - Math.max(41, node.name.length * 4.5 + 10)}
                               y={pos.y + radius + 5}
-                              width={Math.max(72, node.name.length * 8.4 + 16)}
-                              height={20}
+                              width={Math.max(82, node.name.length * 9 + 20)}
+                              height={24}
                               rx={6}
                               className="network-node-name-bg"
                             />
                             <text
                               x={pos.x}
-                              y={pos.y + radius + 19}
+                              y={pos.y + radius + 21}
                               textAnchor="middle"
                               className="network-node-name"
                             >
@@ -691,7 +742,8 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                       {CATEGORY_META[cat].label}
                     </span>
                   ))}
-                  <span className="muted-text">Mũi tên = một chiều · Nét đứt = có thay đổi qua các chương</span>
+                  <span className="muted-text">Giữ Ctrl + cuộn để phóng to · Kéo nút để chỉnh bố cục</span>
+                  {layoutNotice && <span className="badge-tag">{layoutNotice}</span>}
                 </div>
               </div>
 
@@ -764,22 +816,46 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                         {edgeSaveMsg && <span className="muted-text">{edgeSaveMsg}</span>}
                       </div>
                     </form>
-                    <ul className="network-steps-list">
-                      {selectedEdge.steps.map((step, idx) => (
-                        <li key={idx} className="network-step-item">
-                          <div className="network-step-meta">
-                            <span className="badge-tag">Chương {step.start_chapter}</span>
-                            <span>
-                              {step.subject_name && step.object_name
-                                ? `${step.subject_name} → ${step.object_name}: `
-                                : ''}
-                              <strong>{step.relation}</strong>
-                            </span>
-                          </div>
-                          <blockquote className="network-step-quote">“{step.quote_text}”</blockquote>
-                        </li>
-                      ))}
-                    </ul>
+                    <div style={{ marginTop: '0.75rem' }}>
+                      <strong>Tầng 2 — Mốc chuyển biến quan trọng</strong>
+                      <ul className="network-steps-list">
+                        {selectedEdge.steps
+                          .filter(
+                            (st, i, arr) =>
+                              i === 0 || st.relation.toLowerCase() !== arr[i - 1].relation.toLowerCase(),
+                          )
+                          .slice(0, 5)
+                          .map((step, idx) => (
+                            <li key={`tier2-${idx}`} className="network-step-item">
+                              <div className="network-step-meta">
+                                <span className="badge-tag">Chương {step.start_chapter}</span>
+                                <strong>{step.relation}</strong>
+                              </div>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                    <details style={{ marginTop: '0.5rem' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Tầng 3 — Toàn bộ dữ kiện &amp; câu gốc ({selectedEdge.steps.length})
+                      </summary>
+                      <ul className="network-steps-list" style={{ marginTop: '0.45rem' }}>
+                        {selectedEdge.steps.map((step, idx) => (
+                          <li key={idx} className="network-step-item">
+                            <div className="network-step-meta">
+                              <span className="badge-tag">Chương {step.start_chapter}</span>
+                              <span>
+                                {step.subject_name && step.object_name
+                                  ? `${step.subject_name} → ${step.object_name}: `
+                                  : ''}
+                                <strong>{step.relation}</strong>
+                              </span>
+                            </div>
+                            <blockquote className="network-step-quote">“{step.quote_text}”</blockquote>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   </>
                 ) : (
                   <div>

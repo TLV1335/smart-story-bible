@@ -103,6 +103,8 @@ class ChapterEntityMatchItem(BaseModel):
     primary_name: str
     kind: str
     aliases: list[str] = []
+    mention_count: int = 0
+    is_present: bool = False
 
 
 class EntityProfileFactItem(BaseModel):
@@ -172,6 +174,9 @@ class CharacterSummary(BaseModel):
     total_mentions: int
     first_chapter: int | None
     last_chapter: int | None
+    is_background: bool = False
+    is_suspect: bool = False
+    suspect_reason: str | None = None
 
 
 class CharacterListResponse(BaseModel):
@@ -243,6 +248,7 @@ class ClueItem(BaseModel):
     quote_text: str
     due_chapter: int | None = None
     postpone_reason: str = ""
+    lifecycle_state: str = "pending"
 
 
 class ClueDueUpdateRequest(BaseModel):
@@ -285,6 +291,8 @@ class FactImportItem(BaseModel):
     end_chapter: int | None = None
     scene_context: str = "main"
     certainty: str = "confirmed"
+    fact_tier: str = "auto"
+    evidence_type: str = "narrator"
     world_truth: str = ""
     character_knowledge_note: str = ""
     reader_seen_note: str = ""
@@ -295,6 +303,7 @@ class FactImportItem(BaseModel):
 class FactImportRequest(BaseModel):
     facts: list[FactImportItem]
     only_first_5_chapters: bool = False
+    replace_existing: bool = False
 
 
 class RejectedFactItem(BaseModel):
@@ -302,6 +311,22 @@ class RejectedFactItem(BaseModel):
     subject: str
     relation: str
     reason: str
+
+
+class CharacterSecretStateItem(BaseModel):
+    character_name: str
+    knowledge_state: str = "unknown_unspecified"
+    since_chapter: int | None = None
+    note: str = ""
+    quote_text: str = ""
+
+
+class CharacterSecretStateUpsertRequest(BaseModel):
+    character_name: str
+    knowledge_state: str
+    since_chapter: int | None = None
+    note: str = ""
+    quote_text: str = ""
 
 
 class FactItem(BaseModel):
@@ -320,6 +345,8 @@ class FactItem(BaseModel):
     quote_text: str
     evidence_status: str
     review_status: str = "approved"
+    fact_tier: str = "core"
+    evidence_type: str = "narrator"
     review_note: str = ""
     reviewed_at: str = ""
     world_truth: str = ""
@@ -327,6 +354,7 @@ class FactItem(BaseModel):
     reader_seen_note: str = ""
     reader_seen_chapter: int | None = None
     has_foreshadowing_gap: bool = False
+    character_states: list[CharacterSecretStateItem] = []
 
 
 class FactKnowledgeLayersUpdateRequest(BaseModel):
@@ -396,6 +424,31 @@ class QaCitation(BaseModel):
     paragraph_id: str | None
     paragraph_position: int | None
     quote_text: str
+    evidence_type: str = "narrator"
+
+
+class SourceManifestEntry(BaseModel):
+    source_kind: str
+    source_id: str
+    chapter_number: int
+    paragraph_position: int | None = None
+    evidence_type: str = "narrator"
+    quote_text: str = ""
+
+
+class ThreadBriefReportItem(BaseModel):
+    scope_kind: str
+    scope_id: str
+    title: str
+    current_state: str
+    recent_changes: list[str] = []
+    hanging_clues: list[str] = []
+    fact_count: int = 0
+
+
+class StoryThreadReportsResponse(BaseModel):
+    story_id: str
+    reports: list[ThreadBriefReportItem]
 
 
 class EvidenceRef(BaseModel):
@@ -413,6 +466,12 @@ class QaAnswerResponse(BaseModel):
     found: bool
     answer: str
     citations: list[QaCitation]
+    conclusion: str = ""
+    evidence_summary: list[str] = []
+    inferences: list[str] = []
+    missing_data: list[str] = []
+    source_manifest: list[SourceManifestEntry] = []
+    retrieval_mode: str = "specific"
 
 
 class QaSuggestionsResponse(BaseModel):
@@ -444,6 +503,8 @@ class FactImportResponse(BaseModel):
     skipped_count: int
     rejected_count: int
     deferred_count: int
+    replaced_count: int = 0
+    removed_compound_entities: int = 0
     accepted: list[FactItem]
     rejected: list[RejectedFactItem]
 
@@ -454,6 +515,7 @@ class NetworkNodeItem(BaseModel):
     neighbors_count: int
     fact_count: int
     is_central: bool
+    is_background: bool = False
     x: float | None = None
     y: float | None = None
 
@@ -801,6 +863,8 @@ class SystemSettingsResponse(BaseModel):
     session_ttl_hours: int
     dropbox_configured: bool
     dropbox_connected: bool
+    omniroute_enabled: bool = False
+    omniroute_configured: bool = False
 
 
 class SystemSettingsUpdateRequest(BaseModel):
@@ -809,6 +873,7 @@ class SystemSettingsUpdateRequest(BaseModel):
     local_backup_interval_minutes: int | None = None
     default_clue_threshold: int | None = None
     autostart_enabled: bool | None = None
+    omniroute_enabled: bool | None = None
 
 
 class StorageMoveRequest(BaseModel):
@@ -1093,12 +1158,57 @@ class AgentTokenCreateRequest(BaseModel):
     agent_name: str
     can_read: bool = True
     can_write: bool = False
+    allowed_ops: list[str] = []
 
 
 class AgentGatewayNoteRequest(BaseModel):
     title: str
     note_text: str
     planted_chapter: int = 1
+
+
+class CharacterSnapshotUpsertRequest(BaseModel):
+    location_name: str = ""
+    activity_summary: str = ""
+    relationship_status: str = ""
+    secret_note: str = ""
+    quote_text: str = ""
+
+
+class CharacterSnapshotItem(BaseModel):
+    character_id: str
+    chapter_number: int
+    location_name: str = ""
+    activity_summary: str = ""
+    relationship_status: str = ""
+    secret_note: str = ""
+    quote_text: str = ""
+    updated_by: str = "author"
+    updated_at: str = ""
+
+
+class VersionedSummaryCreateRequest(BaseModel):
+    scope_kind: str = "chapter"
+    scope_id: str
+    summary_text: str
+    key_points: list[str] = []
+    source_fact_ids: list[str] = []
+    quote_texts: list[str] = []
+    lock_author: bool = True
+
+
+class VersionedSummaryItem(BaseModel):
+    id: str
+    story_id: str
+    scope_kind: str
+    scope_id: str
+    version: int
+    summary_text: str
+    key_points: list[str] = []
+    source_fact_ids: list[str] = []
+    generated_by: str = "author"
+    is_author_locked: bool = False
+    created_at: str = ""
 
 
 class WritingGoalsUpdateRequest(BaseModel):

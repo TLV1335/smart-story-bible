@@ -28,6 +28,7 @@ import {
   indexStoryVectors,
   previewChapters,
   resolveClue,
+  updateClueDueChapter,
   resumeChapterQueue,
   retryChapter,
   reviewFact,
@@ -90,9 +91,23 @@ const CONTRADICTION_RULE_LABELS: Record<string, string> = {
   realm_regression: 'Cảnh giới tụt bất thường',
 }
 
+const SAFE_STORY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+
 export function App() {
   const [stories, setStories] = useState<StorySummary[]>([])
   const [selectedStoryId, setSelectedStoryId] = useState<string>('')
+
+  useEffect(() => {
+    const verified = stories.find((s) => s.id === selectedStoryId)
+    if (!verified || !SAFE_STORY_ID_RE.test(verified.id)) return
+    const cleanId = verified.id.replaceAll(/[^A-Za-z0-9_-]/g, '')
+    if (!cleanId) return
+    try {
+      localStorage.setItem('ssb:selectedStoryId', cleanId)
+    } catch {
+      // Bỏ qua nếu bị chặn
+    }
+  }, [selectedStoryId, stories])
   const [overview, setOverview] = useState<StoryOverview | null>(null)
   const [chapters, setChapters] = useState<ChapterSummaryItem[]>([])
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -115,7 +130,8 @@ export function App() {
   const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
   const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
-  const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
+  const [clueFilter, setClueFilter] = useState<'pending' | 'overdue' | 'postponed' | 'resolved'>('pending')
+  const [dueInputs, setDueInputs] = useState<Record<string, string>>({})
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
   const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
   const [thresholdInput, setThresholdInput] = useState('10')
@@ -128,6 +144,7 @@ export function App() {
   const [knowledgeQuoteInput, setKnowledgeQuoteInput] = useState('')
   const [factsFile, setFactsFile] = useState<File | null>(null)
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
+  const [replaceExistingFacts, setReplaceExistingFacts] = useState(false)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
@@ -140,6 +157,8 @@ export function App() {
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
+  const [loadingChapter, setLoadingChapter] = useState(false)
+  const [retryAction, setRetryAction] = useState<(() => void) | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 type WorkspaceTab = 'overview' | 'characters' | 'clues' | 'search' | 'timeline' | 'worldbuilding' | 'settings'
@@ -285,10 +304,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setForgottenClues(forgottenData)
       setThresholdInput(String(forgottenData.threshold))
       setContradictions(alertList)
+      setRetryAction(null)
+      try {
+        const lastCid = localStorage.getItem(`ssb:lastChapter:${storyId}`)
+        if (lastCid && chapList.some((c) => c.id === lastCid)) {
+          void fetchChapterDetail(storyId, lastCid)
+            .then((detail) => setActiveChapter((prev) => prev ?? detail))
+            .catch(() => {})
+        }
+      } catch {
+        // Bỏ qua nếu bộ nhớ cục bộ bị chặn
+      }
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Không tải được số liệu của truyện đang chọn.',
       )
+      setRetryAction(() => () => void loadStoryDetails(storyId))
     } finally {
       setLoadingOverview(false)
     }
@@ -297,16 +328,30 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   const loadAllStories = useCallback(async () => {
     setLoadingStories(true)
     setErrorMessage(null)
+    setRetryAction(null)
     try {
       const list = await fetchStories()
       setServerOffline(false)
       setStories(list)
       if (list.length > 0) {
-        setSelectedStoryId((prev) => prev || list[0].id)
+        setSelectedStoryId((prev) => {
+          if (prev && list.some((s) => s.id === prev)) return prev
+          try {
+            const saved = localStorage.getItem('ssb:selectedStoryId')
+            if (saved && SAFE_STORY_ID_RE.test(saved)) {
+              const matched = list.find((s) => s.id === saved)
+              if (matched) return matched.id
+            }
+          } catch {
+            // Bỏ qua
+          }
+          return list[0].id
+        })
       }
     } catch {
       setServerOffline(true)
       setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
+      setRetryAction(() => () => void loadAllStories())
     } finally {
       setLoadingStories(false)
     }
@@ -404,6 +449,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
   async function handleImport() {
     if (!selectedStoryId || selectedFiles.length === 0) return
+    const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
+    if (!window.confirm(`Xác nhận nhập ${selectedFiles.length} tệp chương vào truyện "${storyTitle}"?`)) {
+      return
+    }
     setBusyAction('import')
     setErrorMessage(null)
     try {
@@ -468,8 +517,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     openFullscreen = false,
   ) {
     if (!selectedStoryId) return
-    setBusyAction(`open-${chapterId}`)
+    setLoadingChapter(true)
     setErrorMessage(null)
+    setRetryAction(null)
     try {
       const detail = await fetchChapterDetail(selectedStoryId, chapterId)
       if (paragraphId || activeTab === 'timeline' || activeTab === 'worldbuilding' || activeTab === 'settings') {
@@ -494,8 +544,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
+      setRetryAction(() => () => void handleOpenChapter(chapterId, paragraphId, openFullscreen))
     } finally {
-      setBusyAction(null)
+      setLoadingChapter(false)
     }
   }
 
@@ -610,6 +661,20 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
+  async function handleUpdateClueLifecycle(clueId: string, dueChapter: number | null, postponeReason: string) {
+    if (!selectedStoryId) return
+    setBusyAction(`due-${clueId}`)
+    setErrorMessage(null)
+    try {
+      await updateClueDueChapter(selectedStoryId, clueId, dueChapter, postponeReason)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được vòng đời manh mối.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   async function handleSaveClueThreshold(event: FormEvent) {
     event.preventDefault()
     if (!selectedStoryId) return
@@ -633,10 +698,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
   async function handleImportFacts() {
     if (!selectedStoryId || !factsFile) return
+    const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
+    const confirmMsg = replaceExistingFacts
+      ? `Xác nhận thay thế toàn bộ dữ kiện cũ của truyện "${storyTitle}" bằng tệp "${factsFile.name}"?`
+      : `Xác nhận nạp dữ kiện từ tệp "${factsFile.name}" vào truyện "${storyTitle}"?`
+    if (!window.confirm(confirmMsg)) {
+      return
+    }
     setBusyAction('import-facts')
     setErrorMessage(null)
     try {
-      const result = await importFactsFile(selectedStoryId, factsFile, onlyFirst5Chapters)
+      const result = await importFactsFile(
+        selectedStoryId,
+        factsFile,
+        onlyFirst5Chapters,
+        replaceExistingFacts,
+      )
       setFactsImportResult(result)
       await loadStoryDetails(selectedStoryId)
       if (activeCharacter) {
@@ -896,8 +973,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
       <main className="main-content">
         {errorMessage && (
-          <div className="status-banner status-error" role="alert">
-            {errorMessage}
+          <div className="status-banner status-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span>{errorMessage}</span>
+            {retryAction && (
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => {
+                  const fn = retryAction
+                  setErrorMessage(null)
+                  setRetryAction(null)
+                  fn()
+                }}
+              >
+                Thử lại
+              </button>
+            )}
           </div>
         )}
 
@@ -1022,7 +1113,11 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             <section aria-live="polite" className="story-workspace">
             <div className="section-header">
               <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
-              {loadingOverview && <span className="loading-note">Đang cập nhật số liệu...</span>}
+              {(loadingOverview || loadingChapter) && (
+                <span className="loading-note">
+                  {loadingChapter ? 'Đang tải nội dung chương...' : 'Đang cập nhật số liệu...'}
+                </span>
+              )}
             </div>
 
             <div className="workspace-tabs" role="tablist" aria-label="Chuyển trang chức năng">
@@ -1184,8 +1279,50 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               {qaAnswer && (
                 <div className="report-box">
                   <p>
-                    <strong>Trả lời:</strong> {qaAnswer.answer}
+                    <strong>Kết luận:</strong> {qaAnswer.conclusion || qaAnswer.answer}
                   </p>
+                  {qaAnswer.evidence_summary && qaAnswer.evidence_summary.length > 0 && (
+                    <div style={{ marginBottom: '0.5rem' }}>
+                      <strong>Căn cứ đối chiếu:</strong>
+                      <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.2rem' }}>
+                        {qaAnswer.evidence_summary.map((ev, i) => (
+                          <li key={`ev-${i}`}>{ev}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {qaAnswer.inferences && qaAnswer.inferences.length > 0 && (
+                    <div style={{ marginBottom: '0.5rem' }}>
+                      <strong>Suy luận tổng hợp (tách riêng với sự thật):</strong>
+                      <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.2rem' }}>
+                        {qaAnswer.inferences.map((inf, i) => (
+                          <li key={`inf-${i}`}>{inf}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {qaAnswer.missing_data && qaAnswer.missing_data.length > 0 && (
+                    <p className="muted-text" style={{ margin: '0.25rem 0 0.5rem' }}>
+                      <strong>Thiếu dữ kiện:</strong> {qaAnswer.missing_data.join(' · ')}
+                    </p>
+                  )}
+                  {qaAnswer.source_manifest && qaAnswer.source_manifest.length > 0 && (
+                    <details style={{ marginBottom: '0.6rem' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Manifest nguồn nội bộ ({qaAnswer.source_manifest.length} nguồn)
+                      </summary>
+                      <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.2rem', fontSize: '0.88rem' }}>
+                        {qaAnswer.source_manifest.map((src, idx) => (
+                          <li key={`mf-${src.source_id}-${idx}`}>
+                            [{src.source_kind} · Ch.{src.chapter_number}
+                            {src.paragraph_position ? `, đoạn ${src.paragraph_position}` : ''} · {src.evidence_type}] “
+                            {src.quote_text.slice(0, 90)}
+                            {src.quote_text.length > 90 ? '…' : ''}”
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {qaAnswer.citations.length > 0 && (
                     <ul className="search-results-list">
                       {qaAnswer.citations.map((cit, idx) => (
@@ -1615,8 +1752,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
-                  {clueFilter === 'pending' ? 'Manh mối chưa trả' : 'Manh mối đã trả'} (
-                  {clues.filter((c) => c.status === clueFilter).length})
+                  {clueFilter === 'pending'
+                    ? 'Manh mối đang treo'
+                    : clueFilter === 'overdue'
+                      ? 'Manh mối quá hạn'
+                      : clueFilter === 'postponed'
+                        ? 'Manh mối tạm gác lại'
+                        : 'Manh mối đã trả'}{' '}
+                  ({clues.filter((c) => (c.lifecycle_state ?? c.status) === clueFilter).length})
                 </h2>
                 <div className="button-group">
                   <button
@@ -1624,28 +1767,38 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     className={clueFilter === 'pending' ? 'primary-button' : 'secondary-button'}
                     onClick={() => setClueFilter('pending')}
                   >
-                    Đang chờ ({clues.filter((c) => c.status === 'pending').length})
+                    Treo ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'pending').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={clueFilter === 'overdue' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('overdue')}
+                  >
+                    Quá hạn ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'overdue').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={clueFilter === 'postponed' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('postponed')}
+                  >
+                    Gác lại ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'postponed').length})
                   </button>
                   <button
                     type="button"
                     className={clueFilter === 'resolved' ? 'primary-button' : 'secondary-button'}
                     onClick={() => setClueFilter('resolved')}
                   >
-                    Đã trả ({clues.filter((c) => c.status === 'resolved').length})
+                    Đã trả ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'resolved').length})
                   </button>
                 </div>
               </div>
 
-              {clues.filter((c) => c.status === clueFilter).length === 0 ? (
-                <p className="panel-desc">
-                  {clueFilter === 'pending'
-                    ? 'Không có manh mối nào đang chờ. Bạn có thể mở một chương gốc và bấm "Đánh dấu manh mối" ở từng đoạn.'
-                    : 'Chưa có manh mối nào được đánh dấu đã trả.'}
-                </p>
+              {clues.filter((c) => (c.lifecycle_state ?? c.status) === clueFilter).length === 0 ? (
+                <p className="panel-desc">Không có manh mối nào trong trạng thái này.</p>
               ) : (
                 <ul className="chapter-list">
                   {clues
-                    .filter((c) => c.status === clueFilter)
+                    .filter((c) => (c.lifecycle_state ?? c.status) === clueFilter)
                     .map((clue) => (
                       <li key={clue.id} className="chapter-row">
                         <div className="chapter-meta">
@@ -1656,6 +1809,12 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               : 'Gieo thủ công'}
                             {clue.paragraph_position !== null
                               ? `, đoạn ${clue.paragraph_position}`
+                              : ''}
+                            {clue.due_chapter !== null && clue.due_chapter !== undefined
+                              ? ` · Dự kiến trả Ch. ${clue.due_chapter}`
+                              : ''}
+                            {clue.postpone_reason
+                              ? ` · Gác lại: ${clue.postpone_reason}`
                               : ''}
                             {clue.resolved_chapter !== null
                               ? ` · Đã trả ở chương ${clue.resolved_chapter}`
@@ -1702,6 +1861,47 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               >
                                 Đánh dấu đã trả
                               </button>
+                              <input
+                                type="number"
+                                min={1}
+                                className="chapter-num-input"
+                                placeholder="Hạn ch."
+                                aria-label="Chương dự kiến trả"
+                                value={dueInputs[clue.id] ?? (clue.due_chapter ? String(clue.due_chapter) : '')}
+                                onChange={(e) =>
+                                  setDueInputs((prev) => ({ ...prev, [clue.id]: e.target.value }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => {
+                                  const rawDue = dueInputs[clue.id] ?? ''
+                                  const numDue = rawDue.trim() ? Math.max(1, Math.trunc(Number(rawDue))) : null
+                                  void handleUpdateClueLifecycle(
+                                    clue.id,
+                                    Number.isFinite(numDue) ? numDue : null,
+                                    clue.postpone_reason ?? '',
+                                  )
+                                }}
+                              >
+                                Đặt hạn
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() =>
+                                  void handleUpdateClueLifecycle(
+                                    clue.id,
+                                    clue.due_chapter ?? null,
+                                    clue.postpone_reason ? '' : 'Tạm gác lại',
+                                  )
+                                }
+                              >
+                                {clue.postpone_reason ? 'Mở lại treo' : 'Gác lại'}
+                              </button>
                             </>
                           )}
                         </div>
@@ -1746,32 +1946,73 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               {characters.length === 0 ? (
                 <p className="panel-desc">Chưa khai nhân vật nào cho truyện này.</p>
               ) : (
-                <ul className="chapter-list">
-                  {characters.map((char) => (
-                    <li key={char.id} className="chapter-row">
-                      <div className="chapter-meta">
-                        <strong>{char.primary_name}</strong>
-                        <span className="chapter-sub">
-                          {char.aliases.length > 0
-                            ? `Tên gọi khác: ${char.aliases.join(', ')} · `
-                            : ''}
-                          Được nhắc {char.total_mentions} lần
-                          {char.first_chapter !== null && char.last_chapter !== null
-                            ? ` · Chương ${char.first_chapter} → ${char.last_chapter}`
-                            : ''}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={busyAction !== null}
-                        onClick={() => handleOpenCharacter(char.id)}
-                      >
-                        Trang nhân vật
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="chapter-list">
+                    {characters
+                      .filter((char) => !char.is_suspect)
+                      .map((char) => (
+                        <li key={char.id} className="chapter-row">
+                          <div className="chapter-meta">
+                            <strong>{char.primary_name}</strong>
+                            <span className="chapter-sub">
+                              {char.aliases.length > 0
+                                ? `Tên gọi khác: ${char.aliases.join(', ')} · `
+                                : ''}
+                              <button
+                                type="button"
+                                className="inline-entity-link"
+                                onClick={() => handleOpenCharacter(char.id)}
+                                title="Bấm để xem các chương và câu gốc nhắc tới"
+                              >
+                                Được nhắc {char.total_mentions} lần
+                              </button>
+                              {char.first_chapter !== null && char.last_chapter !== null
+                                ? ` · Chương ${char.first_chapter} → ${char.last_chapter}`
+                                : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => handleOpenCharacter(char.id)}
+                          >
+                            Trang nhân vật
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                  {characters.some((char) => char.is_suspect) && (
+                    <details style={{ marginTop: '0.85rem' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Hàng chờ nhân vật nghi ngờ / 0 lần nhắc (
+                        {characters.filter((char) => char.is_suspect).length})
+                      </summary>
+                      <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                        {characters
+                          .filter((char) => char.is_suspect)
+                          .map((char) => (
+                            <li key={char.id} className="chapter-row">
+                              <div className="chapter-meta">
+                                <strong>{char.primary_name}</strong>
+                                <span className="chapter-sub">
+                                  {char.suspect_reason || 'Nghi ngờ'} · Được nhắc {char.total_mentions} lần
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleOpenCharacter(char.id)}
+                              >
+                                Xem chi tiết
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
               )}
             </section>
 
@@ -2221,6 +2462,15 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                   Chỉ nạp 5 chương đầu để duyệt chất lượng
                 </label>
 
+                <label className="story-picker-label">
+                  <input
+                    type="checkbox"
+                    checked={replaceExistingFacts}
+                    onChange={(e) => setReplaceExistingFacts(e.target.checked)}
+                  />{' '}
+                  Nạp thay thế bộ dữ kiện cũ &amp; dọn nhân vật cụm ghép
+                </label>
+
                 <button
                   type="button"
                   className="primary-button"
@@ -2241,6 +2491,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     chứng
                     {factsImportResult.deferred_count > 0 &&
                       `, tạm hoãn ${factsImportResult.deferred_count} dữ kiện từ chương 6 trở đi để duyệt sau`}
+                    {factsImportResult.replaced_count ? `, đã thay ${factsImportResult.replaced_count} dữ kiện cũ` : ''}
+                    {factsImportResult.removed_compound_entities
+                      ? `, đã dọn ${factsImportResult.removed_compound_entities} nhân vật cụm ghép`
+                      : ''}
                     .
                   </p>
                   {factsImportResult.rejected.length > 0 && (

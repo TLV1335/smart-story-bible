@@ -151,3 +151,44 @@ def test_create_clue_rejects_mismatched_quote_or_cross_story_paragraph(client_wi
         },
     )
     assert cross_story.status_code == 404
+
+
+def test_secret_fact_surfaces_as_hanging_clue_and_supports_postpone(client_with_stories):
+    test_client = client_with_stories
+    imp = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "giữ bí mật",
+                    "object": "bí mật lý do giá rẻ",
+                    "start_chapter": 1,
+                    "scene_context": "main",
+                    "certainty": "confirmed",
+                    "world_truth": "Bí mật lý do giá rẻ của hợp đồng",
+                    "character_knowledge_note": "Chưa biết",
+                    "reader_seen_note": "Độc giả thấy ở chương 1",
+                    "reader_seen_chapter": 1,
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 1,
+                        "quote_text": "Lâm Phong nhặt được chiếc chìa khóa đồng dưới bậc thềm.",
+                    },
+                }
+            ]
+        },
+    )
+    assert imp.status_code == 200
+
+    clues = test_client.get("/api/stories/truyen-a/clues").json()["clues"]
+    secret_clue = next((c for c in clues if "giá rẻ" in c["content"].lower()), None)
+    assert secret_clue is not None
+    assert secret_clue["status"] == "pending"
+
+    postponed = test_client.put(
+        f"/api/stories/truyen-a/clues/{secret_clue['id']}/due",
+        json={"due_chapter": None, "postpone_reason": "Tạm gác lại"},
+    )
+    assert postponed.status_code == 200
+    assert postponed.json()["postpone_reason"] == "Tạm gác lại"

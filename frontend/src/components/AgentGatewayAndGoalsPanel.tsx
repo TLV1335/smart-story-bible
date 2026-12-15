@@ -23,6 +23,7 @@ export function AgentGatewayAndGoalsPanel({ storyId }: Readonly<AgentGatewayAndG
   const [agentName, setAgentName] = useState('')
   const [canRead, setCanRead] = useState(true)
   const [canWrite, setCanWrite] = useState(false)
+  const [allowedOps, setAllowedOps] = useState<string[]>(['read_chapters', 'write_facts', 'write_clues', 'write_profiles'])
   const [newlyIssuedToken, setNewlyIssuedToken] = useState('')
 
   // #90 Writing Goals state
@@ -165,7 +166,13 @@ export function AgentGatewayAndGoalsPanel({ storyId }: Readonly<AgentGatewayAndG
             className="primary-btn"
             onClick={async () => {
               if (!agentName.trim()) return
-              const created = await createAgentToken(storyId, agentName.trim(), canRead, canWrite)
+              const created = await createAgentToken(
+                storyId,
+                agentName.trim(),
+                canRead,
+                canWrite,
+                allowedOps,
+              )
               setNewlyIssuedToken(created.raw_token ?? '')
               setAgentName('')
               setStatusMessage(`Đã cấp mã truy cập riêng cho "${created.agent_name}".`)
@@ -174,6 +181,28 @@ export function AgentGatewayAndGoalsPanel({ storyId }: Readonly<AgentGatewayAndG
           >
             Cấp mã Agent
           </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', fontSize: '0.9rem' }}>
+          {[
+            { id: 'read_chapters', label: 'Đọc chương/đoạn' },
+            { id: 'write_facts', label: 'Ghi dữ kiện' },
+            { id: 'write_clues', label: 'Ghi manh mối' },
+            { id: 'write_profiles', label: 'Ghi hồ sơ & tri thức' },
+          ].map((op) => (
+            <label key={op.id} style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
+              <input
+                type="checkbox"
+                checked={allowedOps.includes(op.id)}
+                onChange={(e) =>
+                  setAllowedOps((prev) =>
+                    e.target.checked ? [...prev, op.id] : prev.filter((item) => item !== op.id),
+                  )
+                }
+              />
+              {op.label}
+            </label>
+          ))}
         </div>
 
         {newlyIssuedToken && (

@@ -182,3 +182,104 @@ def test_three_knowledge_layers_and_foreshadowing_gaps(client_with_story):
     assert upd.status_code == 200
     assert upd.json()["has_foreshadowing_gap"] is False
     assert test_client.get("/api/stories/truyen-a/foreshadowing-gaps").json()["total_gaps"] == 0
+
+
+def test_five_level_secret_knowledge_states_and_clue_lifecycle(client_with_story):
+    test_client = client_with_story
+    imp = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "giữ bí mật",
+                    "object": "bí mật lý do giá rẻ",
+                    "start_chapter": 1,
+                    "scene_context": "main",
+                    "certainty": "confirmed",
+                    "world_truth": "Bí mật lý do giá rẻ bất thường",
+                    "character_knowledge_note": "Chưa biết",
+                    "reader_seen_note": "Độc giả thấy ở chương 1",
+                    "reader_seen_chapter": 1,
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 1,
+                        "quote_text": "Lâm Phong đọc mật thư và biết kho báu ở núi Bắc.",
+                    },
+                }
+            ]
+        },
+    )
+    assert imp.status_code == 200
+    fact_id = imp.json()["accepted"][0]["id"]
+
+    # Gán 5 mức biết cho từng nhân vật (kèm kiểm chứng câu gốc khi có)
+    bad_quote = test_client.put(
+        f"/api/stories/truyen-a/facts/{fact_id}/character-knowledge",
+        json={
+            "character_name": "Tô Mộc",
+            "knowledge_state": "suspected",
+            "since_chapter": 1,
+            "note": "Bắt đầu nghi ngờ",
+            "quote_text": "Câu bịa không tồn tại",
+        },
+    )
+    assert bad_quote.status_code == 400
+
+    for cname, state, ch in [
+        ("Lâm Phong", "unknown", None),
+        ("Tô Mộc", "suspected", 1),
+        ("Chủ quán", "false_belief", 1),
+        ("Người lạ", "unknown_unspecified", None),
+    ]:
+        res = test_client.put(
+            f"/api/stories/truyen-a/facts/{fact_id}/character-knowledge",
+            json={
+                "character_name": cname,
+                "knowledge_state": state,
+                "since_chapter": ch,
+                "note": f"Trạng thái {state}",
+                "quote_text": "Lâm Phong đọc mật thư",
+            },
+        )
+        assert res.status_code == 200
+
+    gaps = test_client.get("/api/stories/truyen-a/foreshadowing-gaps").json()["items"]
+    states_map = {s["character_name"]: s["knowledge_state"] for s in gaps[0]["character_states"]}
+    assert states_map["Lâm Phong"] == "unknown"
+    assert states_map["Tô Mộc"] == "suspected"
+    assert states_map["Chủ quán"] == "false_belief"
+    assert states_map["Người lạ"] == "unknown_unspecified"
+
+    # Manh mối bí mật giá rẻ tự hiện ở trạng thái pending (Treo) -> đặt hạn quá khứ -> overdue -> gác lại -> postponed
+    clues = test_client.get("/api/stories/truyen-a/clues").json()["clues"]
+    cheap_clue = next((c for c in clues if "giá rẻ" in c["content"].lower()), None)
+    assert cheap_clue is not None
+    assert cheap_clue["lifecycle_state"] in ("pending", "overdue")
+
+    # Chương mới nhất trong truyen-a là >= 2 -> due_chapter=1 là Quá hạn nếu hiện tại >= 2
+    test_client.post(
+        "/api/stories/truyen-a/chapters/import",
+        files={
+            "files": (
+                "ch2.txt",
+                "Chương 2: Tiếp nối\n\nLâm Phong tiếp tục điều tra.".encode("utf-8"),
+                "text/plain",
+            )
+        },
+    )
+    due_res = test_client.put(
+        f"/api/stories/truyen-a/clues/{cheap_clue['id']}/due",
+        json={"due_chapter": 1, "postpone_reason": ""},
+    )
+    assert due_res.status_code == 200
+    clues_after_due = test_client.get("/api/stories/truyen-a/clues").json()["clues"]
+    assert next(c for c in clues_after_due if c["id"] == cheap_clue["id"])["lifecycle_state"] == "overdue"
+
+    postpone_res = test_client.put(
+        f"/api/stories/truyen-a/clues/{cheap_clue['id']}/due",
+        json={"due_chapter": 1, "postpone_reason": "Để dành sang hồi sau"},
+    )
+    assert postpone_res.status_code == 200
+    clues_after_postpone = test_client.get("/api/stories/truyen-a/clues").json()["clues"]
+    assert next(c for c in clues_after_postpone if c["id"] == cheap_clue["id"])["lifecycle_state"] == "postponed"

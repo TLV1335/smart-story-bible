@@ -64,6 +64,7 @@ from app.story_health import (
     get_chapter_summary_card,
     get_plot_grid,
     get_story_health_dashboard,
+    get_thread_brief_reports,
     list_quick_notes,
     update_clue_due_chapter,
 )
@@ -74,6 +75,12 @@ from app.system_settings import (
     update_system_settings,
 )
 from app.db import get_connection
+from app.living_profiles import (
+    list_character_snapshots,
+    list_versioned_summaries,
+    save_versioned_summary,
+    upsert_character_snapshot,
+)
 from app.network import (
     analyze_character_network,
     save_network_edge_override,
@@ -103,7 +110,13 @@ from app.worldbuilding import (
 )
 from app.gateway_and_goals import (
     create_agent_token,
+    gateway_list_chapters,
+    gateway_read_chapter,
     gateway_read_snapshot,
+    gateway_write_clue,
+    gateway_write_edge_override,
+    gateway_write_facts,
+    gateway_write_knowledge,
     gateway_write_note,
     get_writing_goals,
     list_agent_logs,
@@ -152,6 +165,7 @@ from app.repositories import (
     rollback_import_batch,
     update_fact_inline,
     update_fact_knowledge_layers,
+    upsert_secret_character_state,
     list_clues,
     list_review_queue,
     list_stories,
@@ -171,12 +185,16 @@ from app.schemas import (
     CharacterAliasesUpdateRequest,
     CharacterCreateRequest,
     CharacterDetailResponse,
+    CharacterSecretStateItem,
+    CharacterSecretStateUpsertRequest,
     CharacterListResponse,
     CharacterNetworkResponse,
     CharacterLocationCreateRequest,
     CharacterLocationEntry,
     CharacterLocationReviewRequest,
     CharacterProfileUpdateRequest,
+    CharacterSnapshotItem,
+    CharacterSnapshotUpsertRequest,
     CharacterSummary,
     LocationCreateRequest,
     LocationItem,
@@ -243,12 +261,15 @@ from app.schemas import (
     QuickNoteItem,
     RippleImpactResponse,
     RuleBenchmarkResponse,
+    VersionedSummaryCreateRequest,
+    VersionedSummaryItem,
     SearchResponse,
     SemanticSearchResponse,
     StoryHealthDashboardResponse,
     StoryCreateRequest,
     StoryListResponse,
     StoryOverview,
+    StoryThreadReportsResponse,
     StorySummary,
     StorageMoveRequest,
     StorageMoveResponse,
@@ -888,7 +909,13 @@ def import_story_facts(
     try:
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
-        return import_facts(conn, story_id, payload.facts, payload.only_first_5_chapters)
+        return import_facts(
+            conn,
+            story_id,
+            payload.facts,
+            payload.only_first_5_chapters,
+            payload.replace_existing,
+        )
     finally:
         conn.close()
 
@@ -899,6 +926,7 @@ async def import_story_facts_file(
     request: Request,
     file: UploadFile = File(...),
     only_first_5_chapters: bool = Form(default=False),
+    replace_existing: bool = Form(default=False),
 ) -> FactImportResponse:
     raw = await file.read()
     try:
@@ -916,6 +944,7 @@ async def import_story_facts_file(
             story_id,
             payload.facts,
             only_first_5_chapters or payload.only_first_5_chapters,
+            replace_existing or payload.replace_existing,
         )
     finally:
         conn.close()
@@ -1038,10 +1067,13 @@ def get_story_character_network(
     story_id: str,
     request: Request,
     at_chapter: int | None = Query(default=None, ge=1),
+    include_background: bool = Query(default=False),
 ) -> CharacterNetworkResponse:
     conn = get_connection(request.app.state.db_path)
     try:
-        return analyze_character_network(conn, story_id, at_chapter=at_chapter)
+        return analyze_character_network(
+            conn, story_id, at_chapter=at_chapter, include_background=include_background
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
@@ -1140,6 +1172,7 @@ def save_system_settings(payload: SystemSettingsUpdateRequest, request: Request)
             local_backup_interval_minutes=payload.local_backup_interval_minutes,
             default_clue_threshold=payload.default_clue_threshold,
             autostart_enabled=payload.autostart_enabled,
+            omniroute_enabled=payload.omniroute_enabled,
         )
         return SystemSettingsResponse(**updated)
     except ValueError as exc:
@@ -1576,6 +1609,17 @@ def read_story_health_dashboard(story_id: str, request: Request) -> StoryHealthD
         conn.close()
 
 
+@router.get("/stories/{story_id}/thread-reports", response_model=StoryThreadReportsResponse)
+def get_story_thread_reports_route(story_id: str, request: Request) -> StoryThreadReportsResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return get_thread_brief_reports(conn, story_id)
+    finally:
+        conn.close()
+
+
 @router.post("/stories/{story_id}/timeline-events", response_model=StoryTimelineEventItem)
 def post_story_timeline_event(
     story_id: str,
@@ -1988,6 +2032,7 @@ def post_create_agent_token(story_id: str, payload: AgentTokenCreateRequest, req
             payload.agent_name,
             can_read=payload.can_read,
             can_write=payload.can_write,
+            allowed_ops=payload.allowed_ops,
         )
     finally:
         conn.close()
@@ -2219,6 +2264,151 @@ def gateway_write_note_route(
         conn.close()
 
 
+@public_router.get("/gateway/stories/{story_id}/chapters")
+def gateway_list_chapters_route(
+    story_id: str,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "read", required_op="read_chapters")
+        return gateway_list_chapters(conn, story_id, token_record)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.get("/gateway/stories/{story_id}/chapters/{chapter_id}")
+def gateway_read_chapter_route(
+    story_id: str,
+    chapter_id: str,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "read", required_op="read_chapters")
+        return gateway_read_chapter(conn, story_id, chapter_id, token_record)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/facts")
+def gateway_write_facts_route(
+    story_id: str,
+    payload: FactImportRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_facts")
+        return gateway_write_facts(
+            conn, story_id, token_record, payload.facts, only_first_5_chapters=payload.only_first_5_chapters
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/clues")
+def gateway_write_clue_route(
+    story_id: str,
+    payload: ClueCreateRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_clues")
+        return gateway_write_clue(
+            conn,
+            story_id,
+            token_record,
+            payload.chapter_id,
+            payload.paragraph_id,
+            payload.content,
+            payload.quote_text,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.put("/gateway/stories/{story_id}/network/edge-override")
+def gateway_write_edge_override_route(
+    story_id: str,
+    payload: NetworkEdgeOverrideRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
+        return gateway_write_edge_override(
+            conn,
+            story_id,
+            token_record,
+            payload.source_name,
+            payload.target_name,
+            payload.short_label,
+            payload.is_directed,
+            payload.direction_source,
+            payload.direction_target,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/characters/{character_id}/knowledge")
+def gateway_write_knowledge_route(
+    story_id: str,
+    character_id: str,
+    payload: KnowledgeCreateRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
+        return gateway_write_knowledge(
+            conn,
+            story_id,
+            token_record,
+            character_id,
+            payload.knowledge_content,
+            payload.chapter_id,
+            payload.paragraph_id,
+            payload.quote_text,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
 @router.get("/stories/{story_id}/writing-goals")
 def get_writing_goals_route(story_id: str, request: Request):
     conn = get_connection(request.app.state.db_path)
@@ -2253,6 +2443,192 @@ def post_writing_log_route(story_id: str, payload: WritingLogCreateRequest, requ
             log_date=payload.log_date,
             note=payload.note,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/characters/{character_id}/snapshots")
+def get_character_snapshots_route(
+    story_id: str,
+    character_id: str,
+    request: Request,
+    at_chapter: int | None = Query(default=None, ge=1),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        items = list_character_snapshots(conn, story_id, character_id, at_chapter=at_chapter)
+        return {"items": [it.model_dump() for it in items]}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/characters/{character_id}/snapshots/{chapter_number}")
+def put_character_snapshot_route(
+    story_id: str,
+    character_id: str,
+    chapter_number: int,
+    payload: CharacterSnapshotUpsertRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return upsert_character_snapshot(
+            conn,
+            story_id,
+            character_id,
+            chapter_number,
+            location_name=payload.location_name,
+            activity_summary=payload.activity_summary,
+            relationship_status=payload.relationship_status,
+            secret_note=payload.secret_note,
+            quote_text=payload.quote_text,
+            actor="author",
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/summaries")
+def get_versioned_summaries_route(
+    story_id: str,
+    request: Request,
+    scope_kind: str | None = Query(default=None),
+    scope_id: str | None = Query(default=None),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        items = list_versioned_summaries(conn, story_id, scope_kind=scope_kind, scope_id=scope_id)
+        return {"items": [it.model_dump() for it in items]}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/summaries")
+def post_versioned_summary_route(
+    story_id: str,
+    payload: VersionedSummaryCreateRequest,
+    request: Request,
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return save_versioned_summary(
+            conn,
+            story_id,
+            payload.scope_kind,
+            payload.scope_id,
+            payload.summary_text,
+            payload.key_points,
+            payload.source_fact_ids,
+            payload.quote_texts,
+            generated_by="author",
+            lock_author=payload.lock_author,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.post("/gateway/stories/{story_id}/summaries")
+def gateway_post_versioned_summary_route(
+    story_id: str,
+    payload: VersionedSummaryCreateRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        verify_agent_access(conn, story_id, x_agent_token, "write")
+        return save_versioned_summary(
+            conn,
+            story_id,
+            payload.scope_kind,
+            payload.scope_id,
+            payload.summary_text,
+            payload.key_points,
+            payload.source_fact_ids,
+            payload.quote_texts,
+            generated_by="muse",
+            lock_author=False,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@public_router.put("/gateway/stories/{story_id}/characters/{character_id}/snapshots/{chapter_number}")
+def gateway_put_character_snapshot_route(
+    story_id: str,
+    character_id: str,
+    chapter_number: int,
+    payload: CharacterSnapshotUpsertRequest,
+    request: Request,
+    x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
+):
+    conn = get_connection(request.app.state.db_path)
+    try:
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write")
+        return upsert_character_snapshot(
+            conn,
+            story_id,
+            character_id,
+            chapter_number,
+            location_name=payload.location_name,
+            activity_summary=payload.activity_summary,
+            relationship_status=payload.relationship_status,
+            secret_note=payload.secret_note,
+            quote_text=payload.quote_text,
+            actor=f"agent:{token_record['agent_name']}",
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}/character-knowledge", response_model=CharacterSecretStateItem)
+def put_secret_character_knowledge_route(
+    story_id: str,
+    fact_id: str,
+    payload: CharacterSecretStateUpsertRequest,
+    request: Request,
+) -> CharacterSecretStateItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = upsert_secret_character_state(
+            conn,
+            story_id,
+            fact_id,
+            payload.character_name,
+            payload.knowledge_state,
+            since_chapter=payload.since_chapter,
+            note=payload.note,
+            quote_text=payload.quote_text,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy bí mật/dữ kiện trong truyện đang chọn.")
+        return updated
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

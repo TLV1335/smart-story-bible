@@ -210,3 +210,48 @@ def test_character_backlinks_distinguish_present_vs_mentioned_only(client_with_s
     assert ch1_bl["presence_type"] == "present"
     assert ch2_bl["presence_type"] == "mentioned_only"
     assert ch2_bl["location_name"] is None
+
+
+def test_case_sensitive_single_names_and_compound_name_filtering(client_with_stories) -> None:
+    test_client, _ = client_with_stories
+    created = test_client.post(
+        "/api/stories",
+        json={"title": "Truyện kiểm tra tên chuẩn", "author": "Waku"},
+    )
+    assert created.status_code == 200
+    story_id = created.json()["id"]
+
+    imp_ch = test_client.post(
+        f"/api/stories/{story_id}/chapters/import",
+        files={
+            "files": (
+                "ch1.txt",
+                "Chương 1: Buổi sáng\n\nNgày mai trời sẽ nắng, âm thanh ngoài phố rất ồn ào. Mai bước vào phòng cùng Thanh.".encode("utf-8"),
+                "text/plain",
+            )
+        },
+    )
+    assert imp_ch.status_code == 200
+
+    # Chặn tạo nhân vật tên cụm
+    bad_char = test_client.post(
+        f"/api/stories/{story_id}/characters",
+        json={"primary_name": "Mai và Thanh", "aliases": []},
+    )
+    assert bad_char.status_code == 400
+
+    assert test_client.post(f"/api/stories/{story_id}/characters", json={"primary_name": "Mai", "aliases": []}).status_code == 200
+    assert test_client.post(f"/api/stories/{story_id}/characters", json={"primary_name": "Thanh", "aliases": []}).status_code == 200
+    assert test_client.post(f"/api/stories/{story_id}/characters", json={"primary_name": "Hùng", "aliases": []}).status_code == 200
+
+    chars = test_client.get(f"/api/stories/{story_id}/characters").json()["characters"]
+    by_name = {c["primary_name"]: c for c in chars}
+    # "ngày mai" và "âm thanh" viết thường KHÔNG được đếm là Mai / Thanh
+    assert by_name["Mai"]["total_mentions"] == 1
+    assert by_name["Thanh"]["total_mentions"] == 1
+    assert by_name["Hùng"]["total_mentions"] == 0
+    assert by_name["Hùng"]["is_suspect"] is True
+
+    # Overview không trộn nhân vật 0 lần nhắc vào thống kê
+    ov = test_client.get(f"/api/stories/{story_id}/overview").json()
+    assert ov["character_count"] == 2
