@@ -457,6 +457,23 @@ CREATE INDEX IF NOT EXISTS idx_arcs_story ON story_arcs(story_id, arc_order);
 CREATE INDEX IF NOT EXISTS idx_locations_story ON locations(story_id, level);
 CREATE INDEX IF NOT EXISTS idx_char_locations_story ON character_locations(story_id, character_id, from_chapter);
 CREATE INDEX IF NOT EXISTS idx_vectors_story ON paragraph_vectors(story_id);
+
+CREATE TABLE IF NOT EXISTS secret_knowledge_states (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    fact_id TEXT NOT NULL,
+    character_name TEXT NOT NULL,
+    knowledge_state TEXT NOT NULL DEFAULT 'unknown_unspecified',
+    since_chapter INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    quote_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, fact_id, character_name),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (fact_id) REFERENCES facts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_secret_know_story_fact ON secret_knowledge_states(story_id, fact_id);
 """
 
 

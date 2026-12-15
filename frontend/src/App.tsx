@@ -28,6 +28,7 @@ import {
   indexStoryVectors,
   previewChapters,
   resolveClue,
+  updateClueDueChapter,
   resumeChapterQueue,
   retryChapter,
   reviewFact,
@@ -115,7 +116,8 @@ export function App() {
   const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
   const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
-  const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
+  const [clueFilter, setClueFilter] = useState<'pending' | 'overdue' | 'postponed' | 'resolved'>('pending')
+  const [dueInputs, setDueInputs] = useState<Record<string, string>>({})
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
   const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
   const [thresholdInput, setThresholdInput] = useState('10')
@@ -605,6 +607,20 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không đánh dấu đã trả được.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleUpdateClueLifecycle(clueId: string, dueChapter: number | null, postponeReason: string) {
+    if (!selectedStoryId) return
+    setBusyAction(`due-${clueId}`)
+    setErrorMessage(null)
+    try {
+      await updateClueDueChapter(selectedStoryId, clueId, dueChapter, postponeReason)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được vòng đời manh mối.')
     } finally {
       setBusyAction(null)
     }
@@ -1615,8 +1631,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
-                  {clueFilter === 'pending' ? 'Manh mối chưa trả' : 'Manh mối đã trả'} (
-                  {clues.filter((c) => c.status === clueFilter).length})
+                  {clueFilter === 'pending'
+                    ? 'Manh mối đang treo'
+                    : clueFilter === 'overdue'
+                      ? 'Manh mối quá hạn'
+                      : clueFilter === 'postponed'
+                        ? 'Manh mối tạm gác lại'
+                        : 'Manh mối đã trả'}{' '}
+                  ({clues.filter((c) => (c.lifecycle_state ?? c.status) === clueFilter).length})
                 </h2>
                 <div className="button-group">
                   <button
@@ -1624,28 +1646,38 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     className={clueFilter === 'pending' ? 'primary-button' : 'secondary-button'}
                     onClick={() => setClueFilter('pending')}
                   >
-                    Đang chờ ({clues.filter((c) => c.status === 'pending').length})
+                    Treo ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'pending').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={clueFilter === 'overdue' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('overdue')}
+                  >
+                    Quá hạn ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'overdue').length})
+                  </button>
+                  <button
+                    type="button"
+                    className={clueFilter === 'postponed' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('postponed')}
+                  >
+                    Gác lại ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'postponed').length})
                   </button>
                   <button
                     type="button"
                     className={clueFilter === 'resolved' ? 'primary-button' : 'secondary-button'}
                     onClick={() => setClueFilter('resolved')}
                   >
-                    Đã trả ({clues.filter((c) => c.status === 'resolved').length})
+                    Đã trả ({clues.filter((c) => (c.lifecycle_state ?? c.status) === 'resolved').length})
                   </button>
                 </div>
               </div>
 
-              {clues.filter((c) => c.status === clueFilter).length === 0 ? (
-                <p className="panel-desc">
-                  {clueFilter === 'pending'
-                    ? 'Không có manh mối nào đang chờ. Bạn có thể mở một chương gốc và bấm "Đánh dấu manh mối" ở từng đoạn.'
-                    : 'Chưa có manh mối nào được đánh dấu đã trả.'}
-                </p>
+              {clues.filter((c) => (c.lifecycle_state ?? c.status) === clueFilter).length === 0 ? (
+                <p className="panel-desc">Không có manh mối nào trong trạng thái này.</p>
               ) : (
                 <ul className="chapter-list">
                   {clues
-                    .filter((c) => c.status === clueFilter)
+                    .filter((c) => (c.lifecycle_state ?? c.status) === clueFilter)
                     .map((clue) => (
                       <li key={clue.id} className="chapter-row">
                         <div className="chapter-meta">
@@ -1656,6 +1688,12 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               : 'Gieo thủ công'}
                             {clue.paragraph_position !== null
                               ? `, đoạn ${clue.paragraph_position}`
+                              : ''}
+                            {clue.due_chapter !== null && clue.due_chapter !== undefined
+                              ? ` · Dự kiến trả Ch. ${clue.due_chapter}`
+                              : ''}
+                            {clue.postpone_reason
+                              ? ` · Gác lại: ${clue.postpone_reason}`
                               : ''}
                             {clue.resolved_chapter !== null
                               ? ` · Đã trả ở chương ${clue.resolved_chapter}`
@@ -1701,6 +1739,47 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                                 onClick={() => handleResolveClue(clue.id)}
                               >
                                 Đánh dấu đã trả
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                className="chapter-num-input"
+                                placeholder="Hạn ch."
+                                aria-label="Chương dự kiến trả"
+                                value={dueInputs[clue.id] ?? (clue.due_chapter ? String(clue.due_chapter) : '')}
+                                onChange={(e) =>
+                                  setDueInputs((prev) => ({ ...prev, [clue.id]: e.target.value }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => {
+                                  const rawDue = dueInputs[clue.id] ?? ''
+                                  const numDue = rawDue.trim() ? Math.max(1, Math.trunc(Number(rawDue))) : null
+                                  void handleUpdateClueLifecycle(
+                                    clue.id,
+                                    Number.isFinite(numDue) ? numDue : null,
+                                    clue.postpone_reason ?? '',
+                                  )
+                                }}
+                              >
+                                Đặt hạn
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() =>
+                                  void handleUpdateClueLifecycle(
+                                    clue.id,
+                                    clue.due_chapter ?? null,
+                                    clue.postpone_reason ? '' : 'Tạm gác lại',
+                                  )
+                                }
+                              >
+                                {clue.postpone_reason ? 'Mở lại treo' : 'Gác lại'}
                               </button>
                             </>
                           )}

@@ -166,6 +166,15 @@ export interface FactItem {
   reader_seen_note?: string
   reader_seen_chapter?: number | null
   has_foreshadowing_gap?: boolean
+  character_states?: CharacterSecretStateItem[]
+}
+
+export interface CharacterSecretStateItem {
+  character_name: string
+  knowledge_state: 'known' | 'unknown' | 'suspected' | 'false_belief' | 'unknown_unspecified' | string
+  since_chapter: number | null
+  note: string
+  quote_text: string
 }
 
 export interface ForeshadowingGapResponse {
@@ -214,6 +223,7 @@ export interface QaCitation {
   quote_text: string
   due_chapter?: number | null
   postpone_reason?: string
+  lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
 }
 
 export interface QaAnswerResponse {
@@ -257,6 +267,7 @@ export interface EvidenceRef {
   quote_text: string
   due_chapter?: number | null
   postpone_reason?: string
+  lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
 }
 
 export interface ContradictionAlertItem {
@@ -309,6 +320,7 @@ export interface ClueItem {
   quote_text: string
   due_chapter?: number | null
   postpone_reason?: string
+  lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
 }
 
 export interface ForgottenClueItem extends ClueItem {
@@ -1254,6 +1266,29 @@ export async function updateFactKnowledgeLayers(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
+}
+
+export async function upsertSecretCharacterKnowledge(
+  storyId: string,
+  factId: string,
+  payload: {
+    character_name: string
+    knowledge_state: string
+    since_chapter: number | null
+    note: string
+    quote_text: string
+  },
+): Promise<CharacterSecretStateItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<CharacterSecretStateItem>(
+    `/api/stories/${safeStoryId}/facts/${safeFactId}/character-knowledge`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
 }
 
 export async function updateFactInline(
