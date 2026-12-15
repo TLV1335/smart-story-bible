@@ -28,6 +28,7 @@ import {
   indexStoryVectors,
   previewChapters,
   resolveClue,
+  updateClueDueChapter,
   resumeChapterQueue,
   retryChapter,
   reviewFact,
@@ -115,7 +116,7 @@ export function App() {
   const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
   const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
-  const [clueFilter, setClueFilter] = useState<'pending' | 'resolved'>('pending')
+  const [clueFilter, setClueFilter] = useState<'pending' | 'postponed' | 'resolved'>('pending')
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
   const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
   const [thresholdInput, setThresholdInput] = useState('10')
@@ -605,6 +606,20 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không đánh dấu đã trả được.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handlePostponeClue(clueId: string, postpone: boolean) {
+    if (!selectedStoryId) return
+    setBusyAction(`postpone-${clueId}`)
+    setErrorMessage(null)
+    try {
+      await updateClueDueChapter(selectedStoryId, clueId, null, postpone ? 'Tạm gác lại' : '')
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được trạng thái manh mối.')
     } finally {
       setBusyAction(null)
     }
@@ -1615,8 +1630,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
-                  {clueFilter === 'pending' ? 'Manh mối chưa trả' : 'Manh mối đã trả'} (
-                  {clues.filter((c) => c.status === clueFilter).length})
+                  {clueFilter === 'pending'
+                    ? 'Manh mối đang treo'
+                    : clueFilter === 'postponed'
+                      ? 'Manh mối tạm gác lại'
+                      : 'Manh mối đã trả'}{' '}
+                  (
+                  {
+                    clues.filter((c) =>
+                      clueFilter === 'resolved'
+                        ? c.status === 'resolved'
+                        : clueFilter === 'postponed'
+                          ? c.status === 'pending' && Boolean(c.postpone_reason)
+                          : c.status === 'pending' && !c.postpone_reason,
+                    ).length
+                  }
+                  )
                 </h2>
                 <div className="button-group">
                   <button
@@ -1624,7 +1653,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     className={clueFilter === 'pending' ? 'primary-button' : 'secondary-button'}
                     onClick={() => setClueFilter('pending')}
                   >
-                    Đang chờ ({clues.filter((c) => c.status === 'pending').length})
+                    Treo ({clues.filter((c) => c.status === 'pending' && !c.postpone_reason).length})
+                  </button>
+                  <button
+                    type="button"
+                    className={clueFilter === 'postponed' ? 'primary-button' : 'secondary-button'}
+                    onClick={() => setClueFilter('postponed')}
+                  >
+                    Gác lại ({clues.filter((c) => c.status === 'pending' && Boolean(c.postpone_reason)).length})
                   </button>
                   <button
                     type="button"
@@ -1636,16 +1672,30 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 </div>
               </div>
 
-              {clues.filter((c) => c.status === clueFilter).length === 0 ? (
+              {clues.filter((c) =>
+                clueFilter === 'resolved'
+                  ? c.status === 'resolved'
+                  : clueFilter === 'postponed'
+                    ? c.status === 'pending' && Boolean(c.postpone_reason)
+                    : c.status === 'pending' && !c.postpone_reason,
+              ).length === 0 ? (
                 <p className="panel-desc">
                   {clueFilter === 'pending'
-                    ? 'Không có manh mối nào đang chờ. Bạn có thể mở một chương gốc và bấm "Đánh dấu manh mối" ở từng đoạn.'
-                    : 'Chưa có manh mối nào được đánh dấu đã trả.'}
+                    ? 'Không có manh mối nào đang treo.'
+                    : clueFilter === 'postponed'
+                      ? 'Chưa có manh mối nào tạm gác lại.'
+                      : 'Chưa có manh mối nào được đánh dấu đã trả.'}
                 </p>
               ) : (
                 <ul className="chapter-list">
                   {clues
-                    .filter((c) => c.status === clueFilter)
+                    .filter((c) =>
+                      clueFilter === 'resolved'
+                        ? c.status === 'resolved'
+                        : clueFilter === 'postponed'
+                          ? c.status === 'pending' && Boolean(c.postpone_reason)
+                          : c.status === 'pending' && !c.postpone_reason,
+                    )
                     .map((clue) => (
                       <li key={clue.id} className="chapter-row">
                         <div className="chapter-meta">
@@ -1701,6 +1751,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                                 onClick={() => handleResolveClue(clue.id)}
                               >
                                 Đánh dấu đã trả
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => void handlePostponeClue(clue.id, !clue.postpone_reason)}
+                              >
+                                {clue.postpone_reason ? 'Mở lại treo' : 'Gác lại'}
                               </button>
                             </>
                           )}
