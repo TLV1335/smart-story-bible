@@ -1746,32 +1746,73 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               {characters.length === 0 ? (
                 <p className="panel-desc">Chưa khai nhân vật nào cho truyện này.</p>
               ) : (
-                <ul className="chapter-list">
-                  {characters.map((char) => (
-                    <li key={char.id} className="chapter-row">
-                      <div className="chapter-meta">
-                        <strong>{char.primary_name}</strong>
-                        <span className="chapter-sub">
-                          {char.aliases.length > 0
-                            ? `Tên gọi khác: ${char.aliases.join(', ')} · `
-                            : ''}
-                          Được nhắc {char.total_mentions} lần
-                          {char.first_chapter !== null && char.last_chapter !== null
-                            ? ` · Chương ${char.first_chapter} → ${char.last_chapter}`
-                            : ''}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={busyAction !== null}
-                        onClick={() => handleOpenCharacter(char.id)}
-                      >
-                        Trang nhân vật
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="chapter-list">
+                    {characters
+                      .filter((char) => !char.is_suspect)
+                      .map((char) => (
+                        <li key={char.id} className="chapter-row">
+                          <div className="chapter-meta">
+                            <strong>{char.primary_name}</strong>
+                            <span className="chapter-sub">
+                              {char.aliases.length > 0
+                                ? `Tên gọi khác: ${char.aliases.join(', ')} · `
+                                : ''}
+                              <button
+                                type="button"
+                                className="inline-entity-link"
+                                onClick={() => handleOpenCharacter(char.id)}
+                                title="Bấm để xem các chương và câu gốc nhắc tới"
+                              >
+                                Được nhắc {char.total_mentions} lần
+                              </button>
+                              {char.first_chapter !== null && char.last_chapter !== null
+                                ? ` · Chương ${char.first_chapter} → ${char.last_chapter}`
+                                : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => handleOpenCharacter(char.id)}
+                          >
+                            Trang nhân vật
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                  {characters.some((char) => char.is_suspect) && (
+                    <details style={{ marginTop: '0.85rem' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Hàng chờ nhân vật nghi ngờ / 0 lần nhắc (
+                        {characters.filter((char) => char.is_suspect).length})
+                      </summary>
+                      <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                        {characters
+                          .filter((char) => char.is_suspect)
+                          .map((char) => (
+                            <li key={char.id} className="chapter-row">
+                              <div className="chapter-meta">
+                                <strong>{char.primary_name}</strong>
+                                <span className="chapter-sub">
+                                  {char.suspect_reason || 'Nghi ngờ'} · Được nhắc {char.total_mentions} lần
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleOpenCharacter(char.id)}
+                              >
+                                Xem chi tiết
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
               )}
             </section>
 

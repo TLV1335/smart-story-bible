@@ -100,6 +100,7 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const [editingDirTarget, setEditingDirTarget] = useState('')
   const [savingEdge, setSavingEdge] = useState(false)
   const [edgeSaveMsg, setEdgeSaveMsg] = useState<string | null>(null)
+  const [layoutNotice, setLayoutNotice] = useState<string | null>(null)
 
   const [zoomScale, setZoomScale] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -237,10 +238,39 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
   const hasGraph = Boolean(network && filteredEdges.length > 0)
 
   useEffect(() => {
+    if (!storyId) return
+    try {
+      const raw = localStorage.getItem(`ssb:networkView:${storyId}`)
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: number; y?: number; scale?: number }
+        const nx = typeof parsed.x === 'number' ? Math.max(-360, Math.min(360, parsed.x)) : 0
+        const ny = typeof parsed.y === 'number' ? Math.max(-260, Math.min(260, parsed.y)) : 0
+        const ns = typeof parsed.scale === 'number' ? Math.max(0.6, Math.min(2.4, parsed.scale)) : 1
+        viewRef.current = { x: nx, y: ny, scale: ns }
+        setPan({ x: nx, y: ny })
+        setZoomScale(ns)
+        applyTransform(viewRef.current)
+      }
+    } catch {
+      // Bỏ qua nếu bộ nhớ cục bộ bị chặn
+    }
+  }, [storyId, applyTransform])
+
+  useEffect(() => {
+    if (!storyId) return
+    try {
+      localStorage.setItem(`ssb:networkView:${storyId}`, JSON.stringify({ x: pan.x, y: pan.y, scale: zoomScale }))
+    } catch {
+      // Bỏ qua
+    }
+  }, [storyId, pan, zoomScale])
+
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport || !hasGraph) return
     let wheelTimer: number | null = null
     const handleNativeWheel = (e: globalThis.WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       e.stopPropagation()
       const factor = e.deltaMode === 1 ? 16 : 1
@@ -312,7 +342,10 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
     }
     if (d.moved) {
       suppressNodeClickRef.current = true
-      void saveNetworkPositions(storyId, [{ node_name: d.name, x: d.lastX, y: d.lastY }]).catch(() => {})
+      setLayoutNotice('Đang lưu bố cục...')
+      void saveNetworkPositions(storyId, [{ node_name: d.name, x: d.lastX, y: d.lastY }])
+        .then(() => setLayoutNotice('Đã lưu bố cục.'))
+        .catch(() => setLayoutNotice('Không lưu được bố cục.'))
     }
   }
 
@@ -659,16 +692,16 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                               {node.name.slice(0, 2).toUpperCase()}
                             </text>
                             <rect
-                              x={pos.x - Math.max(36, node.name.length * 4.2 + 8)}
+                              x={pos.x - Math.max(41, node.name.length * 4.5 + 10)}
                               y={pos.y + radius + 5}
-                              width={Math.max(72, node.name.length * 8.4 + 16)}
-                              height={20}
+                              width={Math.max(82, node.name.length * 9 + 20)}
+                              height={24}
                               rx={6}
                               className="network-node-name-bg"
                             />
                             <text
                               x={pos.x}
-                              y={pos.y + radius + 19}
+                              y={pos.y + radius + 21}
                               textAnchor="middle"
                               className="network-node-name"
                             >
@@ -691,7 +724,8 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
                       {CATEGORY_META[cat].label}
                     </span>
                   ))}
-                  <span className="muted-text">Mũi tên = một chiều · Nét đứt = có thay đổi qua các chương</span>
+                  <span className="muted-text">Giữ Ctrl + cuộn để phóng to · Kéo nút để chỉnh bố cục</span>
+                  {layoutNotice && <span className="badge-tag">{layoutNotice}</span>}
                 </div>
               </div>
 

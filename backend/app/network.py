@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .repositories import is_compound_character_name
 from .schemas import (
     CharacterNetworkResponse,
     NetworkEdgeItem,
@@ -65,7 +66,7 @@ ACTION_PREFIXES: tuple[str, ...] = (
 
 
 def _shorten_relation_label(predicate: str, quote_text: str = "") -> str:
-    """Rút gọn nhãn quan hệ, tránh lấy cụm hành động dài làm nhãn đường nối."""
+    """Rút gọn nhãn quan hệ, tránh lấy cụm hành động dài hoặc mệnh đề cắt dở làm nhãn đường nối."""
     raw = predicate.strip()
     lowered = raw.lower()
     if any(lowered.startswith(verb) for verb in ("đặt ", "gọi ", "nói ", "bước ", "ra lệnh")):
@@ -77,7 +78,22 @@ def _shorten_relation_label(predicate: str, quote_text: str = "") -> str:
         if lowered.startswith(prefix):
             stripped = raw[len(prefix) :].strip()
             if stripped and stripped.lower() not in {"tới", "với", "cho", "lên", "xuống"}:
-                return stripped
+                raw = stripped
+                lowered = raw.lower()
+                break
+    if len(raw) > 22 or len(raw.split()) > 4:
+        combined = f"{raw} {quote_text}".lower()
+        hits = [kw for kw in RELATION_ROLE_KEYWORDS if kw in combined]
+        if hits:
+            return " / ".join(hits[:2])
+        for sep in (",", ";", "(", " khi ", " để ", " vì ", " nhưng "):
+            if sep in raw:
+                head = raw.split(sep, 1)[0].strip()
+                if 2 <= len(head) <= 24:
+                    return head
+        words = raw.split()
+        if len(words) > 4:
+            return " ".join(words[:4]) + "…"
     return raw
 
 
@@ -174,6 +190,8 @@ def analyze_character_network(
         cdata: dict[str, Any] = dict(row)
         cid = str(cdata["id"])
         pname = str(cdata["primary_name"])
+        if is_compound_character_name(pname):
+            continue
         canonical_chars[cid] = pname
         name_to_canonical[pname.strip().lower()] = (cid, pname)
 
