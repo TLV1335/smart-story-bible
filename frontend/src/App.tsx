@@ -59,6 +59,7 @@ import {
   type StorySummary,
 } from './api/stories'
 import { AgentGatewayAndGoalsPanel } from './components/AgentGatewayAndGoalsPanel'
+import { ChapterSummarySidebar } from './components/ChapterSummarySidebar'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
@@ -141,7 +142,34 @@ export function App() {
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<'overview' | 'timeline' | 'worldbuilding' | 'settings'>('overview')
+type WorkspaceTab = 'overview' | 'characters' | 'clues' | 'search' | 'timeline' | 'worldbuilding' | 'settings'
+
+const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
+  'overview',
+  'characters',
+  'clues',
+  'search',
+  'timeline',
+  'worldbuilding',
+  'settings',
+])
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => {
+    try {
+      const saved = localStorage.getItem('ssb:activeTab') as WorkspaceTab | null
+      return saved && VALID_WORKSPACE_TABS.has(saved) ? saved : 'overview'
+    } catch {
+      return 'overview'
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ssb:activeTab', activeTab)
+    } catch {
+      // Bỏ qua nếu bị chặn
+    }
+  }, [activeTab])
   const [milestoneChapter, setMilestoneChapter] = useState<number | null>(null)
   const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatusResponse | null>(null)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null)
@@ -444,7 +472,9 @@ export function App() {
     setErrorMessage(null)
     try {
       const detail = await fetchChapterDetail(selectedStoryId, chapterId)
-      setActiveTab('overview')
+      if (paragraphId || activeTab === 'timeline' || activeTab === 'worldbuilding' || activeTab === 'settings') {
+        setActiveTab('overview')
+      }
       setActiveChapter(detail)
       setHighlightedParagraphId(paragraphId)
       setIsFullscreenReader(openFullscreen)
@@ -996,42 +1026,28 @@ export function App() {
             </div>
 
             <div className="workspace-tabs" role="tablist" aria-label="Chuyển trang chức năng">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'overview'}
-                className={activeTab === 'overview' ? 'workspace-tab active' : 'workspace-tab'}
-                onClick={() => setActiveTab('overview')}
-              >
-                Tổng quan &amp; Quản lý
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'timeline'}
-                className={activeTab === 'timeline' ? 'workspace-tab active' : 'workspace-tab'}
-                onClick={() => setActiveTab('timeline')}
-              >
-                Dòng thời gian
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'worldbuilding'}
-                className={activeTab === 'worldbuilding' ? 'workspace-tab active' : 'workspace-tab'}
-                onClick={() => setActiveTab('worldbuilding')}
-              >
-                Sổ tay mở rộng
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'settings'}
-                className={activeTab === 'settings' ? 'workspace-tab active' : 'workspace-tab'}
-                onClick={() => setActiveTab('settings')}
-              >
-                Cài đặt
-              </button>
+              {(
+                [
+                  { id: 'overview', label: 'Tổng quan & Quản lý' },
+                  { id: 'characters', label: 'Nhân vật & Quan hệ' },
+                  { id: 'clues', label: 'Manh mối & Dữ kiện' },
+                  { id: 'search', label: 'Tìm kiếm & Hỏi đáp' },
+                  { id: 'timeline', label: 'Dòng thời gian' },
+                  { id: 'worldbuilding', label: 'Sổ tay mở rộng' },
+                  { id: 'settings', label: 'Cài đặt' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  className={activeTab === tab.id ? 'workspace-tab active' : 'workspace-tab'}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
 
             {chapters.length > 0 && (
@@ -1088,6 +1104,7 @@ export function App() {
             ) : (
               <>
 
+            {activeTab === 'overview' && (
             <div className="stats-grid">
               <article className="stat-card">
                 <span className="stat-label">Số chương</span>
@@ -1109,7 +1126,10 @@ export function App() {
                 <span className="stat-hint">Manh mối đã gieo chưa trả</span>
               </article>
             </div>
+            )}
 
+            {activeTab === 'search' && (
+              <>
             <section className="panel-card">
               <h2>Hỏi đáp trên dữ kiện đã lưu</h2>
               <p className="panel-desc">
@@ -1327,8 +1347,11 @@ export function App() {
                 </div>
               )}
             </section>
+            <AgentGatewayAndGoalsPanel storyId={selectedStoryId} />
+              </>
+            )}
 
-            {activeChapter && (
+            {activeTab === 'overview' && activeChapter && (
               <section id="chapter-reader-section" className="panel-card chapter-reader reader-prose">
                 <div className="reader-header">
                   <div>
@@ -1518,6 +1541,8 @@ export function App() {
               </section>
             )}
 
+            {activeTab === 'clues' && (
+              <>
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
@@ -1678,7 +1703,11 @@ export function App() {
                 </ul>
               )}
             </section>
+              </>
+            )}
 
+            {activeTab === 'characters' && (
+              <>
             <section className="panel-card">
               <h2>Nhân vật và tên gọi khác ({characters.length})</h2>
               <form className="char-form" onSubmit={handleCreateCharacter}>
@@ -1985,7 +2014,12 @@ export function App() {
                 </div>
               </section>
             )}
+            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
+              </>
+            )}
 
+            {activeTab === 'clues' && (
+              <>
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
@@ -2142,7 +2176,17 @@ export function App() {
               onOpenChapter={(chapId, paraId) => void handleOpenChapter(chapId, paraId)}
               onReloadStory={() => loadStoryDetails(selectedStoryId)}
             />
+            <ForeshadowingGapsPanel storyId={selectedStoryId} />
+            <ConsistencyAndCandidatesPanel
+              storyId={selectedStoryId}
+              characters={characters}
+              onReloadStory={() => loadStoryDetails(selectedStoryId)}
+            />
+              </>
+            )}
 
+            {activeTab === 'overview' && (
+              <>
             <section className="panel-card">
               <h2>Nạp dữ kiện do Muse rút (tệp JSON)</h2>
               <p className="panel-desc">
@@ -2362,29 +2406,35 @@ export function App() {
                 </ul>
               )}
             </section>
-            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
-            <ForeshadowingGapsPanel storyId={selectedStoryId} />
             <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
             <StoryHealthAndPlotPanel
               storyId={selectedStoryId}
               activeChapterId={activeChapter?.id ?? null}
               onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
             />
-            <ConsistencyAndCandidatesPanel
-              storyId={selectedStoryId}
-              characters={characters}
-              onReloadStory={() => loadStoryDetails(selectedStoryId)}
-            />
             <ExportAndVersionsPanel
               storyId={selectedStoryId}
               onRolledBack={() => loadStoryDetails(selectedStoryId)}
             />
-            <AgentGatewayAndGoalsPanel storyId={selectedStoryId} />
             <DropboxBackupPanel />
               </>
             )}
+              </>
+            )}
           </section>
-          {activeTab === 'overview' && <div className="workspace-spacer" aria-hidden="true" />}
+          {activeTab !== 'timeline' && activeTab !== 'worldbuilding' && activeTab !== 'settings' && (
+            activeChapter ? (
+              <ChapterSummarySidebar
+                storyId={selectedStoryId}
+                chapter={activeChapter}
+                onOpenFullscreen={() => setIsFullscreenReader(true)}
+                onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
+                onClose={() => setActiveChapter(null)}
+              />
+            ) : (
+              <div className="workspace-spacer" aria-hidden="true" />
+            )
+          )}
           </div>
         )}
         {selectedInlineEntityId && activeChapter && (
