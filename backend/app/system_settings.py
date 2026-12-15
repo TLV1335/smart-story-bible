@@ -173,6 +173,8 @@ def get_system_settings(app: Any) -> dict[str, Any]:
     auth_cfg = app.state.auth_config
     dropbox_configured = bool(os.environ.get("DROPBOX_APP_KEY", "").strip())
     dropbox_connected = (db_path.parent / "dropbox_tokens.json").is_file()
+    omniroute_enabled = bool(saved.get("omniroute_enabled", False))
+    omniroute_configured = bool(os.environ.get("OMNIROUTE_API_KEY", "").strip())
 
     return {
         "storage_dir": str(db_path.parent),
@@ -190,6 +192,8 @@ def get_system_settings(app: Any) -> dict[str, Any]:
         "session_ttl_hours": max(1, int(auth_cfg.ttl_seconds) // 3600),
         "dropbox_configured": dropbox_configured,
         "dropbox_connected": dropbox_connected,
+        "omniroute_enabled": omniroute_enabled,
+        "omniroute_configured": omniroute_configured,
     }
 
 
@@ -201,6 +205,7 @@ def update_system_settings(
     local_backup_interval_minutes: int | None = None,
     default_clue_threshold: int | None = None,
     autostart_enabled: bool | None = None,
+    omniroute_enabled: bool | None = None,
 ) -> dict[str, Any]:
     db_path = Path(app.state.db_path).resolve()
     settings_path = _settings_file_path(db_path)
@@ -233,6 +238,9 @@ def update_system_settings(
         if default_clue_threshold < 1 or default_clue_threshold > 100:
             raise ValueError("Ngưỡng nhắc manh mối bị quên phải từ 1 đến 100 chương.")
         saved["default_clue_threshold"] = default_clue_threshold
+
+    if omniroute_enabled is not None:
+        saved["omniroute_enabled"] = bool(omniroute_enabled)
 
     if autostart_enabled is not None:
         enabled_val, _ = set_autostart_state(autostart_enabled)

@@ -55,6 +55,7 @@ export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: System
 
   // Nhóm Sao lưu
   const [localBackupMinutes, setLocalBackupMinutes] = useState(0)
+  const [omnirouteEnabled, setOmnirouteEnabled] = useState(false)
 
   // Nhóm Giao diện & Dòng thời gian (lưu cục bộ trình duyệt)
   const [uiTheme, setUiTheme] = useState<'light' | 'dark'>(() => {
@@ -87,6 +88,7 @@ export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: System
         setTunnelUrl(res.tunnel_url)
         setAutostartEnabled(res.autostart_enabled)
         setLocalBackupMinutes(res.local_backup_interval_minutes)
+        setOmnirouteEnabled(Boolean(res.omniroute_enabled))
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Không tải được cài đặt hệ thống.'))
       .finally(() => setLoading(false))
@@ -111,6 +113,7 @@ export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: System
         local_backup_interval_minutes: localBackupMinutes,
         default_clue_threshold: clueThreshold,
         autostart_enabled: autostartEnabled,
+        omniroute_enabled: omnirouteEnabled,
       })
       setSettings(updated)
       setNotice('Đã lưu cài đặt hệ thống.')
@@ -388,6 +391,15 @@ export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: System
               Thời hạn phiên: {settings?.session_ttl_hours ?? 24} giờ
             </span>
           </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem', fontSize: '0.92rem' }}>
+            <input
+              type="checkbox"
+              checked={omnirouteEnabled}
+              onChange={(e) => setOmnirouteEnabled(e.target.checked)}
+            />
+            Bật diễn giải nâng cao qua OmniRoute (tùy chọn P2, tắt mặc định ·{' '}
+            {settings?.omniroute_configured ? 'Đã đặt khóa trên máy nhà' : 'Chưa đặt khóa trên máy nhà'})
+          </label>
         </section>
 
         <section className="panel-card">

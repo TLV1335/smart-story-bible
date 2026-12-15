@@ -8,11 +8,13 @@ import {
   fetchPlotGrid,
   fetchQuickNotes,
   fetchStoryHealthDashboard,
+  fetchThreadReports,
   updateClueDueChapter,
   type ChapterSummaryCardResponse,
   type PlotGridResponse,
   type QuickNoteItem,
   type StoryHealthDashboardResponse,
+  type ThreadBriefReportItem,
 } from '../api/stories'
 
 interface StoryHealthAndPlotPanelProps {
@@ -28,6 +30,7 @@ export function StoryHealthAndPlotPanel({
 }: StoryHealthAndPlotPanelProps) {
   const [health, setHealth] = useState<StoryHealthDashboardResponse | null>(null)
   const [grid, setGrid] = useState<PlotGridResponse | null>(null)
+  const [threadReports, setThreadReports] = useState<ThreadBriefReportItem[]>([])
   const [notes, setNotes] = useState<QuickNoteItem[]>([])
   const [summaryCard, setSummaryCard] = useState<ChapterSummaryCardResponse | null>(null)
   const [newThreadName, setNewThreadName] = useState('')
@@ -42,14 +45,16 @@ export function StoryHealthAndPlotPanel({
     if (!storyId) return
     setError(null)
     try {
-      const [h, g, n] = await Promise.all([
+      const [h, g, n, rep] = await Promise.all([
         fetchStoryHealthDashboard(storyId),
         fetchPlotGrid(storyId),
         fetchQuickNotes(storyId),
+        fetchThreadReports(storyId).catch(() => ({ story_id: storyId, reports: [] })),
       ])
       setHealth(h)
       setGrid(g)
       setNotes(n)
+      setThreadReports(rep.reports)
       if (!entryThreadId && g.threads.length > 0) {
         setEntryThreadId(g.threads[0].id)
       }
@@ -370,6 +375,32 @@ export function StoryHealthAndPlotPanel({
           </ul>
         )}
       </section>
+
+      {threadReports.length > 0 && (
+        <section className="panel-card">
+          <h3>Báo cáo tuyến truyện · hồi · phe · địa điểm</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.75rem' }}>
+            {threadReports.map((rep) => (
+              <article key={`${rep.scope_kind}-${rep.scope_id}`} className="clue-item" style={{ margin: 0 }}>
+                <strong>{rep.title}</strong>
+                <p className="muted-text" style={{ margin: '0.25rem 0' }}>{rep.current_state}</p>
+                {rep.recent_changes.length > 0 && (
+                  <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1rem', fontSize: '0.86rem' }}>
+                    {rep.recent_changes.map((rc, i) => (
+                      <li key={`rc-${i}`}>{rc}</li>
+                    ))}
+                  </ul>
+                )}
+                {rep.hanging_clues.length > 0 && (
+                  <p className="muted-text" style={{ margin: '0.25rem 0 0', fontSize: '0.84rem' }}>
+                    Đang treo: {rep.hanging_clues.join('; ')}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

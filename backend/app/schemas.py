@@ -396,6 +396,31 @@ class QaCitation(BaseModel):
     paragraph_id: str | None
     paragraph_position: int | None
     quote_text: str
+    evidence_type: str = "narrator"
+
+
+class SourceManifestEntry(BaseModel):
+    source_kind: str
+    source_id: str
+    chapter_number: int
+    paragraph_position: int | None = None
+    evidence_type: str = "narrator"
+    quote_text: str = ""
+
+
+class ThreadBriefReportItem(BaseModel):
+    scope_kind: str
+    scope_id: str
+    title: str
+    current_state: str
+    recent_changes: list[str] = []
+    hanging_clues: list[str] = []
+    fact_count: int = 0
+
+
+class StoryThreadReportsResponse(BaseModel):
+    story_id: str
+    reports: list[ThreadBriefReportItem]
 
 
 class EvidenceRef(BaseModel):
@@ -413,6 +438,12 @@ class QaAnswerResponse(BaseModel):
     found: bool
     answer: str
     citations: list[QaCitation]
+    conclusion: str = ""
+    evidence_summary: list[str] = []
+    inferences: list[str] = []
+    missing_data: list[str] = []
+    source_manifest: list[SourceManifestEntry] = []
+    retrieval_mode: str = "specific"
 
 
 class QaSuggestionsResponse(BaseModel):
@@ -801,6 +832,8 @@ class SystemSettingsResponse(BaseModel):
     session_ttl_hours: int
     dropbox_configured: bool
     dropbox_connected: bool
+    omniroute_enabled: bool = False
+    omniroute_configured: bool = False
 
 
 class SystemSettingsUpdateRequest(BaseModel):
@@ -809,6 +842,7 @@ class SystemSettingsUpdateRequest(BaseModel):
     local_backup_interval_minutes: int | None = None
     default_clue_threshold: int | None = None
     autostart_enabled: bool | None = None
+    omniroute_enabled: bool | None = None
 
 
 class StorageMoveRequest(BaseModel):

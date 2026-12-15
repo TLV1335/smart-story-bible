@@ -216,12 +216,44 @@ export interface QaCitation {
   postpone_reason?: string
 }
 
+export interface SourceManifestEntry {
+  source_kind: string
+  source_id: string
+  chapter_number: number
+  paragraph_position: number | null
+  evidence_type: string
+  quote_text: string
+}
+
 export interface QaAnswerResponse {
   story_id: string
   question: string
   found: boolean
   answer: string
   citations: QaCitation[]
+  conclusion?: string
+  evidence_summary?: string[]
+  inferences?: string[]
+  missing_data?: string[]
+  source_manifest?: SourceManifestEntry[]
+  retrieval_mode?: string
+}
+
+export interface ThreadBriefReportItem {
+  scope_kind: string
+  scope_id: string
+  title: string
+  current_state: string
+  recent_changes: string[]
+  hanging_clues: string[]
+  fact_count: number
+}
+
+export async function fetchThreadReports(storyId: string): Promise<{ story_id: string; reports: ThreadBriefReportItem[] }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<{ story_id: string; reports: ThreadBriefReportItem[] }>(
+    `/api/stories/${safeStoryId}/thread-reports`,
+  )
 }
 
 export interface VectorIndexResponse {
@@ -1203,6 +1235,8 @@ export interface SystemSettingsResponse {
   session_ttl_hours: number
   dropbox_configured: boolean
   dropbox_connected: boolean
+  omniroute_enabled?: boolean
+  omniroute_configured?: boolean
 }
 
 export interface SystemSettingsUpdatePayload {
@@ -1211,6 +1245,7 @@ export interface SystemSettingsUpdatePayload {
   local_backup_interval_minutes?: number
   default_clue_threshold?: number
   autostart_enabled?: boolean
+  omniroute_enabled?: boolean
 }
 
 export interface StorageMoveResponse {

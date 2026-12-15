@@ -1184,8 +1184,50 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               {qaAnswer && (
                 <div className="report-box">
                   <p>
-                    <strong>Trả lời:</strong> {qaAnswer.answer}
+                    <strong>Kết luận:</strong> {qaAnswer.conclusion || qaAnswer.answer}
                   </p>
+                  {qaAnswer.evidence_summary && qaAnswer.evidence_summary.length > 0 && (
+                    <div style={{ marginBottom: '0.5rem' }}>
+                      <strong>Căn cứ đối chiếu:</strong>
+                      <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.2rem' }}>
+                        {qaAnswer.evidence_summary.map((ev, i) => (
+                          <li key={`ev-${i}`}>{ev}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {qaAnswer.inferences && qaAnswer.inferences.length > 0 && (
+                    <div style={{ marginBottom: '0.5rem' }}>
+                      <strong>Suy luận tổng hợp (tách riêng với sự thật):</strong>
+                      <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.2rem' }}>
+                        {qaAnswer.inferences.map((inf, i) => (
+                          <li key={`inf-${i}`}>{inf}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {qaAnswer.missing_data && qaAnswer.missing_data.length > 0 && (
+                    <p className="muted-text" style={{ margin: '0.25rem 0 0.5rem' }}>
+                      <strong>Thiếu dữ kiện:</strong> {qaAnswer.missing_data.join(' · ')}
+                    </p>
+                  )}
+                  {qaAnswer.source_manifest && qaAnswer.source_manifest.length > 0 && (
+                    <details style={{ marginBottom: '0.6rem' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Manifest nguồn nội bộ ({qaAnswer.source_manifest.length} nguồn)
+                      </summary>
+                      <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.2rem', fontSize: '0.88rem' }}>
+                        {qaAnswer.source_manifest.map((src, idx) => (
+                          <li key={`mf-${src.source_id}-${idx}`}>
+                            [{src.source_kind} · Ch.{src.chapter_number}
+                            {src.paragraph_position ? `, đoạn ${src.paragraph_position}` : ''} · {src.evidence_type}] “
+                            {src.quote_text.slice(0, 90)}
+                            {src.quote_text.length > 90 ? '…' : ''}”
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {qaAnswer.citations.length > 0 && (
                     <ul className="search-results-list">
                       {qaAnswer.citations.map((cit, idx) => (
