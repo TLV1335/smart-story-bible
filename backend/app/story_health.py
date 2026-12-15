@@ -16,6 +16,8 @@ from app.schemas import (
     QuickNoteItem,
     StoryHealthDashboardResponse,
     StoryThreadItem,
+    StoryThreadReportsResponse,
+    ThreadBriefReportItem,
     ThreadEntryItem,
 )
 
@@ -296,3 +298,140 @@ def get_story_health_dashboard(conn: sqlite3.Connection, story_id: str) -> Story
         pending_review_count=int(dict(pending_row)["cnt"]) if pending_row else 0,
         open_contradictions_count=int(dict(open_contr_row)["cnt"]) if open_contr_row else 0,
     )
+
+
+def get_thread_brief_reports(conn: sqlite3.Connection, story_id: str) -> StoryThreadReportsResponse:
+    """Sinh báo cáo ngắn theo tuyến truyện, hồi, phe phái và địa điểm từ dữ kiện đã kiểm chứng."""
+    reports: list[ThreadBriefReportItem] = []
+    pending_clues = [c for c in list_clues(conn, story_id) if c.status == "pending"]
+
+    # 1. Theo tuyến truyện (plot_threads)
+    grid = get_plot_grid(conn, story_id)
+    for t in grid.threads:
+        recent = [
+            f"Ch.{e.chapter_number}: {e.summary}"
+            for e in sorted(t.entries, key=lambda x: x.chapter_number)[-3:]
+        ]
+        matching_clues = [
+            c.content
+            for c in pending_clues
+            if any(w in c.content.lower() for w in t.name.lower().split() if len(w) >= 2)
+        ][:3]
+        state = (
+            f"Đã ghi {len(t.entries)} mốc"
+            if t.entries
+            else "Chưa có mốc diễn biến nào trong tuyến này"
+        )
+        if t.is_cold:
+            state += f" (tạm lắng {t.cold_gap} chương)"
+        reports.append(
+            ThreadBriefReportItem(
+                scope_kind="thread",
+                scope_id=t.id,
+                title=f"Tuyến: {t.name}",
+                current_state=state,
+                recent_changes=recent,
+                hanging_clues=matching_clues,
+                fact_count=len(t.entries),
+            )
+        )
+
+    # 2. Theo hồi / phần truyện (story_arcs)
+    arcs = conn.execute(
+        "SELECT id, name, start_chapter, end_chapter, is_current FROM story_arcs WHERE story_id = ? ORDER BY arc_order ASC",
+        (story_id,),
+    ).fetchall()
+    for ar in arcs:
+        ad = dict(ar)
+        s_ch = int(ad["start_chapter"])
+        e_ch = int(ad["end_chapter"]) if ad["end_chapter"] is not None else 999999
+        facts_in_arc = conn.execute(
+            """
+            SELECT subject_name, predicate, object_name, start_chapter
+            FROM facts
+            WHERE story_id = ? AND review_status = 'approved' AND start_chapter BETWEEN ? AND ?
+            ORDER BY start_chapter DESC LIMIT 3
+            """,
+            (story_id, s_ch, e_ch),
+        ).fetchall()
+        arc_clues = [
+            c.content
+            for c in pending_clues
+            if c.planted_chapter is not None and s_ch <= c.planted_chapter <= e_ch
+        ][:3]
+        reports.append(
+            ThreadBriefReportItem(
+                scope_kind="arc",
+                scope_id=str(ad["id"]),
+                title=f"Hồi: {ad['name']}",
+                current_state=(
+                    f"Chương {s_ch}–{ad['end_chapter'] or 'nay'}"
+                    + (" (đang viết)" if ad["is_current"] else "")
+                ),
+                recent_changes=[
+                    f"Ch.{r['start_chapter']}: {r['subject_name']} {r['predicate']} {r['object_name']}".strip()
+                    for r in facts_in_arc
+                ],
+                hanging_clues=arc_clues,
+                fact_count=len(facts_in_arc),
+            )
+        )
+
+    # 3. Theo phe phái (entities.faction)
+    faction_rows = conn.execute(
+        """
+        SELECT faction, GROUP_CONCAT(primary_name, ', ') AS members, COUNT(*) AS cnt
+        FROM entities
+        WHERE story_id = ? AND kind = 'character' AND TRIM(faction) != ''
+        GROUP BY faction
+        ORDER BY cnt DESC, faction ASC
+        """,
+        (story_id,),
+    ).fetchall()
+    for fr in faction_rows:
+        fd = dict(fr)
+        reports.append(
+            ThreadBriefReportItem(
+                scope_kind="faction",
+                scope_id=str(fd["faction"]),
+                title=f"Phe: {fd['faction']}",
+                current_state=f"{fd['cnt']} nhân vật: {fd['members']}",
+                recent_changes=[],
+                hanging_clues=[],
+                fact_count=int(fd["cnt"]),
+            )
+        )
+
+    # 4. Theo địa điểm (locations + character_locations)
+    loc_rows = conn.execute(
+        """
+        SELECT l.id, l.name, COUNT(cl.id) AS visit_count, MAX(cl.from_chapter) AS last_ch
+        FROM locations l
+        LEFT JOIN character_locations cl ON cl.location_id = l.id AND cl.story_id = l.story_id AND cl.review_status = 'approved'
+        WHERE l.story_id = ?
+        GROUP BY l.id
+        ORDER BY visit_count DESC, l.name ASC
+        LIMIT 8
+        """,
+        (story_id,),
+    ).fetchall()
+    for lr in loc_rows:
+        ld = dict(lr)
+        last_ch = ld.get("last_ch")
+        reports.append(
+            ThreadBriefReportItem(
+                scope_kind="location",
+                scope_id=str(ld["id"]),
+                title=f"Địa điểm: {ld['name']}",
+                current_state=(
+                    f"Có {ld['visit_count']} lượt hiện diện (gần nhất Ch.{last_ch})"
+                    if last_ch is not None
+                    else "Chưa ghi nhận nhân vật có mặt"
+                ),
+                recent_changes=[],
+                hanging_clues=[],
+                fact_count=int(ld["visit_count"]),
+            )
+        )
+
+    return StoryThreadReportsResponse(story_id=story_id, reports=reports)

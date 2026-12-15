@@ -64,6 +64,7 @@ from app.story_health import (
     get_chapter_summary_card,
     get_plot_grid,
     get_story_health_dashboard,
+    get_thread_brief_reports,
     list_quick_notes,
     update_clue_due_chapter,
 )
@@ -268,6 +269,7 @@ from app.schemas import (
     StoryCreateRequest,
     StoryListResponse,
     StoryOverview,
+    StoryThreadReportsResponse,
     StorySummary,
     StorageMoveRequest,
     StorageMoveResponse,
@@ -1170,6 +1172,7 @@ def save_system_settings(payload: SystemSettingsUpdateRequest, request: Request)
             local_backup_interval_minutes=payload.local_backup_interval_minutes,
             default_clue_threshold=payload.default_clue_threshold,
             autostart_enabled=payload.autostart_enabled,
+            omniroute_enabled=payload.omniroute_enabled,
         )
         return SystemSettingsResponse(**updated)
     except ValueError as exc:
@@ -1602,6 +1605,17 @@ def read_story_health_dashboard(story_id: str, request: Request) -> StoryHealthD
         return get_story_health_dashboard(conn, story_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/thread-reports", response_model=StoryThreadReportsResponse)
+def get_story_thread_reports_route(story_id: str, request: Request) -> StoryThreadReportsResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return get_thread_brief_reports(conn, story_id)
     finally:
         conn.close()
 
