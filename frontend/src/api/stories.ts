@@ -187,6 +187,8 @@ export interface FactImportResponse {
   skipped_count: number
   rejected_count: number
   deferred_count: number
+  replaced_count?: number
+  removed_compound_entities?: number
   accepted: FactItem[]
   rejected: RejectedFactItem[]
 }
@@ -620,11 +622,13 @@ export async function importFactsFile(
   storyId: string,
   file: File,
   onlyFirst5Chapters: boolean,
+  replaceExisting = false,
 ): Promise<FactImportResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const formData = new FormData()
   formData.append('file', file)
   formData.append('only_first_5_chapters', String(onlyFirst5Chapters))
+  formData.append('replace_existing', String(replaceExisting))
   return requestJson<FactImportResponse>(`/api/stories/${safeStoryId}/facts/import-file`, {
     method: 'POST',
     body: formData,
