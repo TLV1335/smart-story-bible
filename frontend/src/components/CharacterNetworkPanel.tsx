@@ -239,8 +239,9 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
 
   useEffect(() => {
     if (!storyId) return
+    const safeStorageKey = `ssb:networkView:${storyId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
     try {
-      const raw = localStorage.getItem(`ssb:networkView:${storyId}`)
+      const raw = localStorage.getItem(safeStorageKey)
       if (raw) {
         const parsed = JSON.parse(raw) as { x?: number; y?: number; scale?: number }
         const nx = typeof parsed.x === 'number' ? Math.max(-360, Math.min(360, parsed.x)) : 0
@@ -258,8 +259,9 @@ export function CharacterNetworkPanel({ storyId, atChapter }: CharacterNetworkPa
 
   useEffect(() => {
     if (!storyId) return
+    const safeStorageKey = `ssb:networkView:${storyId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
     try {
-      localStorage.setItem(`ssb:networkView:${storyId}`, JSON.stringify({ x: pan.x, y: pan.y, scale: zoomScale }))
+      localStorage.setItem(safeStorageKey, JSON.stringify({ x: pan.x, y: pan.y, scale: zoomScale }))
     } catch {
       // Bỏ qua
     }
