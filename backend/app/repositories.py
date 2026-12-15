@@ -93,15 +93,25 @@ def get_story_overview(conn: sqlite3.Connection, story_id: str) -> StoryOverview
     if story is None:
         return None
 
-    chapter_count = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM chapters WHERE story_id = ?",
-        (story_id,),
-    ).fetchone()["cnt"]
+    chapter_count = int(
+        conn.execute(
+            "SELECT COUNT(*) AS cnt FROM chapters WHERE story_id = ?",
+            (story_id,),
+        ).fetchone()["cnt"]
+    )
 
-    character_count = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM entities WHERE story_id = ? AND kind = 'character'",
-        (story_id,),
-    ).fetchone()["cnt"]
+    paragraph_count = int(
+        conn.execute(
+            "SELECT COUNT(*) AS cnt FROM paragraphs WHERE story_id = ?",
+            (story_id,),
+        ).fetchone()["cnt"]
+    )
+
+    chars = list_characters(conn, story_id)
+    if paragraph_count > 0:
+        character_count = sum(1 for c in chars if not c.is_suspect)
+    else:
+        character_count = sum(1 for c in chars if not is_compound_character_name(c.primary_name))
 
     pending_clue_count = conn.execute(
         "SELECT COUNT(*) AS cnt FROM clues WHERE story_id = ? AND status = 'pending'",
@@ -504,7 +514,12 @@ def get_chapter_detail(
         "SELECT id FROM chapters WHERE story_id = ? AND number > ? ORDER BY number ASC LIMIT 1",
         (story_id, chap_num),
     ).fetchone()
-    entity_links = _list_story_entity_links(conn, story_id)
+    entity_links = _list_story_entity_links(
+        conn,
+        story_id,
+        chapter_paragraphs=[str(r["content"]) for r in para_rows],
+        chapter_number=chap_num,
+    )
     return ChapterDetailResponse(
         id=chap["id"],
         story_id=chap["story_id"],
@@ -527,7 +542,12 @@ def get_chapter_detail(
     )
 
 
-def _list_story_entity_links(conn: sqlite3.Connection, story_id: str) -> list[ChapterEntityMatchItem]:
+def _list_story_entity_links(
+    conn: sqlite3.Connection,
+    story_id: str,
+    chapter_paragraphs: list[str] | None = None,
+    chapter_number: int | None = None,
+) -> list[ChapterEntityMatchItem]:
     entity_rows = conn.execute(
         "SELECT id, primary_name, kind FROM entities WHERE story_id = ? ORDER BY primary_name ASC",
         (story_id,),
@@ -541,19 +561,48 @@ def _list_story_entity_links(conn: sqlite3.Connection, story_id: str) -> list[Ch
         adata = dict(row)
         aliases_by_id[str(adata["entity_id"])].append(str(adata["alias_name"]))
 
+    norm_paras = [normalize_for_match(p) for p in chapter_paragraphs] if chapter_paragraphs is not None else None
+    chapter_fact_names: set[str] = set()
+    if chapter_number is not None:
+        f_rows = conn.execute(
+            """
+            SELECT subject_name, object_name
+            FROM facts
+            WHERE story_id = ? AND review_status = 'approved' AND start_chapter = ?
+            """,
+            (story_id, chapter_number),
+        ).fetchall()
+        for fr in f_rows:
+            chapter_fact_names.add(str(fr["subject_name"]).strip().lower())
+            chapter_fact_names.add(str(fr["object_name"]).strip().lower())
+
     links: list[ChapterEntityMatchItem] = []
     seen_names: set[str] = set()
     for row in entity_rows:
         edata = dict(row)
         eid = str(edata["id"])
         pname = str(edata["primary_name"])
+        kind = str(edata["kind"])
+        if kind == "character" and is_compound_character_name(pname):
+            continue
+        aliases = aliases_by_id.get(eid, [])
+        mention_count = 0
+        is_present = False
+        if norm_paras is not None:
+            pat = _build_name_regex([pname, *aliases])
+            if pat is not None:
+                mention_count = sum(len(pat.findall(t)) for t in norm_paras)
+            names_lower = {pname.strip().lower(), *(a.strip().lower() for a in aliases if a.strip())}
+            is_present = mention_count >= 2 or bool(names_lower & chapter_fact_names)
         seen_names.add(pname.strip().lower())
         links.append(
             ChapterEntityMatchItem(
                 entity_id=eid,
                 primary_name=pname,
-                kind=str(edata["kind"]),
-                aliases=aliases_by_id.get(eid, []),
+                kind=kind,
+                aliases=aliases,
+                mention_count=mention_count,
+                is_present=is_present,
             )
         )
 
@@ -779,8 +828,18 @@ def _clean_aliases(primary_name: str, aliases: list[str]) -> list[str]:
 COMMON_ALIAS_STOPWORDS = frozenset({
     "anh", "em", "cô", "chú", "bác", "ông", "bà", "cậu", "chị", "con",
     "nó", "hắn", "ta", "tôi", "mình", "người", "bạn", "thầy", "trò",
-    "vua", "tên", "gã", "ả", "y", "nàng", "chàng",
+    "vua", "tên", "gã", "ả", "y", "nàng", "chàng", "mai", "nay",
+    "qua", "sau", "trước", "khi", "lúc", "đứa", "kẻ",
 })
+
+
+def is_compound_character_name(name: str) -> bool:
+    clean = name.strip()
+    if not clean:
+        return False
+    if re.search(r"(?:\b(?:và|cùng)\b|[,&/])", clean, flags=re.IGNORECASE):
+        return True
+    return len(clean.split()) > 5
 
 
 def _build_name_regex(names: list[str]) -> re.Pattern[str] | None:
@@ -800,8 +859,8 @@ def _build_name_regex(names: list[str]) -> re.Pattern[str] | None:
     parts: list[str] = []
     for term in terms:
         escaped = re.escape(term)
-        # Tên đơn ngắn 2-3 ký tự viết hoa đầu (vd: "An") so khớp phân biệt hoa/thường để không đếm từ thường ("bình an").
-        if len(term) <= 3 and " " not in term and term[0].isupper():
+        # Tên đơn viết hoa đầu (vd: "Mai", "Thanh", "An") luôn so khớp phân biệt hoa/thường để không đếm từ thường ("ngày mai", "âm thanh").
+        if " " not in term and term[0].isupper():
             parts.append(escaped)
         else:
             parts.append(f"(?i:{escaped})")
@@ -835,6 +894,8 @@ def create_character(
     clean_primary = primary_name.strip()
     if not clean_primary:
         raise ValueError("Tên chính của nhân vật không được để trống.")
+    if is_compound_character_name(clean_primary):
+        raise ValueError("Không dùng tên ghép nhiều nhân vật (chứa 'và', ',', '&'). Hãy tạo từng nhân vật riêng.")
     clean_alias_list = _clean_aliases(clean_primary, aliases)
     char_id = str(uuid.uuid4())
 
@@ -927,6 +988,13 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
                         first_ch = ch_num
                     if last_ch is None or ch_num > last_ch:
                         last_ch = ch_num
+        is_compound = is_compound_character_name(primary_name)
+        is_suspect = is_compound or total == 0
+        suspect_reason: str | None = None
+        if is_compound:
+            suspect_reason = "Tên cụm nhiều nhân vật"
+        elif total == 0:
+            suspect_reason = "0 lần xuất hiện trong văn bản"
         summaries.append(
             CharacterSummary(
                 id=char_id,
@@ -935,6 +1003,8 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
                 total_mentions=total,
                 first_chapter=first_ch,
                 last_chapter=last_ch,
+                is_suspect=is_suspect,
+                suspect_reason=suspect_reason,
             )
         )
     return summaries
@@ -1650,7 +1720,7 @@ def import_facts(
                     (story_id,),
                 ).fetchall()
             }
-            if subj_clean and subj_clean.lower() not in existing_names:
+            if subj_clean and not is_compound_character_name(subj_clean) and subj_clean.lower() not in existing_names:
                 conn.execute(
                     "INSERT INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, 'character', ?)",
                     (f"char-{uuid.uuid4().hex[:8]}", story_id, subj_clean),

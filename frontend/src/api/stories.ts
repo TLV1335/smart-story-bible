@@ -67,6 +67,8 @@ export interface ChapterEntityMatchItem {
   primary_name: string
   kind: string
   aliases: string[]
+  mention_count?: number
+  is_present?: boolean
 }
 
 export interface EntityProfileFactItem {
@@ -127,6 +129,8 @@ export interface CharacterSummary {
   total_mentions: number
   first_chapter: number | null
   last_chapter: number | null
+  is_suspect?: boolean
+  suspect_reason?: string | null
 }
 
 export interface CharacterChapterHit {

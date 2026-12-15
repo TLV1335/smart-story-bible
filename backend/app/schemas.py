@@ -103,6 +103,8 @@ class ChapterEntityMatchItem(BaseModel):
     primary_name: str
     kind: str
     aliases: list[str] = []
+    mention_count: int = 0
+    is_present: bool = False
 
 
 class EntityProfileFactItem(BaseModel):
@@ -172,6 +174,8 @@ class CharacterSummary(BaseModel):
     total_mentions: int
     first_chapter: int | None
     last_chapter: int | None
+    is_suspect: bool = False
+    suspect_reason: str | None = None
 
 
 class CharacterListResponse(BaseModel):
