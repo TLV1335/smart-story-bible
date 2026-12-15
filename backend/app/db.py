@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS network_edge_overrides (
     is_directed INTEGER NOT NULL DEFAULT 0,
     direction_source TEXT NOT NULL DEFAULT '',
     direction_target TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT 'author',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (story_id, edge_key),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
@@ -273,6 +274,7 @@ CREATE TABLE IF NOT EXISTS agent_tokens (
     token_prefix TEXT NOT NULL,
     can_read INTEGER NOT NULL DEFAULT 1,
     can_write INTEGER NOT NULL DEFAULT 0,
+    allowed_ops TEXT NOT NULL DEFAULT '',
     revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     last_used_at TEXT NOT NULL DEFAULT '',
@@ -564,6 +566,23 @@ def _ensure_vector_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE paragraph_vectors ADD COLUMN chapter_id TEXT NOT NULL DEFAULT ''")
 
 
+def _ensure_gateway_and_network_columns(conn: sqlite3.Connection) -> None:
+    edge_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(network_edge_overrides)").fetchall()
+    }
+    if "updated_by" not in edge_cols:
+        conn.execute(
+            "ALTER TABLE network_edge_overrides ADD COLUMN updated_by TEXT NOT NULL DEFAULT 'author'"
+        )
+    tok_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(agent_tokens)").fetchall()
+    }
+    if "allowed_ops" not in tok_cols:
+        conn.execute(
+            "ALTER TABLE agent_tokens ADD COLUMN allowed_ops TEXT NOT NULL DEFAULT ''"
+        )
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -574,5 +593,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_fact_columns(conn)
         _ensure_entity_columns(conn)
         _ensure_vector_columns(conn)
+        _ensure_gateway_and_network_columns(conn)
     finally:
         conn.close()

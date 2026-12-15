@@ -1093,6 +1093,7 @@ class AgentTokenCreateRequest(BaseModel):
     agent_name: str
     can_read: bool = True
     can_write: bool = False
+    allowed_ops: list[str] = []
 
 
 class AgentGatewayNoteRequest(BaseModel):

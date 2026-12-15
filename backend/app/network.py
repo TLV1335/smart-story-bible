@@ -121,6 +121,7 @@ def save_network_edge_override(
     is_directed: bool,
     direction_source: str | None,
     direction_target: str | None,
+    actor: str = "author",
 ) -> dict[str, Any]:
     if conn.execute("SELECT 1 FROM stories WHERE id = ?", (story_id,)).fetchone() is None:
         raise ValueError("Không tìm thấy truyện được chọn.")
@@ -130,20 +131,35 @@ def save_network_edge_override(
     edge_key = _canonical_edge_key(source_name.strip(), target_name.strip())
     dir_src = (direction_source or "").strip() if is_directed else ""
     dir_tgt = (direction_target or "").strip() if is_directed else ""
+    clean_actor = actor.strip() or "author"
+    if clean_actor != "author":
+        existing = conn.execute(
+            "SELECT updated_by, short_label FROM network_edge_overrides WHERE story_id = ? AND edge_key = ?",
+            (story_id, edge_key),
+        ).fetchone()
+        if existing is not None and str(existing["updated_by"]) == "author":
+            return {
+                "edge_key": edge_key,
+                "short_label": str(existing["short_label"]),
+                "saved": False,
+                "author_locked": True,
+                "message": "Nhãn này đã được tác giả sửa tay nên không ghi đè.",
+            }
     with conn:
         conn.execute(
             """
             INSERT INTO network_edge_overrides (
-                story_id, edge_key, short_label, is_directed, direction_source, direction_target, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+                story_id, edge_key, short_label, is_directed, direction_source, direction_target, updated_by, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
             ON CONFLICT(story_id, edge_key) DO UPDATE SET
                 short_label = excluded.short_label,
                 is_directed = excluded.is_directed,
                 direction_source = excluded.direction_source,
                 direction_target = excluded.direction_target,
+                updated_by = excluded.updated_by,
                 updated_at = datetime('now')
             """,
-            (story_id, edge_key, clean_label, 1 if is_directed else 0, dir_src, dir_tgt),
+            (story_id, edge_key, clean_label, 1 if is_directed else 0, dir_src, dir_tgt, clean_actor),
         )
     return {
         "edge_key": edge_key,
@@ -151,6 +167,8 @@ def save_network_edge_override(
         "is_directed": is_directed,
         "direction_source": dir_src or None,
         "direction_target": dir_tgt or None,
+        "saved": True,
+        "author_locked": False,
     }
 
 
