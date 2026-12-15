@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from .repositories import is_compound_character_name
+from .repositories import is_background_character_name, is_compound_character_name
 from .schemas import (
     CharacterNetworkResponse,
     NetworkEdgeItem,
@@ -192,23 +192,29 @@ def analyze_character_network(
     conn: sqlite3.Connection,
     story_id: str,
     at_chapter: int | None = None,
+    include_background: bool = False,
 ) -> CharacterNetworkResponse:
     story_row = conn.execute("SELECT id FROM stories WHERE id = ?", (story_id,)).fetchone()
     if story_row is None:
         raise ValueError("Không tìm thấy truyện được chọn.")
 
     char_rows = conn.execute(
-        "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character' ORDER BY primary_name ASC",
+        "SELECT id, primary_name, is_background FROM entities WHERE story_id = ? AND kind = 'character' ORDER BY primary_name ASC",
         (story_id,),
     ).fetchall()
 
     name_to_canonical: dict[str, tuple[str, str]] = {}
     canonical_chars: dict[str, str] = {}
+    bg_by_name: dict[str, bool] = {}
     for row in char_rows:
         cdata: dict[str, Any] = dict(row)
         cid = str(cdata["id"])
         pname = str(cdata["primary_name"])
         if is_compound_character_name(pname):
+            continue
+        is_bg = bool(cdata.get("is_background")) or is_background_character_name(pname)
+        bg_by_name[pname] = is_bg
+        if is_bg and not include_background:
             continue
         canonical_chars[cid] = pname
         name_to_canonical[pname.strip().lower()] = (cid, pname)
@@ -230,7 +236,7 @@ def analyze_character_network(
         params.extend([at_chapter, at_chapter])
 
     fact_rows = conn.execute(
-        f"SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, e.quote_text "
+        f"SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter, COALESCE(f.fact_tier, 'core') AS fact_tier, e.quote_text "
         f"FROM facts f JOIN evidences e ON e.id = f.evidence_id "
         f"WHERE f.story_id = ? AND f.review_status = 'approved' AND f.scene_context = 'main'{chapter_clause} "
         f"ORDER BY f.start_chapter ASC, f.created_at ASC",
@@ -243,6 +249,8 @@ def analyze_character_network(
 
     for row in fact_rows:
         fdata: dict[str, Any] = dict(row)
+        if str(fdata.get("fact_tier") or "core") == "detail":
+            continue
         subj_key = str(fdata["subject_name"]).strip().lower()
         obj_key = str(fdata["object_name"]).strip().lower()
         if not obj_key or subj_key not in name_to_canonical or obj_key not in name_to_canonical:
@@ -299,6 +307,7 @@ def analyze_character_network(
             neighbors_count=len(neighbors.get(pname, set())),
             fact_count=fact_counts.get(pname, 0),
             is_central=(pname == central_name),
+            is_background=bg_by_name.get(pname, False),
             x=saved_positions[pname][0] if pname in saved_positions else None,
             y=saved_positions[pname][1] if pname in saved_positions else None,
         )

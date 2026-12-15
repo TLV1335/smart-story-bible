@@ -328,3 +328,63 @@ def test_network_positions_edge_overrides_and_action_label_cleanup(tmp_path: Pat
     assert reloaded_edge["is_directed"] is True
     assert reloaded_edge["direction_source"] == "Linh"
     assert reloaded_edge["direction_target"] == "Hoàng Anh"
+
+
+def test_network_excludes_detail_events_and_hides_background_characters_by_default(tmp_path: Path) -> None:
+    db_file = tmp_path / "net_filter.sqlite3"
+    init_db(db_file)
+    app = create_app(db_path=db_file)
+    client = TestClient(app)
+    client.post("/api/stories/demo-seed")
+
+    chaps = client.get("/api/stories/mau-giang-ho/chapters").json()["chapters"]
+    detail = client.get(f"/api/stories/mau-giang-ho/chapters/{chaps[0]['id']}").json()
+    quote = detail["paragraphs"][0]["content"]
+
+    assert client.post("/api/stories/mau-giang-ho/characters", json={"primary_name": "Nhân viên nam", "aliases": []}).status_code == 200
+    imp = client.post(
+        "/api/stories/mau-giang-ho/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "đồng minh",
+                    "object": "Tô Mộc",
+                    "start_chapter": 1,
+                    "certainty": "confirmed",
+                    "evidence_type": "dialogue",
+                    "evidence": {"chapter_number": 1, "paragraph_position": 1, "quote_text": quote},
+                },
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "mặc",
+                    "object": "Tô Mộc",
+                    "start_chapter": 1,
+                    "certainty": "confirmed",
+                    "fact_tier": "detail",
+                    "evidence_type": "action",
+                    "evidence": {"chapter_number": 1, "paragraph_position": 1, "quote_text": quote},
+                },
+                {
+                    "subject": "Nhân viên nam",
+                    "relation": "phục vụ",
+                    "object": "Lâm Phong",
+                    "start_chapter": 1,
+                    "certainty": "confirmed",
+                    "evidence": {"chapter_number": 1, "paragraph_position": 1, "quote_text": quote},
+                },
+            ]
+        },
+    )
+    assert imp.status_code == 200
+    accepted = imp.json()["accepted"]
+    assert accepted[0]["evidence_type"] == "dialogue"
+    assert accepted[1]["fact_tier"] == "detail"
+
+    net_default = client.get("/api/stories/mau-giang-ho/network").json()
+    assert all(n["name"] != "Nhân viên nam" for n in net_default["nodes"])
+    edge_lm = next(e for e in net_default["edges"] if {e["source_name"], e["target_name"]} == {"Lâm Phong", "Tô Mộc"})
+    assert all(s["relation"] != "mặc" for s in edge_lm["steps"])
+
+    net_with_bg = client.get("/api/stories/mau-giang-ho/network?include_background=true").json()
+    assert any(n["name"] == "Nhân viên nam" for n in net_with_bg["nodes"])

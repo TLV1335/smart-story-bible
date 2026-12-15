@@ -174,6 +174,7 @@ class CharacterSummary(BaseModel):
     total_mentions: int
     first_chapter: int | None
     last_chapter: int | None
+    is_background: bool = False
     is_suspect: bool = False
     suspect_reason: str | None = None
 
@@ -289,6 +290,8 @@ class FactImportItem(BaseModel):
     end_chapter: int | None = None
     scene_context: str = "main"
     certainty: str = "confirmed"
+    fact_tier: str = "auto"
+    evidence_type: str = "narrator"
     world_truth: str = ""
     character_knowledge_note: str = ""
     reader_seen_note: str = ""
@@ -325,6 +328,8 @@ class FactItem(BaseModel):
     quote_text: str
     evidence_status: str
     review_status: str = "approved"
+    fact_tier: str = "core"
+    evidence_type: str = "narrator"
     review_note: str = ""
     reviewed_at: str = ""
     world_truth: str = ""
@@ -461,6 +466,7 @@ class NetworkNodeItem(BaseModel):
     neighbors_count: int
     fact_count: int
     is_central: bool
+    is_background: bool = False
     x: float | None = None
     y: float | None = None
 

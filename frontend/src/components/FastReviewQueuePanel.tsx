@@ -241,6 +241,15 @@ export function FastReviewQueuePanel({
                     Chương {fact.chapter_number}
                     {fact.paragraph_position !== null ? `, đoạn ${fact.paragraph_position}` : ''} · Mức chắc chắn:{' '}
                     {fact.certainty === 'confirmed' ? 'Chắc chắn' : fact.certainty === 'inferred' ? 'Suy luận' : 'Chưa chắc'}
+                    {' · '}Loại:{' '}
+                    {fact.evidence_type === 'dialogue'
+                      ? 'Nhân vật nói'
+                      : fact.evidence_type === 'action'
+                        ? 'Hành động cho thấy'
+                        : fact.evidence_type === 'ai_inferred'
+                          ? 'AI suy luận'
+                          : 'Truyện nói thẳng'}
+                    {fact.fact_tier === 'detail' ? ' · Tầng thấp' : ''}
                     {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
                   </span>
                   <span className="clue-quote">“{fact.quote_text}”</span>

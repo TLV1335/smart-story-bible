@@ -99,14 +99,12 @@ def get_story_overview(conn: sqlite3.Connection, story_id: str) -> StoryOverview
             (story_id,),
         ).fetchone()["cnt"]
     )
-
     paragraph_count = int(
         conn.execute(
             "SELECT COUNT(*) AS cnt FROM paragraphs WHERE story_id = ?",
             (story_id,),
         ).fetchone()["cnt"]
     )
-
     chars = list_characters(conn, story_id)
     if paragraph_count > 0:
         character_count = sum(1 for c in chars if not c.is_suspect)
@@ -832,6 +830,67 @@ COMMON_ALIAS_STOPWORDS = frozenset({
     "qua", "sau", "trước", "khi", "lúc", "đứa", "kẻ",
 })
 
+BACKGROUND_ROLE_KEYWORDS: tuple[str, ...] = (
+    "nhân viên nam",
+    "nhân viên nữ",
+    "nhân viên",
+    "bảo vệ",
+    "tài xế",
+    "lễ tân",
+    "phục vụ",
+    "bồi bàn",
+    "người qua đường",
+    "khách hàng",
+    "quần chúng",
+    "vệ sĩ",
+    "y tá",
+)
+
+DETAIL_PREDICATE_PREFIXES: tuple[str, ...] = (
+    "mặc",
+    "đeo",
+    "cầm",
+    "nhìn",
+    "ngồi",
+    "đứng",
+    "bước",
+    "cười",
+    "gật",
+    "lắc đầu",
+    "báo cáo số liệu",
+    "uống",
+    "ăn",
+    "đặt ly",
+)
+
+CORE_SIGNAL_KEYWORDS: tuple[str, ...] = (
+    "bí mật",
+    "lời hứa",
+    "thỏa thuận",
+    "hợp đồng",
+    "giá rẻ",
+    "nô lệ",
+    "bạn gái",
+    "bạn trai",
+    "người yêu",
+    "vợ",
+    "chồng",
+    "kẻ thù",
+    "đối thủ",
+    "đồng minh",
+    "phản bội",
+    "nợ",
+    "giết",
+    "chết",
+    "tại ",
+    "ở ",
+    "chuyển về",
+    "quán massage",
+    "căn hộ",
+)
+
+VALID_EVIDENCE_TYPES = frozenset({"narrator", "dialogue", "action", "ai_inferred"})
+
 
 def is_compound_character_name(name: str) -> bool:
     clean = name.strip()
@@ -840,6 +899,36 @@ def is_compound_character_name(name: str) -> bool:
     if re.search(r"(?:\b(?:và|cùng)\b|[,&/])", clean, flags=re.IGNORECASE):
         return True
     return len(clean.split()) > 5
+
+
+def is_background_character_name(name: str) -> bool:
+    clean = name.strip().lower()
+    if not clean:
+        return False
+    return any(clean == kw or clean.startswith(f"{kw} ") for kw in BACKGROUND_ROLE_KEYWORDS)
+
+
+def _classify_fact_tier(
+    predicate: str,
+    object_val: str,
+    world_truth: str,
+    requested_tier: str = "auto",
+) -> str:
+    req = requested_tier.strip().lower()
+    if req in ("core", "detail"):
+        return req
+    combined = f"{predicate} {object_val} {world_truth}".strip().lower()
+    if any(kw in combined for kw in CORE_SIGNAL_KEYWORDS):
+        return "core"
+    pred_lower = predicate.strip().lower()
+    if any(pred_lower.startswith(pref) for pref in DETAIL_PREDICATE_PREFIXES):
+        return "detail"
+    return "core"
+
+
+def _normalize_evidence_type(raw: str) -> str:
+    clean = raw.strip().lower()
+    return clean if clean in VALID_EVIDENCE_TYPES else "narrator"
 
 
 def _build_name_regex(names: list[str]) -> re.Pattern[str] | None:
@@ -898,11 +987,12 @@ def create_character(
         raise ValueError("Không dùng tên ghép nhiều nhân vật (chứa 'và', ',', '&'). Hãy tạo từng nhân vật riêng.")
     clean_alias_list = _clean_aliases(clean_primary, aliases)
     char_id = str(uuid.uuid4())
+    is_bg = 1 if is_background_character_name(clean_primary) else 0
 
     with conn:
         conn.execute(
-            "INSERT INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, 'character', ?)",
-            (char_id, story_id, clean_primary),
+            "INSERT INTO entities (id, story_id, kind, primary_name, is_background) VALUES (?, ?, 'character', ?, ?)",
+            (char_id, story_id, clean_primary, is_bg),
         )
         for alias in clean_alias_list:
             conn.execute(
@@ -919,6 +1009,7 @@ def create_character(
         total_mentions=detail.total_mentions,
         first_chapter=detail.first_chapter,
         last_chapter=detail.last_chapter,
+        is_background=bool(is_bg),
     )
 
 
@@ -973,6 +1064,13 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
     ).fetchall()
     norm_paras = [(int(r["chapter_number"]), normalize_for_match(r["content"])) for r in para_rows]
 
+    bg_map = {
+        str(r["id"]): bool(r["is_background"])
+        for r in conn.execute(
+            "SELECT id, is_background FROM entities WHERE story_id = ? AND kind = 'character'",
+            (story_id,),
+        ).fetchall()
+    }
     summaries: list[CharacterSummary] = []
     for char_id, primary_name, aliases in chars:
         pattern = _build_name_regex([primary_name, *aliases])
@@ -989,6 +1087,7 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
                     if last_ch is None or ch_num > last_ch:
                         last_ch = ch_num
         is_compound = is_compound_character_name(primary_name)
+        is_bg = bg_map.get(char_id, False) or is_background_character_name(primary_name)
         is_suspect = is_compound or total == 0
         suspect_reason: str | None = None
         if is_compound:
@@ -1003,6 +1102,7 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
                 total_mentions=total,
                 first_chapter=first_ch,
                 last_chapter=last_ch,
+                is_background=is_bg,
                 is_suspect=is_suspect,
                 suspect_reason=suspect_reason,
             )
@@ -1537,6 +1637,8 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         quote_text=data["quote_text"],
         evidence_status=data["evidence_status"],
         review_status=data["review_status"],
+        fact_tier=str(data.get("fact_tier") or "core"),
+        evidence_type=str(data.get("evidence_type") or "narrator"),
         review_note=data["review_note"],
         reviewed_at=data["reviewed_at"],
         world_truth=world_truth,
@@ -1577,6 +1679,8 @@ def list_facts_for_character(
             f.scene_context,
             f.certainty,
             f.review_status,
+            f.fact_tier,
+            f.evidence_type,
             f.review_note,
             f.reviewed_at,
             f.world_truth,
@@ -1777,6 +1881,8 @@ def import_facts(
             fact_id = str(uuid.uuid4())
             start_chap = item.start_chapter if item.start_chapter is not None else chap_num
             review_status = "approved" if item.certainty == "confirmed" else "pending"
+            fact_tier = _classify_fact_tier(item.relation, item.object, item.world_truth, item.fact_tier)
+            evidence_type = _normalize_evidence_type(item.evidence_type)
             conn.execute(
                 """
                 INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status)
@@ -1789,10 +1895,11 @@ def import_facts(
                 INSERT INTO facts (
                     id, story_id, subject_name, predicate, object_name,
                     start_chapter, end_chapter, scene_context, certainty, review_status,
+                    fact_tier, evidence_type,
                     world_truth, character_knowledge_note, reader_seen_note, reader_seen_chapter,
                     evidence_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fact_id,
@@ -1805,6 +1912,8 @@ def import_facts(
                     item.scene_context,
                     item.certainty,
                     review_status,
+                    fact_tier,
+                    evidence_type,
                     item.world_truth.strip(),
                     item.character_knowledge_note.strip(),
                     item.reader_seen_note.strip(),
@@ -1829,6 +1938,8 @@ def import_facts(
                     quote_text=quote_raw,
                     evidence_status="valid",
                     review_status=review_status,
+                    fact_tier=fact_tier,
+                    evidence_type=evidence_type,
                     review_note="",
                     reviewed_at="",
                     world_truth=item.world_truth.strip(),
@@ -1859,9 +1970,10 @@ def import_facts(
                 ).fetchall()
             }
             if subj_clean and not is_compound_character_name(subj_clean) and subj_clean.lower() not in existing_names:
+                is_bg = 1 if is_background_character_name(subj_clean) else 0
                 conn.execute(
-                    "INSERT INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, 'character', ?)",
-                    (f"char-{uuid.uuid4().hex[:8]}", story_id, subj_clean),
+                    "INSERT INTO entities (id, story_id, kind, primary_name, is_background) VALUES (?, ?, 'character', ?, ?)",
+                    (f"char-{uuid.uuid4().hex[:8]}", story_id, subj_clean, is_bg),
                 )
         if accepted:
             min_ch = min(f.chapter_number for f in accepted)
@@ -1920,6 +2032,8 @@ def list_review_queue(
             f.scene_context,
             f.certainty,
             f.review_status,
+            f.fact_tier,
+            f.evidence_type,
             f.review_note,
             f.reviewed_at,
             f.world_truth,
@@ -1989,6 +2103,8 @@ def review_fact(
             f.scene_context,
             f.certainty,
             f.review_status,
+            f.fact_tier,
+            f.evidence_type,
             f.review_note,
             f.reviewed_at,
             f.world_truth,
@@ -2053,7 +2169,7 @@ def update_fact_knowledge_layers(
         SELECT
             f.id, f.subject_name, f.predicate, f.object_name,
             f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.review_note, f.reviewed_at,
+            f.review_status, f.fact_tier, f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
             p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
@@ -2100,7 +2216,7 @@ def update_fact_inline(
         SELECT
             f.id, f.subject_name, f.predicate, f.object_name,
             f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.review_note, f.reviewed_at,
+            f.review_status, f.fact_tier, f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
             p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
@@ -2122,7 +2238,7 @@ def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[Fac
         SELECT
             f.id, f.subject_name, f.predicate, f.object_name,
             f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.review_note, f.reviewed_at,
+            f.review_status, f.fact_tier, f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
             p.position AS paragraph_position, e.quote_text, e.status AS evidence_status

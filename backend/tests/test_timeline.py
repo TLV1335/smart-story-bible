@@ -169,3 +169,40 @@ def test_timeline_arc_summary_and_character_avatar_upload(tmp_path: Path) -> Non
         files={"file": ("evil.svg", b"<svg></svg>", "image/svg+xml")},
     )
     assert bad_res.status_code == 400
+
+
+def test_timeline_detects_scene_locations_massage_and_apartment_with_evidence(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    created = client.post("/api/stories", json={"title": "Truyện cảnh hiện đại", "author": "Waku"})
+    assert created.status_code == 200
+    story_id = created.json()["id"]
+
+    imp_ch = client.post(
+        f"/api/stories/{story_id}/chapters/import",
+        files={
+            "files": (
+                "scenes.txt",
+                (
+                    "Chương 1: Đêm đầu\n\nMinh bước vào quán massage cùng Lan.\n\n"
+                    "Chương 2: Sáng hôm sau\n\nMinh chuyển về căn hộ mới và nhắc tới biệt thự cũ."
+                ).encode("utf-8"),
+                "text/plain",
+            )
+        },
+    )
+    assert imp_ch.status_code == 200
+    assert client.post(f"/api/stories/{story_id}/characters", json={"primary_name": "Minh", "aliases": []}).status_code == 200
+    assert client.post(f"/api/stories/{story_id}/characters", json={"primary_name": "Lan", "aliases": []}).status_code == 200
+
+    tl1 = client.get(f"/api/stories/{story_id}/timeline?chapter=1").json()
+    loc_names_1 = {loc["name"] for loc in tl1["locations"]}
+    assert "Quán massage" in loc_names_1
+    chars_1 = {c["primary_name"]: c for c in tl1["characters"]}
+    assert chars_1["Minh"]["current_location_name"] == "Quán massage"
+    assert "quán massage" in (chars_1["Minh"]["quote_text"] or "").lower()
+
+    tl2 = client.get(f"/api/stories/{story_id}/timeline?chapter=2").json()
+    chars_2 = {c["primary_name"]: c for c in tl2["characters"]}
+    assert chars_2["Minh"]["current_location_name"] == "Căn hộ"
+    # "nhắc tới biệt thự" không được gán thành vị trí của Minh
+    assert all(loc["name"] != "Biệt thự" for loc in tl2["locations"])

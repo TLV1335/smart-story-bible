@@ -163,6 +163,8 @@ export interface FactItem {
   quote_text: string
   evidence_status: string
   review_status: 'pending' | 'approved' | 'rejected' | string
+  fact_tier?: 'core' | 'detail' | string
+  evidence_type?: 'narrator' | 'dialogue' | 'action' | 'ai_inferred' | string
   review_note: string
   reviewed_at: string
   world_truth?: string
@@ -761,6 +763,7 @@ export interface NetworkNodeItem {
   neighbors_count: number
   fact_count: number
   is_central: boolean
+  is_background?: boolean
   x?: number | null
   y?: number | null
 }
@@ -800,10 +803,15 @@ export interface CharacterNetworkResponse {
 export async function fetchCharacterNetwork(
   storyId: string,
   atChapter?: number | null,
+  includeBackground = false,
 ): Promise<CharacterNetworkResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeChapter = normalizePositiveChapter(atChapter)
-  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
+  const params = new URLSearchParams()
+  if (safeChapter !== null) params.set('at_chapter', String(safeChapter))
+  if (includeBackground) params.set('include_background', 'true')
+  const qs = params.toString()
+  const suffix = qs ? `?${qs}` : ''
   return requestJson<CharacterNetworkResponse>(`/api/stories/${safeStoryId}/network${suffix}`)
 }
 

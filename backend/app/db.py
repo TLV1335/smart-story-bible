@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS entities (
     primary_name TEXT NOT NULL,
     faction TEXT NOT NULL DEFAULT '',
     life_status TEXT NOT NULL DEFAULT 'alive',
+    is_background INTEGER NOT NULL DEFAULT 0,
     avatar_url TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -110,6 +111,8 @@ CREATE TABLE IF NOT EXISTS facts (
     scene_context TEXT NOT NULL DEFAULT 'main',
     certainty TEXT NOT NULL DEFAULT 'confirmed',
     review_status TEXT NOT NULL DEFAULT 'approved',
+    fact_tier TEXT NOT NULL DEFAULT 'core',
+    evidence_type TEXT NOT NULL DEFAULT 'narrator',
     review_note TEXT NOT NULL DEFAULT '',
     reviewed_at TEXT NOT NULL DEFAULT '',
     world_truth TEXT NOT NULL DEFAULT '',
@@ -520,6 +523,8 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
     }
     migrations = (
         ("review_status", "ALTER TABLE facts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'"),
+        ("fact_tier", "ALTER TABLE facts ADD COLUMN fact_tier TEXT NOT NULL DEFAULT 'core'"),
+        ("evidence_type", "ALTER TABLE facts ADD COLUMN evidence_type TEXT NOT NULL DEFAULT 'narrator'"),
         ("review_note", "ALTER TABLE facts ADD COLUMN review_note TEXT NOT NULL DEFAULT ''"),
         ("reviewed_at", "ALTER TABLE facts ADD COLUMN reviewed_at TEXT NOT NULL DEFAULT ''"),
         ("world_truth", "ALTER TABLE facts ADD COLUMN world_truth TEXT NOT NULL DEFAULT ''"),
@@ -551,6 +556,7 @@ def _ensure_entity_columns(conn: sqlite3.Connection) -> None:
     migrations = (
         ("faction", "ALTER TABLE entities ADD COLUMN faction TEXT NOT NULL DEFAULT ''"),
         ("life_status", "ALTER TABLE entities ADD COLUMN life_status TEXT NOT NULL DEFAULT 'alive'"),
+        ("is_background", "ALTER TABLE entities ADD COLUMN is_background INTEGER NOT NULL DEFAULT 0"),
         ("avatar_url", "ALTER TABLE entities ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:
