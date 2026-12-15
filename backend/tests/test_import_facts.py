@@ -216,3 +216,103 @@ def test_import_facts_supports_100_chapters_first_5_preview_then_full(client_wit
     # 5 dữ kiện đầu đã có nên bỏ qua trùng (hoặc báo rõ), 5 dữ kiện sau được thêm mới
     assert full_data["accepted_count"] == 5
     assert full_data["deferred_count"] == 0
+
+
+def test_replace_existing_facts_cleans_compound_characters_and_deduplicates(client_with_stories):
+    test_client = client_with_stories
+    db_path = test_client.app.state.db_path
+
+    # Chèn sẵn một nhân vật cụm ghép giả lập trong kho để kiểm tra cơ chế dọn sạch
+    import sqlite3
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO entities (id, story_id, kind, primary_name) VALUES (?, ?, 'character', ?)",
+            ("char-cum-gia-lap", "truyen-a", "Lâm Phong và Thanh"),
+        )
+
+    # Nạp bộ dữ kiện cũ ban đầu
+    old_resp = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "nhặt được",
+                    "object": "chìa khóa đồng",
+                    "start_chapter": 1,
+                    "scene_context": "main",
+                    "certainty": "confirmed",
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 2,
+                        "quote_text": "cất vào túi.",
+                    },
+                }
+            ]
+        },
+    )
+    assert old_resp.status_code == 200
+    assert old_resp.json()["accepted_count"] == 1
+
+    # Nếu tệp thay thế không có dữ kiện hợp lệ nào -> KHÔNG xóa dữ kiện cũ
+    bad_replace = test_client.post(
+        "/api/stories/truyen-a/facts/import",
+        json={
+            "replace_existing": True,
+            "facts": [
+                {
+                    "subject": "Lâm Phong",
+                    "relation": "giả",
+                    "object": "không khớp",
+                    "start_chapter": 1,
+                    "evidence": {
+                        "chapter_number": 1,
+                        "paragraph_position": 1,
+                        "quote_text": "Câu trích bịa không có trong chương.",
+                    },
+                }
+            ],
+        },
+    )
+    assert bad_replace.status_code == 200
+    assert bad_replace.json()["replaced_count"] == 0
+    assert len(test_client.get("/api/stories/truyen-a/facts/review-queue?status=approved").json()["facts"]) == 1
+
+    # Nạp thay thế bằng bộ dữ kiện sạch (kèm 1 mục trùng ngay trong tệp để kiểm tra gộp trùng)
+    clean_item = {
+        "subject": "Lâm Phong",
+        "relation": "cầm",
+        "object": "chìa khóa đồng cổ",
+        "start_chapter": 1,
+        "scene_context": "main",
+        "certainty": "confirmed",
+        "evidence": {
+            "chapter_number": 1,
+            "paragraph_position": 2,
+            "quote_text": "cất vào túi.",
+        },
+    }
+    clean_resp = test_client.post(
+        "/api/stories/truyen-a/facts/import-file",
+        data={"only_first_5_chapters": "false", "replace_existing": "true"},
+        files=[
+            (
+                "file",
+                (
+                    "clean_facts.json",
+                    json.dumps({"facts": [clean_item, clean_item]}).encode("utf-8"),
+                    "application/json",
+                ),
+            )
+        ],
+    )
+    assert clean_resp.status_code == 200
+    body = clean_resp.json()
+    assert body["replaced_count"] == 1
+    assert body["removed_compound_entities"] == 1
+    assert body["accepted_count"] == 1
+    assert body["skipped_count"] == 1
+
+    chars = test_client.get("/api/stories/truyen-a/characters").json()["characters"]
+    assert all("Lâm Phong và Thanh" != c["primary_name"] for c in chars)

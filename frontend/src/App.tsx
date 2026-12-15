@@ -144,6 +144,7 @@ export function App() {
   const [knowledgeQuoteInput, setKnowledgeQuoteInput] = useState('')
   const [factsFile, setFactsFile] = useState<File | null>(null)
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
+  const [replaceExistingFacts, setReplaceExistingFacts] = useState(false)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
@@ -695,13 +696,21 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   async function handleImportFacts() {
     if (!selectedStoryId || !factsFile) return
     const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
-    if (!window.confirm(`Xác nhận nạp dữ kiện từ tệp "${factsFile.name}" vào truyện "${storyTitle}"?`)) {
+    const confirmMsg = replaceExistingFacts
+      ? `Xác nhận thay thế toàn bộ dữ kiện cũ của truyện "${storyTitle}" bằng tệp "${factsFile.name}"?`
+      : `Xác nhận nạp dữ kiện từ tệp "${factsFile.name}" vào truyện "${storyTitle}"?`
+    if (!window.confirm(confirmMsg)) {
       return
     }
     setBusyAction('import-facts')
     setErrorMessage(null)
     try {
-      const result = await importFactsFile(selectedStoryId, factsFile, onlyFirst5Chapters)
+      const result = await importFactsFile(
+        selectedStoryId,
+        factsFile,
+        onlyFirst5Chapters,
+        replaceExistingFacts,
+      )
       setFactsImportResult(result)
       await loadStoryDetails(selectedStoryId)
       if (activeCharacter) {
@@ -2388,6 +2397,15 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                   Chỉ nạp 5 chương đầu để duyệt chất lượng
                 </label>
 
+                <label className="story-picker-label">
+                  <input
+                    type="checkbox"
+                    checked={replaceExistingFacts}
+                    onChange={(e) => setReplaceExistingFacts(e.target.checked)}
+                  />{' '}
+                  Nạp thay thế bộ dữ kiện cũ &amp; dọn nhân vật cụm ghép
+                </label>
+
                 <button
                   type="button"
                   className="primary-button"
@@ -2408,6 +2426,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     chứng
                     {factsImportResult.deferred_count > 0 &&
                       `, tạm hoãn ${factsImportResult.deferred_count} dữ kiện từ chương 6 trở đi để duyệt sau`}
+                    {factsImportResult.replaced_count ? `, đã thay ${factsImportResult.replaced_count} dữ kiện cũ` : ''}
+                    {factsImportResult.removed_compound_entities
+                      ? `, đã dọn ${factsImportResult.removed_compound_entities} nhân vật cụm ghép`
+                      : ''}
                     .
                   </p>
                   {factsImportResult.rejected.length > 0 && (

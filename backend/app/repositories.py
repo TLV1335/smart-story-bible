@@ -1609,81 +1609,141 @@ def list_facts_for_character(
     return matched
 
 
+
 def import_facts(
     conn: sqlite3.Connection,
     story_id: str,
     items: list[FactImportItem],
     only_first_5_chapters: bool = False,
+    replace_existing: bool = False,
 ) -> FactImportResponse:
     accepted: list[FactItem] = []
     rejected: list[RejectedFactItem] = []
     skipped_count = 0
     deferred_count = 0
+    replaced_count = 0
+    removed_compound_entities = 0
 
+    validated: list[tuple[FactImportItem, dict[str, Any], int, int, str]] = []
+    for idx, item in enumerate(items, start=1):
+        chap_num = item.evidence.chapter_number
+        para_pos = item.evidence.paragraph_position
+        quote_raw = item.evidence.quote_text.strip()
+
+        if only_first_5_chapters and chap_num > 5:
+            deferred_count += 1
+            continue
+
+        if not item.subject.strip() or not item.relation.strip():
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason="Thiếu chủ thể hoặc quan hệ của dữ kiện.",
+                )
+            )
+            continue
+
+        if not quote_raw:
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason="Thiếu câu gốc làm bằng chứng.",
+                )
+            )
+            continue
+
+        para_row = conn.execute(
+            """
+            SELECT c.id AS chapter_id, p.id AS paragraph_id, p.content AS content
+            FROM paragraphs p
+            JOIN chapters c ON c.id = p.chapter_id
+            WHERE c.story_id = ? AND p.story_id = ? AND c.number = ? AND p.position = ?
+            """,
+            (story_id, story_id, chap_num, para_pos),
+        ).fetchone()
+
+        if para_row is None:
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason=f"Không tìm thấy chương {chap_num}, đoạn {para_pos} trong truyện đang chọn.",
+                )
+            )
+            continue
+
+        para_data: dict[str, Any] = dict(para_row)
+        if normalize_for_match(quote_raw) not in normalize_for_match(para_data["content"]):
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason=f"Câu trích không tồn tại trong chương {chap_num}, đoạn {para_pos}.",
+                )
+            )
+            continue
+        validated.append((item, para_data, chap_num, para_pos, quote_raw))
+
+    if replace_existing and not validated:
+        return FactImportResponse(
+            story_id=story_id,
+            accepted_count=0,
+            skipped_count=0,
+            rejected_count=len(rejected),
+            deferred_count=deferred_count,
+            replaced_count=0,
+            removed_compound_entities=0,
+            accepted=[],
+            rejected=rejected,
+        )
+
+    seen_batch_keys: set[tuple[str, str, str, str, str, str]] = set()
     with conn:
-        for idx, item in enumerate(items, start=1):
-            chap_num = item.evidence.chapter_number
-            para_pos = item.evidence.paragraph_position
-            quote_raw = item.evidence.quote_text.strip()
-
-            if only_first_5_chapters and chap_num > 5:
-                deferred_count += 1
-                continue
-
-            if not item.subject.strip() or not item.relation.strip():
-                rejected.append(
-                    RejectedFactItem(
-                        index=idx,
-                        subject=item.subject,
-                        relation=item.relation,
-                        reason="Thiếu chủ thể hoặc quan hệ của dữ kiện.",
-                    )
-                )
-                continue
-
-            if not quote_raw:
-                rejected.append(
-                    RejectedFactItem(
-                        index=idx,
-                        subject=item.subject,
-                        relation=item.relation,
-                        reason="Thiếu câu gốc làm bằng chứng.",
-                    )
-                )
-                continue
-
-            para_row = conn.execute(
+        if replace_existing and validated:
+            replaced_count = int(
+                conn.execute("SELECT COUNT(*) FROM facts WHERE story_id = ?", (story_id,)).fetchone()[0]
+            )
+            conn.execute("DELETE FROM facts WHERE story_id = ?", (story_id,))
+            conn.execute(
                 """
-                SELECT c.id AS chapter_id, p.id AS paragraph_id, p.content AS content
-                FROM paragraphs p
-                JOIN chapters c ON c.id = p.chapter_id
-                WHERE c.story_id = ? AND p.story_id = ? AND c.number = ? AND p.position = ?
+                DELETE FROM evidences
+                WHERE story_id = ?
+                  AND id NOT IN (
+                    SELECT evidence_id FROM character_locations WHERE evidence_id IS NOT NULL
+                    UNION
+                    SELECT evidence_id FROM character_knowledge WHERE evidence_id IS NOT NULL
+                  )
                 """,
-                (story_id, story_id, chap_num, para_pos),
-            ).fetchone()
+                (story_id,),
+            )
+            ent_rows = conn.execute(
+                "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character'",
+                (story_id,),
+            ).fetchall()
+            for erow in ent_rows:
+                if is_compound_character_name(str(erow["primary_name"])):
+                    conn.execute("DELETE FROM entities WHERE id = ?", (erow["id"],))
+                    removed_compound_entities += 1
 
-            if para_row is None:
-                rejected.append(
-                    RejectedFactItem(
-                        index=idx,
-                        subject=item.subject,
-                        relation=item.relation,
-                        reason=f"Không tìm thấy chương {chap_num}, đoạn {para_pos} trong truyện đang chọn.",
-                    )
-                )
+        for item, para_data, chap_num, para_pos, quote_raw in validated:
+            batch_key = (
+                item.subject.strip().lower(),
+                item.relation.strip().lower(),
+                item.object.strip().lower(),
+                str(para_data["chapter_id"]),
+                str(para_data["paragraph_id"]),
+                quote_raw.lower(),
+            )
+            if batch_key in seen_batch_keys:
+                skipped_count += 1
                 continue
-
-            para_data: dict[str, Any] = dict(para_row)
-            if normalize_for_match(quote_raw) not in normalize_for_match(para_data["content"]):
-                rejected.append(
-                    RejectedFactItem(
-                        index=idx,
-                        subject=item.subject,
-                        relation=item.relation,
-                        reason=f"Câu trích không tồn tại trong chương {chap_num}, đoạn {para_pos}.",
-                    )
-                )
-                continue
+            seen_batch_keys.add(batch_key)
 
             duplicate = conn.execute(
                 """
@@ -1837,6 +1897,8 @@ def import_facts(
         skipped_count=skipped_count,
         rejected_count=len(rejected),
         deferred_count=deferred_count,
+        replaced_count=replaced_count,
+        removed_compound_entities=removed_compound_entities,
         accepted=accepted,
         rejected=rejected,
     )

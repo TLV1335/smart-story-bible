@@ -299,6 +299,7 @@ class FactImportItem(BaseModel):
 class FactImportRequest(BaseModel):
     facts: list[FactImportItem]
     only_first_5_chapters: bool = False
+    replace_existing: bool = False
 
 
 class RejectedFactItem(BaseModel):
@@ -448,6 +449,8 @@ class FactImportResponse(BaseModel):
     skipped_count: int
     rejected_count: int
     deferred_count: int
+    replaced_count: int = 0
+    removed_compound_entities: int = 0
     accepted: list[FactItem]
     rejected: list[RejectedFactItem]
 

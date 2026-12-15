@@ -888,7 +888,13 @@ def import_story_facts(
     try:
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
-        return import_facts(conn, story_id, payload.facts, payload.only_first_5_chapters)
+        return import_facts(
+            conn,
+            story_id,
+            payload.facts,
+            payload.only_first_5_chapters,
+            payload.replace_existing,
+        )
     finally:
         conn.close()
 
@@ -899,6 +905,7 @@ async def import_story_facts_file(
     request: Request,
     file: UploadFile = File(...),
     only_first_5_chapters: bool = Form(default=False),
+    replace_existing: bool = Form(default=False),
 ) -> FactImportResponse:
     raw = await file.read()
     try:
@@ -916,6 +923,7 @@ async def import_story_facts_file(
             story_id,
             payload.facts,
             only_first_5_chapters or payload.only_first_5_chapters,
+            replace_existing or payload.replace_existing,
         )
     finally:
         conn.close()
