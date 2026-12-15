@@ -43,9 +43,12 @@ def _save_settings_json(path: Path, data: dict[str, Any]) -> None:
 
 
 def _update_local_env_keys(updates: dict[str, str]) -> None:
-    """Cập nhật một số khóa cấu hình không nhạy cảm trong .env cục bộ (nếu tệp đã tồn tại)."""
+    """Cập nhật một số khóa cấu hình trong .env cục bộ (nếu tệp đã tồn tại)."""
     env_path_raw = os.environ.get("STORY_BIBLE_ENV_FILE", "").strip()
-    if not env_path_raw and os.environ.get("STORY_BIBLE_SETTINGS_FILE", "").strip():
+    if not env_path_raw and (
+        os.environ.get("STORY_BIBLE_SETTINGS_FILE", "").strip()
+        or os.environ.get("PYTEST_CURRENT_TEST", "").strip()
+    ):
         # Đang chạy cấu hình tách biệt (vd: kiểm thử) -> không ghi đè .env thật của máy nhà
         return
     env_path = Path(env_path_raw) if env_path_raw else _project_root() / ".env"
@@ -69,6 +72,16 @@ def _update_local_env_keys(updates: dict[str, str]) -> None:
         if key not in seen:
             new_lines.append(f"{key}={val}")
     env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+
+def persist_auth_credentials(password_hash: str, auth_secret: str) -> None:
+    """Lưu mã băm mật khẩu và khóa ký phiên mới vào .env cục bộ trên máy nhà."""
+    _update_local_env_keys(
+        {
+            "STORY_BIBLE_PASSWORD_HASH": password_hash,
+            "STORY_BIBLE_AUTH_SECRET": auth_secret,
+        }
+    )
 
 
 def _systemd_service_path() -> Path:

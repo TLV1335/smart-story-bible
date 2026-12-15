@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
+  changePassword,
   fetchSystemSettings,
   moveStoragePath,
   saveSystemSettings,
@@ -8,6 +9,7 @@ import {
 
 interface SystemSettingsPageProps {
   onStorageMoved?: () => void
+  onPasswordChanged?: (loggedOut: boolean) => void
 }
 
 function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
@@ -23,12 +25,23 @@ function readStoredNumber(key: string, fallback: number, min: number, max: numbe
   }
 }
 
-export function SystemSettingsPage({ onStorageMoved }: SystemSettingsPageProps) {
+export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: SystemSettingsPageProps) {
   const [settings, setSettings] = useState<SystemSettingsResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  // Đổi mật khẩu
+  const [pwModalOpen, setPwModalOpen] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showCurrentPw, setShowCurrentPw] = useState(false)
+  const [showNewPw, setShowNewPw] = useState(false)
+  const [showConfirmPw, setShowConfirmPw] = useState(false)
+  const [pwError, setPwError] = useState<string | null>(null)
+  const [pwSaving, setPwSaving] = useState(false)
 
   // Nhóm Kho truyện
   const [newStorageDir, setNewStorageDir] = useState('')
@@ -145,6 +158,54 @@ export function SystemSettingsPage({ onStorageMoved }: SystemSettingsPageProps) 
       setError(err instanceof Error ? err.message : 'Không chuyển được thư mục kho truyện.')
     } finally {
       setBusy(null)
+    }
+  }
+
+  function openPasswordModal() {
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowCurrentPw(false)
+    setShowNewPw(false)
+    setShowConfirmPw(false)
+    setPwError(null)
+    setPwModalOpen(true)
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault()
+    setPwError(null)
+    if (settings?.password_configured && !currentPassword) {
+      setPwError('Vui lòng nhập mật khẩu hiện tại.')
+      return
+    }
+    if (newPassword.length < 8) {
+      setPwError('Mật khẩu mới phải có ít nhất 8 ký tự.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('Mật khẩu mới và phần nhập lại không khớp.')
+      return
+    }
+    setPwSaving(true)
+    try {
+      const res = await changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+        confirm_password: confirmPassword,
+      })
+      setPwModalOpen(false)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setNotice(res.message)
+      const fresh = await fetchSystemSettings().catch(() => null)
+      if (fresh) setSettings(fresh)
+      onPasswordChanged?.(res.logged_out)
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : 'Không đổi được mật khẩu.')
+    } finally {
+      setPwSaving(false)
     }
   }
 
@@ -307,8 +368,13 @@ export function SystemSettingsPage({ onStorageMoved }: SystemSettingsPageProps) 
 
         {/* 3. Đăng nhập & 4. Sao lưu */}
         <section className="panel-card">
-          <h3>3. Đăng nhập (chỉ xem trạng thái)</h3>
-          <div className="settings-status-pills">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0 }}>3. Đăng nhập &amp; Bảo mật</h3>
+            <button type="button" className="secondary-btn" onClick={openPasswordModal}>
+              Đổi mật khẩu
+            </button>
+          </div>
+          <div className="settings-status-pills" style={{ marginTop: '0.6rem' }}>
             <span className="badge-tag">
               Tài khoản: {settings?.auth_username ?? 'tacgia'} ({settings?.auth_enabled ? 'Đang bật khóa' : 'Đang tắt khóa'})
             </span>
@@ -405,6 +471,118 @@ export function SystemSettingsPage({ onStorageMoved }: SystemSettingsPageProps) 
           </label>
         </div>
       </section>
+
+      {pwModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-title"
+          onClick={() => setPwModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.58)',
+            zIndex: 140,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            className="panel-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              margin: 0,
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.35)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+              <h3 id="change-password-title" style={{ margin: 0 }}>
+                Đổi mật khẩu đăng nhập
+              </h3>
+              <button type="button" className="secondary-btn" onClick={() => setPwModalOpen(false)}>
+                Đóng
+              </button>
+            </div>
+            <p className="muted-text" style={{ marginTop: 0 }}>
+              Mật khẩu mới tối thiểu 8 ký tự. Sau khi đổi, các phiên đăng nhập cũ sẽ tự động đăng xuất.
+            </p>
+            {pwError && <div className="error-banner" style={{ marginBottom: '0.65rem' }}>{pwError}</div>}
+            <form onSubmit={(e) => void handleChangePassword(e)} style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {settings?.password_configured && (
+                <label className="settings-field">
+                  <span>Mật khẩu hiện tại</span>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <input
+                      type={showCurrentPw ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => setShowCurrentPw((v) => !v)}
+                    >
+                      {showCurrentPw ? 'Ẩn' : 'Hiện'}
+                    </button>
+                  </div>
+                </label>
+              )}
+              <label className="settings-field">
+                <span>Mật khẩu mới (ít nhất 8 ký tự)</span>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input
+                    type={showNewPw ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => setShowNewPw((v) => !v)}
+                  >
+                    {showNewPw ? 'Ẩn' : 'Hiện'}
+                  </button>
+                </div>
+              </label>
+              <label className="settings-field">
+                <span>Nhập lại mật khẩu mới</span>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input
+                    type={showConfirmPw ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => setShowConfirmPw((v) => !v)}
+                  >
+                    {showConfirmPw ? 'Ẩn' : 'Hiện'}
+                  </button>
+                </div>
+              </label>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
+                <button type="submit" className="primary-button" disabled={pwSaving}>
+                  {pwSaving ? 'Đang cập nhật...' : 'Xác nhận đổi mật khẩu'}
+                </button>
+                <button type="button" className="secondary-btn" onClick={() => setPwModalOpen(false)}>
+                  Hủy
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

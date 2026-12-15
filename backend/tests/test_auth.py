@@ -95,3 +95,76 @@ def test_env_example_has_no_real_secrets() -> None:
         if line.startswith(("STORY_BIBLE_PASSWORD_HASH=", "STORY_BIBLE_AUTH_SECRET=")):
             _, value = line.split("=", 1)
             assert value.strip() == ""
+
+
+def test_change_password_validates_current_persists_hash_and_invalidates_old_sessions(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db_file = tmp_path / "auth-change.sqlite3"
+    init_db(db_file)
+    temp_env = tmp_path / ".env"
+    old_pw = "mat-khau-cu-gia-lap-123"
+    new_pw = "mat-khau-moi-gia-lap-456"
+    old_hash = hash_password(old_pw)
+    temp_env.write_text(
+        f"STORY_BIBLE_PASSWORD_HASH={old_hash}\nSTORY_BIBLE_AUTH_SECRET=old-secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STORY_BIBLE_ENV_FILE", str(temp_env))
+
+    app = create_app(
+        db_path=db_file,
+        auth_password_hash=old_hash,
+        auth_secret="old-secret-0123456789abcdef",
+        auth_username="tacgia",
+        auth_ttl_seconds=3600,
+    )
+    client = TestClient(app)
+
+    login_res = client.post("/api/auth/login", json={"username": "tacgia", "password": old_pw})
+    assert login_res.status_code == 200
+    old_session_token = create_session_token(app.state.auth_config, "tacgia")
+
+    wrong_curr = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "sai-mat-khau", "new_password": new_pw, "confirm_password": new_pw},
+    )
+    assert wrong_curr.status_code == 400
+
+    too_short = client.post(
+        "/api/auth/change-password",
+        json={"current_password": old_pw, "new_password": "123", "confirm_password": "123"},
+    )
+    assert too_short.status_code == 400
+
+    mismatch = client.post(
+        "/api/auth/change-password",
+        json={"current_password": old_pw, "new_password": new_pw, "confirm_password": "khong-khop-123"},
+    )
+    assert mismatch.status_code == 400
+
+    ok_res = client.post(
+        "/api/auth/change-password",
+        json={"current_password": old_pw, "new_password": new_pw, "confirm_password": new_pw},
+    )
+    assert ok_res.status_code == 200
+    body = ok_res.json()
+    assert body["changed"] is True
+    assert body["logged_out"] is True
+
+    # Phiên cũ bị vô hiệu hóa ngay lập tức
+    assert client.get("/api/stories").status_code == 401
+    assert (
+        client.get("/api/stories", headers={"Authorization": f"Bearer {old_session_token}"}).status_code
+        == 401
+    )
+
+    # Mật khẩu cũ không đăng nhập được nữa, mật khẩu mới đăng nhập được
+    assert client.post("/api/auth/login", json={"username": "tacgia", "password": old_pw}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "tacgia", "password": new_pw}).status_code == 200
+
+    env_text = temp_env.read_text(encoding="utf-8")
+    assert "pbkdf2_sha256$" in env_text
+    assert old_pw not in env_text
+    assert new_pw not in env_text

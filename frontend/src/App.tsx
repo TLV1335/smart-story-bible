@@ -1100,7 +1100,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 characters={characters}
               />
             ) : activeTab === 'settings' ? (
-              <SystemSettingsPage onStorageMoved={() => void checkConnection()} />
+              <SystemSettingsPage
+                onStorageMoved={() => void checkConnection()}
+                onPasswordChanged={(loggedOut) => {
+                  if (loggedOut) {
+                    void checkConnection()
+                  }
+                }}
+              />
             ) : (
               <>
 

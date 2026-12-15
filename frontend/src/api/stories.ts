@@ -1053,6 +1053,24 @@ export async function logoutAccount(): Promise<AuthStatusResponse> {
   return requestJson<AuthStatusResponse>('/api/auth/logout', { method: 'POST' })
 }
 
+export interface ChangePasswordResponse {
+  changed: boolean
+  logged_out: boolean
+  message: string
+}
+
+export async function changePassword(payload: {
+  current_password: string
+  new_password: string
+  confirm_password: string
+}): Promise<ChangePasswordResponse> {
+  return requestJson<ChangePasswordResponse>('/api/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
 export interface ChapterTreeItem {
   id: string
   number: number
