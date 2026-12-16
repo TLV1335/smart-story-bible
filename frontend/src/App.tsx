@@ -7,6 +7,7 @@ import {
   createCharacter,
   createClue,
   createStory,
+  deleteStory,
   dismissContradiction,
   fetchAuthStatus,
   fetchChapterDetail,
@@ -67,6 +68,7 @@ import { ChapterSummarySidebar } from './components/ChapterSummarySidebar'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
 import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
 import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
+import { DeleteStoryConfirmDialog } from './components/DeleteStoryConfirmDialog'
 import { DropboxBackupPanel } from './components/DropboxBackupPanel'
 import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
 import { ExportAndVersionsPanel } from './components/ExportAndVersionsPanel'
@@ -219,6 +221,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   const [showCreateStory, setShowCreateStory] = useState(false)
   const [newStoryTitle, setNewStoryTitle] = useState('')
   const [newStoryAuthor, setNewStoryAuthor] = useState('')
+  const [storyPendingDelete, setStoryPendingDelete] = useState<StorySummary | null>(null)
+  const [deleteStoryError, setDeleteStoryError] = useState<string | null>(null)
+  const [storyDeleteNotice, setStoryDeleteNotice] = useState<string | null>(null)
   const [serverOffline, setServerOffline] = useState(false)
   const [isFullscreenReader, setIsFullscreenReader] = useState(false)
   const [rightPanelOpen, setRightPanelOpen] = useState(false)
@@ -1023,6 +1028,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
     setBusyAction('create-story')
     setErrorMessage(null)
+    setStoryDeleteNotice(null)
     try {
       const created = await createStory(newStoryTitle.trim(), newStoryAuthor.trim())
       const updated = await fetchStories()
@@ -1033,6 +1039,49 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setShowCreateStory(false)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không tạo được truyện mới.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  function handleRequestDeleteStory(story: StorySummary) {
+    setDeleteStoryError(null)
+    setStoryPendingDelete(story)
+  }
+
+  async function handleConfirmDeleteStory() {
+    if (!storyPendingDelete) return
+    const target = storyPendingDelete
+    setBusyAction('delete-story')
+    setDeleteStoryError(null)
+    setErrorMessage(null)
+    try {
+      const res = await deleteStory(target.id)
+      const remaining = await fetchStories()
+      if (SAFE_STORY_ID_RE.test(target.id)) {
+        const cleanId = target.id.replaceAll(/[^A-Za-z0-9_-]/g, '')
+        try {
+          localStorage.removeItem(`ssb:lastChapter:${cleanId}`)
+          if (selectedStoryId === target.id) {
+            localStorage.removeItem('ssb:selectedStoryId')
+          }
+        } catch {
+          // Bỏ qua nếu bị chặn
+        }
+      }
+      setStories(remaining)
+      if (selectedStoryId === target.id) {
+        setActiveChapter(null)
+        setSelectedInlineEntityId(null)
+        setIsFullscreenReader(false)
+        setSelectedStoryId(remaining[0]?.id ?? '')
+      }
+      setStoryPendingDelete(null)
+      setStoryDeleteNotice(
+        `Đã xóa truyện "${res.title}" (${res.deleted_chapter_count} chương) khỏi kho.`,
+      )
+    } catch (err) {
+      setDeleteStoryError(err instanceof Error ? err.message : 'Không xóa được truyện.')
     } finally {
       setBusyAction(null)
     }
@@ -1172,6 +1221,19 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 Thử lại
               </button>
             )}
+          </div>
+        )}
+
+        {storyDeleteNotice && (
+          <div className="status-banner status-success" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span>{storyDeleteNotice}</span>
+            <button
+              type="button"
+              className="secondary-button compact-button"
+              onClick={() => setStoryDeleteNotice(null)}
+            >
+              Đóng
+            </button>
           </div>
         )}
 
@@ -1391,6 +1453,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               />
             ) : activeTab === 'settings' ? (
               <SystemSettingsPage
+                stories={stories}
+                selectedStoryId={selectedStoryId}
+                onRequestDeleteStory={handleRequestDeleteStory}
                 onStorageMoved={() => void checkConnection()}
                 onPasswordChanged={(loggedOut) => {
                   if (loggedOut) {
@@ -2926,6 +2991,36 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               onRolledBack={() => loadStoryDetails(selectedStoryId)}
             />
             <DropboxBackupPanel />
+            {(() => {
+              const currentStory = stories.find((s) => s.id === selectedStoryId)
+              if (!currentStory) return null
+              const chapterTotal = overview?.chapter_count ?? currentStory.chapter_count ?? 0
+              return (
+                <section className="panel-card danger-zone-card">
+                  <div className="danger-zone-row">
+                    <div>
+                      <h2 style={{ marginBottom: '0.25rem' }}>Quản lý truyện đang xem</h2>
+                      <p className="panel-desc" style={{ marginBottom: 0 }}>
+                        Truyện <strong>{currentStory.title}</strong> hiện có <strong>{chapterTotal} chương</strong>. Xóa truyện sẽ xóa toàn bộ chương, dữ kiện và manh mối thuộc truyện này.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="danger-button"
+                      disabled={busyAction !== null}
+                      onClick={() =>
+                        handleRequestDeleteStory({
+                          ...currentStory,
+                          chapter_count: chapterTotal,
+                        })
+                      }
+                    >
+                      Xóa truyện này
+                    </button>
+                  </div>
+                </section>
+              )
+            })()}
               </>
             )}
               </>
@@ -2952,6 +3047,26 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
           />
         )}
       </main>
+
+      <DeleteStoryConfirmDialog
+        story={storyPendingDelete}
+        chapterCount={
+          storyPendingDelete
+            ? storyPendingDelete.id === selectedStoryId && overview
+              ? overview.chapter_count
+              : (storyPendingDelete.chapter_count ?? 0)
+            : 0
+        }
+        deleting={busyAction === 'delete-story'}
+        errorMessage={deleteStoryError}
+        onCancel={() => {
+          if (busyAction !== 'delete-story') {
+            setStoryPendingDelete(null)
+            setDeleteStoryError(null)
+          }
+        }}
+        onConfirm={() => void handleConfirmDeleteStory()}
+      />
 
       <SourceQuoteDialog
         detail={sourcePopup?.detail ?? null}

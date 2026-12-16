@@ -15,11 +15,19 @@ class StorySummary(BaseModel):
     id: str
     title: str
     author: str
+    chapter_count: int = 0
 
 
 class StoryCreateRequest(BaseModel):
     title: str
     author: str = ""
+
+
+class StoryDeleteResponse(BaseModel):
+    deleted: bool
+    story_id: str
+    title: str
+    deleted_chapter_count: int
 
 
 class StoryListResponse(BaseModel):

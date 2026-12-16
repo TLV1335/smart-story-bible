@@ -2,6 +2,14 @@ export interface StorySummary {
   id: string
   title: string
   author: string
+  chapter_count?: number
+}
+
+export interface StoryDeleteResponse {
+  deleted: boolean
+  story_id: string
+  title: string
+  deleted_chapter_count: number
 }
 
 export interface StoryOverview {
@@ -467,6 +475,13 @@ export async function createStory(title: string, author = ''): Promise<StorySumm
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title, author }),
+  })
+}
+
+export async function deleteStory(storyId: string): Promise<StoryDeleteResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<StoryDeleteResponse>(`/api/stories/${safeStoryId}`, {
+    method: 'DELETE',
   })
 }
 
