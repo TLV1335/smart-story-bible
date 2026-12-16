@@ -80,6 +80,7 @@ import { SourceQuoteDialog } from './components/SourceQuoteDialog'
 import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
+import { WorkspaceRail, type WorkspaceTab } from './components/WorkspaceRail'
 import { WorldbuildingP2Panel } from './components/WorldbuildingP2Panel'
 import './App.css'
 
@@ -176,7 +177,15 @@ export function App() {
   const [retryAction, setRetryAction] = useState<(() => void) | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-type WorkspaceTab = 'overview' | 'characters' | 'clues' | 'search' | 'timeline' | 'worldbuilding' | 'settings'
+const TAB_TITLES: Record<WorkspaceTab, string> = {
+  overview: 'Tổng quan & Quản lý',
+  characters: 'Nhân vật & Quan hệ',
+  clues: 'Manh mối & Dữ kiện',
+  search: 'Tìm kiếm & Hỏi đáp',
+  timeline: 'Dòng thời gian',
+  worldbuilding: 'Sổ tay mở rộng',
+  settings: 'Cài đặt hệ thống',
+}
 
 const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   'overview',
@@ -217,6 +226,8 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   const [storyDeleteNotice, setStoryDeleteNotice] = useState<string | null>(null)
   const [serverOffline, setServerOffline] = useState(false)
   const [isFullscreenReader, setIsFullscreenReader] = useState(false)
+  const [rightPanelOpen, setRightPanelOpen] = useState(false)
+  const [treeCollapsed, setTreeCollapsed] = useState(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       return localStorage.getItem('ssb:theme') === 'dark' ? 'dark' : 'light'
@@ -1104,12 +1115,42 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
+  function handleToggleRightPanel() {
+    if (rightPanelOpen) {
+      setRightPanelOpen(false)
+      return
+    }
+    setRightPanelOpen(true)
+    if (!activeChapter && chapters.length > 0 && selectedStoryId) {
+      let targetCid: string | null = null
+      try {
+        const lastCid = localStorage.getItem(`ssb:lastChapter:${selectedStoryId}`)
+        if (lastCid && chapters.some((c) => c.id === lastCid)) {
+          targetCid = lastCid
+        }
+      } catch {
+        // Bỏ qua nếu bộ nhớ cục bộ bị chặn
+      }
+      const fallbackCid = targetCid ?? chapters[chapters.length - 1].id
+      void handleOpenChapter(fallbackCid, null, false)
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <span className="brand-title">Smart Story Bible</span>
-          <span className="brand-subtitle">Sổ truyện thông minh</span>
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v17.5H6.5A2.5 2.5 0 0 1 4 18V5.5z" />
+              <path d="M4 18a2.5 2.5 0 0 1 2.5-2.5H19" />
+              <path d="M9 7.5h6" />
+            </svg>
+          </span>
+          <div className="brand-text">
+            <span className="brand-title">Smart Story Bible</span>
+            <span className="brand-subtitle">Sổ truyện thông minh</span>
+          </div>
         </div>
 
         <div className="story-picker">
@@ -1304,8 +1345,26 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               {busyAction === 'seed' ? 'Đang nạp truyện mẫu...' : 'Nạp 2 truyện mẫu để xem thử'}
             </button>
           </section>
-        ) : (
-          <div className={activeTab === 'timeline' ? 'workspace-with-tree timeline-active' : 'workspace-with-tree'}>
+        ) : (() => {
+          const supportsRightPanel =
+            activeTab !== 'timeline' && activeTab !== 'worldbuilding' && activeTab !== 'settings'
+          const isRightPanelVisible = supportsRightPanel && rightPanelOpen && activeChapter !== null
+          const shellClasses = [
+            'workspace-with-tree',
+            activeTab === 'timeline' ? 'timeline-active' : '',
+            treeCollapsed ? 'tree-collapsed' : '',
+            isRightPanelVisible ? 'right-open' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+
+          return (
+          <div className={shellClasses}>
+            <WorkspaceRail
+              activeTab={activeTab}
+              onSelectTab={setActiveTab}
+              pendingReviewCount={reviewQueue.length}
+            />
             <ChapterTreeSidebar
               storyId={selectedStoryId}
               storyTitle={
@@ -1313,43 +1372,37 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               }
               activeChapterId={activeChapter?.id ?? null}
               onSelectChapter={(cid) => void handleOpenChapter(cid)}
+              onCollapsedChange={setTreeCollapsed}
             />
             <section aria-live="polite" className="story-workspace">
             <div className="section-header">
-              <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
-              {(loadingOverview || loadingChapter) && (
-                <span className="loading-note">
-                  {loadingChapter ? 'Đang tải nội dung chương...' : 'Đang cập nhật số liệu...'}
-                </span>
+              <div className="section-header-title">
+                <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
+                <span className="workspace-tab-subtitle">{TAB_TITLES[activeTab]}</span>
+                {(loadingOverview || loadingChapter) && (
+                  <span className="loading-note">
+                    {loadingChapter ? 'Đang tải nội dung chương...' : 'Đang cập nhật số liệu...'}
+                  </span>
+                )}
+              </div>
+              {supportsRightPanel && (chapters.length > 0 || activeChapter !== null) && (
+                <button
+                  type="button"
+                  className={isRightPanelVisible ? 'quick-lookup-toggle active' : 'quick-lookup-toggle'}
+                  aria-expanded={isRightPanelVisible}
+                  onClick={handleToggleRightPanel}
+                  title={isRightPanelVisible ? 'Đóng panel tra nhanh để mở rộng khung giữa' : 'Mở panel tra nhanh chương & nhân vật'}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="3" />
+                    <path d="M15 4v16" />
+                  </svg>
+                  <span>{isRightPanelVisible ? 'Đóng tra nhanh' : 'Tra nhanh'}</span>
+                </button>
               )}
             </div>
 
-            <div className="workspace-tabs" role="tablist" aria-label="Chuyển trang chức năng">
-              {(
-                [
-                  { id: 'overview', label: 'Tổng quan & Quản lý' },
-                  { id: 'characters', label: 'Nhân vật & Quan hệ' },
-                  { id: 'clues', label: 'Manh mối & Dữ kiện' },
-                  { id: 'search', label: 'Tìm kiếm & Hỏi đáp' },
-                  { id: 'timeline', label: 'Dòng thời gian' },
-                  { id: 'worldbuilding', label: 'Sổ tay mở rộng' },
-                  { id: 'settings', label: 'Cài đặt' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id}
-                  className={activeTab === tab.id ? 'workspace-tab active' : 'workspace-tab'}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {chapters.length > 0 && (
+            {activeTab !== 'settings' && chapters.length > 0 && (
               <div className="milestone-bar" role="region" aria-label="Mốc chương hiệu lực">
                 <label htmlFor="milestone-slider" className="milestone-label">
                   <strong>Mốc chương hiệu lực:</strong>{' '}
@@ -2973,21 +3026,18 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               </>
             )}
           </section>
-          {activeTab !== 'timeline' && activeTab !== 'worldbuilding' && activeTab !== 'settings' && (
-            activeChapter ? (
-              <ChapterSummarySidebar
-                storyId={selectedStoryId}
-                chapter={activeChapter}
-                onOpenFullscreen={() => setIsFullscreenReader(true)}
-                onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
-                onClose={() => setActiveChapter(null)}
-              />
-            ) : (
-              <div className="workspace-spacer" aria-hidden="true" />
-            )
+          {isRightPanelVisible && activeChapter && (
+            <ChapterSummarySidebar
+              storyId={selectedStoryId}
+              chapter={activeChapter}
+              onOpenFullscreen={() => setIsFullscreenReader(true)}
+              onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
+              onClose={() => setRightPanelOpen(false)}
+            />
           )}
           </div>
-        )}
+          )
+        })()}
         {selectedInlineEntityId && activeChapter && (
           <EntitySlideOverDrawer
             storyId={selectedStoryId}

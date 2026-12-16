@@ -6,6 +6,7 @@ interface ChapterTreeSidebarProps {
   storyTitle: string
   activeChapterId: string | null
   onSelectChapter: (chapterId: string) => void
+  onCollapsedChange?: (collapsed: boolean) => void
 }
 
 const PAGE_STEP = 50
@@ -15,6 +16,7 @@ export function ChapterTreeSidebar({
   storyTitle,
   activeChapterId,
   onSelectChapter,
+  onCollapsedChange,
 }: ChapterTreeSidebarProps) {
   const [tree, setTree] = useState<ChapterTreeResponse | null>(null)
   const [search, setSearch] = useState('')
@@ -110,8 +112,15 @@ export function ChapterTreeSidebar({
           <button
             type="button"
             className="secondary-button"
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={() => {
+              setCollapsed((prev) => {
+                const next = !prev
+                onCollapsedChange?.(next)
+                return next
+              })
+            }}
             title={collapsed ? 'Mở cây chương' : 'Thu gọn cây chương'}
+            aria-label={collapsed ? 'Mở cây chương' : 'Thu gọn cây chương'}
           >
             {collapsed ? '»' : 'Thu gọn'}
           </button>
