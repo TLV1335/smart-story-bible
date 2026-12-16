@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 export type WorkspaceTab =
   | 'overview'
@@ -11,7 +11,6 @@ export type WorkspaceTab =
 
 interface RailItem {
   id: WorkspaceTab
-  shortLabel: string
   fullLabel: string
   icon: ReactNode
 }
@@ -25,7 +24,6 @@ interface WorkspaceRailProps {
 const MAIN_RAIL_ITEMS: RailItem[] = [
   {
     id: 'overview',
-    shortLabel: 'Tổng quan',
     fullLabel: 'Tổng quan & Quản lý',
     icon: (
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -38,7 +36,6 @@ const MAIN_RAIL_ITEMS: RailItem[] = [
   },
   {
     id: 'characters',
-    shortLabel: 'Nhân vật',
     fullLabel: 'Nhân vật & Quan hệ',
     icon: (
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -51,7 +48,6 @@ const MAIN_RAIL_ITEMS: RailItem[] = [
   },
   {
     id: 'clues',
-    shortLabel: 'Manh mối',
     fullLabel: 'Manh mối & Dữ kiện',
     icon: (
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -62,7 +58,6 @@ const MAIN_RAIL_ITEMS: RailItem[] = [
   },
   {
     id: 'search',
-    shortLabel: 'Tìm kiếm',
     fullLabel: 'Tìm kiếm & Hỏi đáp',
     icon: (
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -73,7 +68,6 @@ const MAIN_RAIL_ITEMS: RailItem[] = [
   },
   {
     id: 'timeline',
-    shortLabel: 'Thời gian',
     fullLabel: 'Dòng thời gian',
     icon: (
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -84,7 +78,6 @@ const MAIN_RAIL_ITEMS: RailItem[] = [
   },
   {
     id: 'worldbuilding',
-    shortLabel: 'Sổ tay',
     fullLabel: 'Sổ tay mở rộng',
     icon: (
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -97,7 +90,6 @@ const MAIN_RAIL_ITEMS: RailItem[] = [
 
 const SETTINGS_ITEM: RailItem = {
   id: 'settings',
-  shortLabel: 'Cài đặt',
   fullLabel: 'Cài đặt hệ thống',
   icon: (
     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -112,47 +104,59 @@ export function WorkspaceRail({
   onSelectTab,
   pendingReviewCount = 0,
 }: Readonly<WorkspaceRailProps>) {
+  const [dismissedTooltipId, setDismissedTooltipId] = useState<WorkspaceTab | null>(null)
+
+  function renderRailButton(item: RailItem) {
+    const isActive = activeTab === item.id
+    const isDismissed = dismissedTooltipId === item.id
+    return (
+      <button
+        key={item.id}
+        type="button"
+        role="tab"
+        aria-selected={isActive}
+        aria-label={item.fullLabel}
+        title={item.fullLabel}
+        className={isActive ? 'rail-item-btn active' : 'rail-item-btn'}
+        data-tooltip-dismissed={isDismissed ? 'true' : 'false'}
+        onClick={() => onSelectTab(item.id)}
+        onMouseLeave={() => {
+          if (dismissedTooltipId === item.id) {
+            setDismissedTooltipId(null)
+          }
+        }}
+        onBlur={() => {
+          if (dismissedTooltipId === item.id) {
+            setDismissedTooltipId(null)
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setDismissedTooltipId(item.id)
+          }
+        }}
+      >
+        <span className="rail-item-icon">
+          {item.icon}
+          {item.id === 'clues' && pendingReviewCount > 0 && (
+            <span className="rail-dot" aria-hidden="true" />
+          )}
+        </span>
+        <span role="tooltip" className="rail-tooltip">
+          {item.fullLabel}
+        </span>
+      </button>
+    )
+  }
+
   return (
     <nav className="workspace-rail" aria-label="Thanh chức năng chính">
       <div className="workspace-rail-group" role="tablist" aria-label="Chuyển trang chức năng">
-        {MAIN_RAIL_ITEMS.map((item) => {
-          const isActive = activeTab === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              aria-label={item.fullLabel}
-              title={item.fullLabel}
-              className={isActive ? 'rail-item-btn active' : 'rail-item-btn'}
-              onClick={() => onSelectTab(item.id)}
-            >
-              <span className="rail-item-icon">
-                {item.icon}
-                {item.id === 'clues' && pendingReviewCount > 0 && (
-                  <span className="rail-dot" aria-hidden="true" />
-                )}
-              </span>
-              <span className="rail-item-label">{item.shortLabel}</span>
-            </button>
-          )
-        })}
+        {MAIN_RAIL_ITEMS.map((item) => renderRailButton(item))}
       </div>
 
       <div className="workspace-rail-footer">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === SETTINGS_ITEM.id}
-          aria-label={SETTINGS_ITEM.fullLabel}
-          title={SETTINGS_ITEM.fullLabel}
-          className={activeTab === SETTINGS_ITEM.id ? 'rail-item-btn active' : 'rail-item-btn'}
-          onClick={() => onSelectTab(SETTINGS_ITEM.id)}
-        >
-          <span className="rail-item-icon">{SETTINGS_ITEM.icon}</span>
-          <span className="rail-item-label">{SETTINGS_ITEM.shortLabel}</span>
-        </button>
+        {renderRailButton(SETTINGS_ITEM)}
       </div>
     </nav>
   )
