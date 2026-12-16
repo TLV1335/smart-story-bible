@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { flushSync } from 'react-dom'
 import {
   addCharacterKnowledge,
@@ -10,6 +10,7 @@ import {
   fetchAuthStatus,
   fetchChapterDetail,
   fetchChapterQueueStatus,
+  fetchChapterSummaryCard,
   loginAccount,
   logoutAccount,
   fetchCharacterDetail,
@@ -71,7 +72,7 @@ import { FastReviewQueuePanel } from './components/FastReviewQueuePanel'
 import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
 import { ImportBatchesPanel } from './components/ImportBatchesPanel'
-import { LinkedParagraphText } from './components/LinkedParagraphText'
+import { SourceQuoteDialog } from './components/SourceQuoteDialog'
 import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
@@ -135,13 +136,6 @@ export function App() {
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
   const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
   const [thresholdInput, setThresholdInput] = useState('10')
-  const [markingParagraphId, setMarkingParagraphId] = useState<string | null>(null)
-  const [clueContentInput, setClueContentInput] = useState('')
-  const [clueQuoteInput, setClueQuoteInput] = useState('')
-  const [knowledgeParaId, setKnowledgeParaId] = useState<string | null>(null)
-  const [knowledgeCharId, setKnowledgeCharId] = useState('')
-  const [knowledgeContentInput, setKnowledgeContentInput] = useState('')
-  const [knowledgeQuoteInput, setKnowledgeQuoteInput] = useState('')
   const [factsFile, setFactsFile] = useState<File | null>(null)
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [replaceExistingFacts, setReplaceExistingFacts] = useState(false)
@@ -153,8 +147,14 @@ export function App() {
   const [contradictionNotice, setContradictionNotice] = useState<string | null>(null)
   const [dismissReasons, setDismissReasons] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
+  const [homeChapterSummary, setHomeChapterSummary] = useState<string>('')
   const [selectedInlineEntityId, setSelectedInlineEntityId] = useState<string | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
+  const [sourcePopup, setSourcePopup] = useState<{
+    detail: ChapterDetailResponse
+    highlightParagraphId: string | null
+  } | null>(null)
+  const savedScrollYRef = useRef<number>(0)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [loadingChapter, setLoadingChapter] = useState(false)
@@ -305,15 +305,27 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setThresholdInput(String(forgottenData.threshold))
       setContradictions(alertList)
       setRetryAction(null)
+      let targetCid: string | null = null
       try {
         const lastCid = localStorage.getItem(`ssb:lastChapter:${storyId}`)
         if (lastCid && chapList.some((c) => c.id === lastCid)) {
-          void fetchChapterDetail(storyId, lastCid)
-            .then((detail) => setActiveChapter((prev) => prev ?? detail))
-            .catch(() => {})
+          targetCid = lastCid
         }
       } catch {
         // Bỏ qua nếu bộ nhớ cục bộ bị chặn
+      }
+      if (!targetCid && chapList.length > 0) {
+        targetCid = chapList[chapList.length - 1].id
+      }
+      if (targetCid) {
+        void fetchChapterDetail(storyId, targetCid)
+          .then((detail) => setActiveChapter((prev) => prev ?? detail))
+          .catch(() => {})
+        void fetchChapterSummaryCard(storyId, targetCid)
+          .then((card) => setHomeChapterSummary(card.summary_lines?.join(' · ') || ''))
+          .catch(() => setHomeChapterSummary(''))
+      } else {
+        setHomeChapterSummary('')
       }
     } catch (err) {
       setErrorMessage(
@@ -400,21 +412,13 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     setVectorIndexInfo(null)
     setQaAnswer(null)
     setActiveCharacter(null)
-    setMarkingParagraphId(null)
-    setKnowledgeParaId(null)
+    setSourcePopup(null)
+    setHomeChapterSummary('')
     setActiveChapter(null)
     setHighlightedParagraphId(null)
     setErrorMessage(null)
     void loadStoryDetails(selectedStoryId)
   }, [selectedStoryId, loadStoryDetails])
-
-  useEffect(() => {
-    if (!highlightedParagraphId || !activeChapter) return
-    const target = document.getElementById(`para-${highlightedParagraphId}`)
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
-  }, [highlightedParagraphId, activeChapter])
 
   async function handleSeedDemo() {
     setBusyAction('seed')
@@ -514,7 +518,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   async function handleOpenChapter(
     chapterId: string,
     paragraphId: string | null = null,
-    openFullscreen = false,
+    openFullscreen = true,
   ) {
     if (!selectedStoryId) return
     setLoadingChapter(true)
@@ -522,25 +526,20 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     setRetryAction(null)
     try {
       const detail = await fetchChapterDetail(selectedStoryId, chapterId)
-      if (paragraphId || activeTab === 'timeline' || activeTab === 'worldbuilding' || activeTab === 'settings') {
-        setActiveTab('overview')
-      }
       setActiveChapter(detail)
       setHighlightedParagraphId(paragraphId)
       setIsFullscreenReader(openFullscreen)
-      try {
-        localStorage.setItem(`ssb:lastChapter:${selectedStoryId}`, chapterId)
-      } catch {
-        // Bỏ qua nếu trình duyệt chặn bộ nhớ cục bộ
-      }
-      if (!openFullscreen) {
-        window.setTimeout(() => {
-          if (paragraphId) {
-            document.getElementById(`para-${paragraphId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          } else {
-            document.getElementById('chapter-reader-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }
-        }, 60)
+      void fetchChapterSummaryCard(selectedStoryId, chapterId)
+        .then((card) => setHomeChapterSummary(card.summary_lines?.join(' · ') || ''))
+        .catch(() => setHomeChapterSummary(''))
+      if (SAFE_STORY_ID_RE.test(selectedStoryId) && SAFE_STORY_ID_RE.test(chapterId)) {
+        const cleanSid = selectedStoryId.replaceAll(/[^A-Za-z0-9_-]/g, '')
+        const cleanCid = chapterId.replaceAll(/[^A-Za-z0-9_-]/g, '')
+        try {
+          localStorage.setItem(`ssb:lastChapter:${cleanSid}`, cleanCid)
+        } catch {
+          // Bỏ qua nếu trình duyệt chặn bộ nhớ cục bộ
+        }
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không mở được nội dung chương.')
@@ -548,6 +547,32 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     } finally {
       setLoadingChapter(false)
     }
+  }
+
+  async function handleOpenSourcePopup(
+    chapterId: string,
+    paragraphId: string | null = null,
+  ) {
+    if (!selectedStoryId) return
+    savedScrollYRef.current = window.scrollY
+    setLoadingChapter(true)
+    setErrorMessage(null)
+    try {
+      const detail = await fetchChapterDetail(selectedStoryId, chapterId)
+      setSourcePopup({ detail, highlightParagraphId: paragraphId })
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không mở được đoạn gốc.')
+    } finally {
+      setLoadingChapter(false)
+    }
+  }
+
+  function handleCloseSourcePopup() {
+    setSourcePopup(null)
+    const targetY = savedScrollYRef.current
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY })
+    })
   }
 
   function parseAliasesText(raw: string): string[] {
@@ -613,30 +638,6 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setEditAliasesInput(detail.aliases.join(', '))
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được tên gọi khác.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleCreateClue(event: FormEvent, paragraphId: string) {
-    event.preventDefault()
-    if (!selectedStoryId || !activeChapter || !clueContentInput.trim()) return
-    setBusyAction(`clue-${paragraphId}`)
-    setErrorMessage(null)
-    try {
-      await createClue(selectedStoryId, {
-        chapter_id: activeChapter.id,
-        paragraph_id: paragraphId,
-        content: clueContentInput.trim(),
-        quote_text: clueQuoteInput.trim(),
-      })
-      setMarkingParagraphId(null)
-      setClueContentInput('')
-      setClueQuoteInput('')
-      setClueFilter('pending')
-      await loadStoryDetails(selectedStoryId)
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Không tạo được manh mối.')
     } finally {
       setBusyAction(null)
     }
@@ -740,34 +741,6 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không lưu được quyết định duyệt.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleAddKnowledge(event: FormEvent, paragraphId: string) {
-    event.preventDefault()
-    if (!selectedStoryId || !activeChapter || !knowledgeCharId || !knowledgeContentInput.trim()) {
-      return
-    }
-    setBusyAction(`know-${paragraphId}`)
-    setErrorMessage(null)
-    try {
-      await addCharacterKnowledge(selectedStoryId, knowledgeCharId, {
-        knowledge_content: knowledgeContentInput.trim(),
-        chapter_id: activeChapter.id,
-        paragraph_id: paragraphId,
-        quote_text: knowledgeQuoteInput.trim(),
-      })
-      setKnowledgeParaId(null)
-      setKnowledgeContentInput('')
-      setKnowledgeQuoteInput('')
-      if (activeCharacter && activeCharacter.id === knowledgeCharId) {
-        const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
-        setActiveCharacter(detail)
-      }
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Không lưu được tri thức nhân vật.')
     } finally {
       setBusyAction(null)
     }
@@ -1342,7 +1315,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               type="button"
                               className="secondary-button"
                               disabled={busyAction !== null}
-                              onClick={() => handleOpenChapter(cit.chapter_id, cit.paragraph_id)}
+                              onClick={() => void handleOpenSourcePopup(cit.chapter_id, cit.paragraph_id)}
                             >
                               Xem câu gốc
                             </button>
@@ -1426,7 +1399,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                             type="button"
                             className="secondary-button"
                             disabled={busyAction !== null}
-                            onClick={() => handleOpenChapter(hit.chapter_id, hit.paragraph_id)}
+                            onClick={() => void handleOpenSourcePopup(hit.chapter_id, hit.paragraph_id)}
                           >
                             Mở tại đoạn này
                           </button>
@@ -1480,7 +1453,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                             type="button"
                             className="secondary-button"
                             disabled={busyAction !== null}
-                            onClick={() => handleOpenChapter(hit.chapter_id, hit.paragraph_id)}
+                            onClick={() => void handleOpenSourcePopup(hit.chapter_id, hit.paragraph_id)}
                           >
                             Mở tại đoạn này
                           </button>
@@ -1496,10 +1469,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             )}
 
             {activeTab === 'overview' && activeChapter && (
-              <section id="chapter-reader-section" className="panel-card chapter-reader reader-prose">
+              <section className="panel-card writing-snapshot-card">
                 <div className="reader-header">
                   <div>
-                    <span className="muted-text">Chương {activeChapter.number}</span>
+                    <span className="muted-text">Chương đang viết · Chương {activeChapter.number}</span>
                     <h2>{activeChapter.title}</h2>
                   </div>
                   <div className="button-group">
@@ -1508,7 +1481,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       className="primary-button"
                       onClick={() => setIsFullscreenReader(true)}
                     >
-                      Đọc toàn văn
+                      Đọc tiếp
                     </button>
                     <button
                       type="button"
@@ -1525,161 +1498,36 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       type="button"
                       className="secondary-button"
                       disabled={!activeChapter.next_chapter_id || busyAction !== null}
-                      onClick={() => activeChapter.next_chapter_id && void handleOpenChapter(activeChapter.next_chapter_id)}
+                      onClick={() =>
+                        activeChapter.next_chapter_id &&
+                        void handleOpenChapter(activeChapter.next_chapter_id, null, false)
+                      }
                     >
                       Chương sau →
                     </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() => {
-                        setActiveChapter(null)
-                        setHighlightedParagraphId(null)
-                      }}
-                    >
-                      Đóng chương
-                    </button>
                   </div>
                 </div>
-                {activeChapter.paragraphs.length === 0 ? (
-                  <p className="panel-desc">Chương này chưa có đoạn văn nào.</p>
-                ) : (
-                  <div className="reader-body">
-                    {activeChapter.paragraphs.map((para) => {
-                      const isTarget = para.id === highlightedParagraphId
-                      const isMarking = markingParagraphId === para.id
-                      return (
-                        <div
-                          key={para.id}
-                          id={`para-${para.id}`}
-                          className={isTarget ? 'reader-para paragraph-highlight' : 'reader-para'}
-                        >
-                          <div className="reader-para-row">
-                            <p className="reader-para-text">
-                              <span className="para-num">[{para.position}]</span>{' '}
-                              <LinkedParagraphText
-                                text={para.content}
-                                entityLinks={activeChapter.entity_links ?? []}
-                                onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
-                              />
-                              {para.has_clue && <span className="para-tag clue">Manh mối</span>}
-                              {para.has_fact && <span className="para-tag fact">Dữ kiện</span>}
-                            </p>
-                            <div className="button-group">
-                              <button
-                                type="button"
-                                className="secondary-button compact-button"
-                                onClick={() => {
-                                  if (isMarking) {
-                                    setMarkingParagraphId(null)
-                                  } else {
-                                    setMarkingParagraphId(para.id)
-                                    setKnowledgeParaId(null)
-                                    setClueContentInput('')
-                                    setClueQuoteInput(para.content)
-                                  }
-                                }}
-                              >
-                                {isMarking ? 'Hủy' : 'Đánh dấu manh mối'}
-                              </button>
-                              {characters.length > 0 && (
-                                <button
-                                  type="button"
-                                  className="secondary-button compact-button"
-                                  onClick={() => {
-                                    if (knowledgeParaId === para.id) {
-                                      setKnowledgeParaId(null)
-                                    } else {
-                                      setKnowledgeParaId(para.id)
-                                      setMarkingParagraphId(null)
-                                      setKnowledgeCharId(activeCharacter?.id ?? characters[0].id)
-                                      setKnowledgeContentInput('')
-                                      setKnowledgeQuoteInput(para.content)
-                                    }
-                                  }}
-                                >
-                                  {knowledgeParaId === para.id ? 'Hủy' : 'Ghi điều nhân vật biết'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {knowledgeParaId === para.id && (
-                            <form
-                              className="clue-mark-form"
-                              onSubmit={(e) => handleAddKnowledge(e, para.id)}
-                            >
-                              <select
-                                className="story-select"
-                                aria-label="Chọn nhân vật biết thông tin"
-                                value={knowledgeCharId}
-                                onChange={(e) => setKnowledgeCharId(e.target.value)}
-                              >
-                                {characters.map((ch) => (
-                                  <option key={ch.id} value={ch.id}>
-                                    {ch.primary_name}
-                                  </option>
-                                ))}
-                              </select>
-                              <input
-                                type="text"
-                                className="search-input"
-                                value={knowledgeContentInput}
-                                onChange={(e) => setKnowledgeContentInput(e.target.value)}
-                                placeholder="Điều nhân vật đã biết từ đoạn này..."
-                                aria-label="Điều nhân vật đã biết"
-                              />
-                              <input
-                                type="text"
-                                className="search-input"
-                                value={knowledgeQuoteInput}
-                                onChange={(e) => setKnowledgeQuoteInput(e.target.value)}
-                                placeholder="Câu gốc bằng chứng..."
-                                aria-label="Câu gốc tri thức"
-                              />
-                              <button
-                                type="submit"
-                                className="primary-button"
-                                disabled={!knowledgeContentInput.trim() || busyAction !== null}
-                              >
-                                {busyAction === `know-${para.id}` ? 'Đang lưu...' : 'Lưu tri thức'}
-                              </button>
-                            </form>
-                          )}
-
-                          {isMarking && (
-                            <form
-                              className="clue-mark-form"
-                              onSubmit={(e) => handleCreateClue(e, para.id)}
-                            >
-                              <input
-                                type="text"
-                                className="search-input"
-                                value={clueContentInput}
-                                onChange={(e) => setClueContentInput(e.target.value)}
-                                placeholder="Nội dung manh mối cần theo dõi..."
-                                aria-label="Nội dung manh mối"
-                              />
-                              <input
-                                type="text"
-                                className="search-input"
-                                value={clueQuoteInput}
-                                onChange={(e) => setClueQuoteInput(e.target.value)}
-                                placeholder="Câu gốc bằng chứng trong đoạn..."
-                                aria-label="Câu gốc bằng chứng"
-                              />
-                              <button
-                                type="submit"
-                                className="primary-button"
-                                disabled={!clueContentInput.trim() || busyAction !== null}
-                              >
-                                {busyAction === `clue-${para.id}` ? 'Đang lưu...' : 'Lưu manh mối'}
-                              </button>
-                            </form>
-                          )}
-                        </div>
-                      )
-                    })}
+                <div className="snapshot-summary">
+                  <strong>Tóm tắt nhanh:</strong>{' '}
+                  {homeChapterSummary ||
+                    (activeChapter.paragraphs[0]
+                      ? `${activeChapter.paragraphs[0].content.slice(0, 180)}${
+                          activeChapter.paragraphs[0].content.length > 180 ? '…' : ''
+                        }`
+                      : 'Chương này chưa có nội dung.')}{' '}
+                  <span className="muted-text">({activeChapter.paragraphs.length} đoạn)</span>
+                </div>
+                {activeChapter.paragraphs.length > 0 && (
+                  <div className="snapshot-recent-paras">
+                    <strong>Vài đoạn gần nhất:</strong>
+                    {activeChapter.paragraphs.slice(-3).map((para) => (
+                      <p key={para.id} className="snapshot-recent-para">
+                        <span className="para-num">[{para.position}]</span>{' '}
+                        {para.content.length > 220
+                          ? `${para.content.slice(0, 217)}…`
+                          : para.content}
+                      </p>
+                    ))}
                   </div>
                 )}
               </section>
@@ -1738,7 +1586,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                           type="button"
                           className="secondary-button"
                           disabled={busyAction !== null}
-                          onClick={() => handleOpenChapter(clue.chapter_id!, clue.paragraph_id)}
+                          onClick={() => void handleOpenSourcePopup(clue.chapter_id!, clue.paragraph_id)}
                         >
                           Xem câu gốc
                         </button>
@@ -1831,7 +1679,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               className="secondary-button"
                               disabled={busyAction !== null}
                               onClick={() =>
-                                handleOpenChapter(clue.chapter_id!, clue.paragraph_id)
+                                handleOpenSourcePopup(clue.chapter_id!, clue.paragraph_id)
                               }
                             >
                               Xem câu gốc
@@ -2156,7 +2004,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                                 type="button"
                                 className="secondary-button"
                                 disabled={busyAction !== null}
-                                onClick={() => void handleOpenChapter(b.chapter_id, b.paragraph_id)}
+                                onClick={() => void handleOpenSourcePopup(b.chapter_id, b.paragraph_id)}
                               >
                                 Mở đoạn gốc
                               </button>
@@ -2213,7 +2061,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                             className="secondary-button"
                             disabled={busyAction !== null}
                             onClick={() =>
-                              handleOpenChapter(item.chapter_id, item.paragraph_id)
+                              handleOpenSourcePopup(item.chapter_id, item.paragraph_id)
                             }
                           >
                             Xem câu gốc
@@ -2250,7 +2098,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                             className="secondary-button"
                             disabled={busyAction !== null}
                             onClick={() =>
-                              handleOpenChapter(fact.chapter_id, fact.paragraph_id)
+                              handleOpenSourcePopup(fact.chapter_id, fact.paragraph_id)
                             }
                           >
                             Xem câu gốc
@@ -2342,7 +2190,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                                     type="button"
                                     className="secondary-button"
                                     disabled={busyAction !== null}
-                                    onClick={() => handleOpenChapter(olderEv.chapter_id, olderEv.paragraph_id)}
+                                    onClick={() => void handleOpenSourcePopup(olderEv.chapter_id, olderEv.paragraph_id)}
                                   >
                                     Mở câu cũ
                                   </button>
@@ -2356,7 +2204,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                                     type="button"
                                     className="secondary-button"
                                     disabled={busyAction !== null}
-                                    onClick={() => handleOpenChapter(newerEv.chapter_id, newerEv.paragraph_id)}
+                                    onClick={() => void handleOpenSourcePopup(newerEv.chapter_id, newerEv.paragraph_id)}
                                   >
                                     Mở câu mới
                                   </button>
@@ -2421,7 +2269,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 }))
               }
               onReviewFact={(factId, decision) => void handleReviewFact(factId, decision)}
-              onOpenChapter={(chapId, paraId) => void handleOpenChapter(chapId, paraId)}
+              onOpenChapter={(chapId, paraId) => void handleOpenSourcePopup(chapId, paraId)}
               onReloadStory={() => loadStoryDetails(selectedStoryId)}
             />
             <ForeshadowingGapsPanel storyId={selectedStoryId} />
@@ -2708,6 +2556,16 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
         )}
       </main>
 
+      <SourceQuoteDialog
+        detail={sourcePopup?.detail ?? null}
+        highlightParagraphId={sourcePopup?.highlightParagraphId ?? null}
+        onClose={handleCloseSourcePopup}
+        onOpenDedicatedReader={(cid, pid) => {
+          setSourcePopup(null)
+          void handleOpenChapter(cid, pid, true)
+        }}
+      />
+
       {isFullscreenReader && activeChapter && (
         <FullscreenReader
           storyTitle={
@@ -2717,17 +2575,30 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
           highlightedParagraphId={highlightedParagraphId}
           theme={theme}
           hasOpenDrawer={Boolean(selectedInlineEntityId)}
+          characters={characters}
           onToggleTheme={handleToggleTheme}
           onNavigateChapter={(cid) => void handleOpenChapter(cid, null, true)}
           onSelectEntity={(entityId) => setSelectedInlineEntityId(entityId)}
           onClose={() => setIsFullscreenReader(false)}
-          onMarkClue={(paraId, content) => {
-            setMarkingParagraphId(paraId)
-            setClueContentInput('')
-            setClueQuoteInput(content)
-            window.setTimeout(() => {
-              document.getElementById(`para-${paraId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-            }, 60)
+          onCreateClue={async (paraId, content, quoteText) => {
+            if (!selectedStoryId || !activeChapter) return
+            await createClue(selectedStoryId, {
+              chapter_id: activeChapter.id,
+              paragraph_id: paraId,
+              content,
+              quote_text: quoteText,
+            })
+            await loadStoryDetails(selectedStoryId)
+          }}
+          onAddKnowledge={async (charId, paraId, content, quoteText) => {
+            if (!selectedStoryId || !activeChapter) return
+            await addCharacterKnowledge(selectedStoryId, charId, {
+              knowledge_content: content,
+              chapter_id: activeChapter.id,
+              paragraph_id: paraId,
+              quote_text: quoteText,
+            })
+            await loadStoryDetails(selectedStoryId)
           }}
         />
       )}

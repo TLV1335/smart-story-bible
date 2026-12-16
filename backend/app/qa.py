@@ -146,17 +146,45 @@ def _query_knowledge_citations(
     return citations
 
 
-def _evidence_type_select_expr(conn: sqlite3.Connection) -> str:
+MIN_CITATION_SCORE = 3.5
+MAX_STRONG_CITATIONS = 3
+
+
+def _facts_has_column(conn: sqlite3.Connection, column_name: str) -> bool:
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
-    if "evidence_type" in cols:
+    return column_name in cols
+
+
+def _evidence_type_select_expr(conn: sqlite3.Connection) -> str:
+    if _facts_has_column(conn, "evidence_type"):
         return "COALESCE(f.evidence_type, 'narrator') AS evidence_type"
     return "CASE WHEN f.certainty = 'inferred' THEN 'ai_inferred' ELSE 'narrator' END AS evidence_type"
 
 
+def _fact_tier_select_expr(conn: sqlite3.Connection) -> str:
+    if _facts_has_column(conn, "fact_tier"):
+        return "COALESCE(f.fact_tier, 'core') AS fact_tier"
+    return "'core' AS fact_tier"
+
+
+def _keyword_match_count(haystack: str, keywords: list[str]) -> int:
+    return sum(1 for kw in keywords if kw in haystack)
+
+
+def _passes_keyword_coverage(matched: int, total_keywords: int) -> bool:
+    if total_keywords == 0:
+        return True
+    if total_keywords <= 2:
+        return matched == total_keywords
+    required = max(2, (total_keywords * 3 + 4) // 5)
+    return matched >= required
+
+
 def _query_fact_citations(
     conn: sqlite3.Connection, story_id: str, keywords: list[str]
-) -> list[QaCitation]:
+) -> list[tuple[float, QaCitation]]:
     ev_expr = _evidence_type_select_expr(conn)
+    tier_expr = _fact_tier_select_expr(conn)
     rows = conn.execute(
         f"""
         SELECT
@@ -165,7 +193,9 @@ def _query_fact_citations(
             f.predicate,
             f.object_name,
             f.start_chapter,
+            f.certainty,
             {ev_expr},
+            {tier_expr},
             e.chapter_id,
             c.number AS chapter_number,
             e.paragraph_id,
@@ -180,35 +210,45 @@ def _query_fact_citations(
         """,
         (story_id,),
     ).fetchall()
-    citations: list[QaCitation] = []
+    scored: list[tuple[float, QaCitation]] = []
     for row in rows:
         data: dict[str, Any] = dict(row)
         haystack = _norm_lower(
             f"{data['subject_name']} {data['predicate']} {data['object_name']} {data['quote_text']}"
         )
-        if keywords and not all(kw in haystack for kw in keywords):
+        matched = _keyword_match_count(haystack, keywords)
+        if not _passes_keyword_coverage(matched, len(keywords)):
+            continue
+        tier = str(data.get("fact_tier") or "core")
+        tier_bonus = 2.5 if tier == "milestone" else (2.0 if tier == "core" else -2.5)
+        cert_bonus = 1.0 if data.get("certainty") == "confirmed" else -0.5
+        score = matched * 3.0 + tier_bonus + cert_bonus
+        if score < MIN_CITATION_SCORE:
             continue
         obj_part = f" — {data['object_name']}" if data["object_name"] else ""
-        citations.append(
-            QaCitation(
-                source_type="fact",
-                summary=f"{data['subject_name']} — {data['predicate']}{obj_part} (Ch. {data['chapter_number']})",
-                chapter_id=data["chapter_id"],
-                chapter_number=int(data["chapter_number"]),
-                paragraph_id=data["paragraph_id"],
-                paragraph_position=data["paragraph_position"],
-                quote_text=data["quote_text"],
-                evidence_type=str(data.get("evidence_type") or "narrator"),
+        scored.append(
+            (
+                score,
+                QaCitation(
+                    source_type="fact",
+                    summary=f"{data['subject_name']} — {data['predicate']}{obj_part} (Ch. {data['chapter_number']})",
+                    chapter_id=data["chapter_id"],
+                    chapter_number=int(data["chapter_number"]),
+                    paragraph_id=data["paragraph_id"],
+                    paragraph_position=data["paragraph_position"],
+                    quote_text=data["quote_text"],
+                    evidence_type=str(data.get("evidence_type") or "narrator"),
+                ),
             )
         )
-    return citations
+    return scored
 
 
 def _query_abstract_profile_citations(
-    conn: sqlite3.Connection, story_id: str, keywords: list[str], lower_q: str
-) -> tuple[list[QaCitation], list[SourceManifestEntry], list[str]]:
+    conn: sqlite3.Connection, story_id: str, keywords: list[str], lower_q: str, is_abstract: bool
+) -> tuple[list[tuple[float, QaCitation]], list[SourceManifestEntry], list[str]]:
     """Truy hồi tầng trừu tượng từ hồ sơ quan hệ, tuyến truyện, trạng thái chương và đoạn gốc."""
-    citations: list[QaCitation] = []
+    scored_citations: list[tuple[float, QaCitation]] = []
     manifest: list[SourceManifestEntry] = []
     inferences: list[str] = []
 
@@ -227,7 +267,10 @@ def _query_abstract_profile_citations(
         pair_parts = [part.strip() for part in str(ed["edge_key"]).split("|||") if part.strip()]
         pair_label = " — ".join(pair_parts)
         hay = _norm_lower(f"{pair_label} {ed['short_label']} {ed['direction_source']} {ed['direction_target']}")
-        if keywords and not any(kw in hay for kw in keywords) and "quan hệ" not in lower_q and "quyền" not in lower_q:
+        kw_hits = _keyword_match_count(hay, keywords)
+        if not is_abstract and not _passes_keyword_coverage(kw_hits, len(keywords)):
+            continue
+        if keywords and kw_hits == 0 and not (is_abstract and ("quan hệ" in lower_q or "quyền" in lower_q)):
             continue
         for name in [*pair_parts, str(ed["direction_source"] or ""), str(ed["direction_target"] or "")]:
             normed = _norm_lower(name)
@@ -242,10 +285,11 @@ def _query_abstract_profile_citations(
 
     # 2. Dữ kiện quan hệ / thỏa thuận / quyền lực trong kho
     ev_expr = _evidence_type_select_expr(conn)
+    tier_expr = _fact_tier_select_expr(conn)
     rel_rows = conn.execute(
         f"""
         SELECT f.id, f.subject_name, f.predicate, f.object_name, f.start_chapter,
-               {ev_expr},
+               {ev_expr}, {tier_expr},
                e.chapter_id, c.number AS chapter_number, e.paragraph_id,
                p.position AS paragraph_position, e.quote_text
         FROM facts f
@@ -261,28 +305,38 @@ def _query_abstract_profile_citations(
     for rr in rel_rows:
         rd = dict(rr)
         hay = _norm_lower(f"{rd['subject_name']} {rd['predicate']} {rd['object_name']} {rd['quote_text']}")
-        is_rel_match = any(t in hay for t in power_terms)
-        is_kw_match = bool(keywords) and any(kw in hay for kw in keywords)
+        kw_hits = _keyword_match_count(hay, keywords)
+        if not is_abstract and not _passes_keyword_coverage(kw_hits, len(keywords)):
+            continue
+        is_rel_match = any(t in hay for t in power_terms) and (is_abstract or kw_hits > 0)
         is_edge_match = (
             _norm_lower(str(rd["subject_name"] or "")) in matched_edge_names
             or _norm_lower(str(rd["object_name"] or "")) in matched_edge_names
         )
-        if not (is_rel_match or is_kw_match or is_edge_match):
+        tier = str(rd.get("fact_tier") or "core")
+        if tier == "detail" and kw_hits == 0:
+            continue
+        score = (
+            kw_hits * 3.0
+            + (4.0 if is_edge_match else 0.0)
+            + (1.5 if is_rel_match else 0.0)
+            + (-2.5 if tier == "detail" else 1.0)
+        )
+        if score < MIN_CITATION_SCORE:
             continue
         obj_part = f" — {rd['object_name']}" if rd["object_name"] else ""
         ev_type = str(rd.get("evidence_type") or "narrator")
-        citations.append(
-            QaCitation(
-                source_type="relationship_profile",
-                summary=f"{rd['subject_name']} — {rd['predicate']}{obj_part} (Ch. {rd['chapter_number']})",
-                chapter_id=str(rd["chapter_id"]),
-                chapter_number=int(rd["chapter_number"]),
-                paragraph_id=rd["paragraph_id"],
-                paragraph_position=rd["paragraph_position"],
-                quote_text=str(rd["quote_text"]),
-                evidence_type=ev_type,
-            )
+        cit = QaCitation(
+            source_type="relationship_profile",
+            summary=f"{rd['subject_name']} — {rd['predicate']}{obj_part} (Ch. {rd['chapter_number']})",
+            chapter_id=str(rd["chapter_id"]),
+            chapter_number=int(rd["chapter_number"]),
+            paragraph_id=rd["paragraph_id"],
+            paragraph_position=rd["paragraph_position"],
+            quote_text=str(rd["quote_text"]),
+            evidence_type=ev_type,
         )
+        scored_citations.append((score, cit))
         manifest.append(
             SourceManifestEntry(
                 source_kind="fact",
@@ -308,7 +362,10 @@ def _query_abstract_profile_citations(
     for tr in thread_rows:
         td = dict(tr)
         hay = _norm_lower(f"{td['thread_name']} {td['summary']}")
-        if keywords and not any(kw in hay for kw in keywords) and "tuyến" not in lower_q and "diễn biến" not in lower_q:
+        kw_hits = _keyword_match_count(hay, keywords)
+        if not is_abstract and not _passes_keyword_coverage(kw_hits, len(keywords)):
+            continue
+        if keywords and kw_hits == 0 and not (is_abstract and ("tuyến" in lower_q or "diễn biến" in lower_q or "quyền" in lower_q)):
             continue
         inferences.append(f"Tuyến “{td['thread_name']}” (Ch. {td['chapter_number']}): {td['summary']}")
         manifest.append(
@@ -322,7 +379,7 @@ def _query_abstract_profile_citations(
             )
         )
 
-    return citations, manifest, inferences
+    return scored_citations, manifest, inferences
 
 
 def _query_fts_citations(
@@ -436,9 +493,9 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
             question=cleaned,
             found=True,
             answer=f"Có {len(citations)} kết quả: {summary_lines}.",
-            citations=citations,
+            citations=citations[:MAX_STRONG_CITATIONS],
             conclusion=f"Có {len(citations)} manh mối đang treo trong truyện.",
-            evidence_summary=[f"Ch. {c.chapter_number}: {c.summary}" for c in citations[:5]],
+            evidence_summary=[f"Ch. {c.chapter_number}: {c.summary}" for c in citations[:MAX_STRONG_CITATIONS]],
             inferences=[],
             missing_data=[],
             source_manifest=manifest,
@@ -447,23 +504,40 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
 
     is_abstract = any(trig in lower_q for trig in ABSTRACT_TRIGGERS)
     keywords = _extract_keywords(cleaned)
-    specific_citations = (
-        _query_knowledge_citations(conn, story_id, keywords)
-        + _query_fact_citations(conn, story_id, keywords)
-    )
-    abstract_citations: list[QaCitation] = []
+    know_cits = _query_knowledge_citations(conn, story_id, keywords)
+    scored_pool: list[tuple[float, QaCitation]] = [
+        (len(keywords) * 3.5 + 3.0 if keywords else 4.0, kc) for kc in know_cits
+    ] + _query_fact_citations(conn, story_id, keywords)
+
+    abstract_scored: list[tuple[float, QaCitation]] = []
     abstract_manifest: list[SourceManifestEntry] = []
     inferences: list[str] = []
-    if is_abstract or not specific_citations:
-        abstract_citations, abstract_manifest, inferences = _query_abstract_profile_citations(
-            conn, story_id, keywords, lower_q
+    if is_abstract or not scored_pool:
+        abstract_scored, abstract_manifest, inferences = _query_abstract_profile_citations(
+            conn, story_id, keywords, lower_q, is_abstract
         )
+        scored_pool.extend(abstract_scored)
 
-    citations = specific_citations + [
-        ac for ac in abstract_citations if all(sc.quote_text != ac.quote_text for sc in specific_citations)
-    ]
-    if not citations:
-        citations = _query_fts_citations(conn, story_id, keywords)
+    if not scored_pool:
+        for fts_cit in _query_fts_citations(conn, story_id, keywords):
+            hay = _norm_lower(fts_cit.quote_text)
+            matched = _keyword_match_count(hay, keywords)
+            if _passes_keyword_coverage(matched, len(keywords)):
+                score = matched * 3.0 + (1.5 if len(keywords) >= 2 else 1.0)
+                if score >= MIN_CITATION_SCORE:
+                    scored_pool.append((score, fts_cit))
+
+    scored_pool.sort(key=lambda item: (-item[0], item[1].chapter_number))
+    citations: list[QaCitation] = []
+    seen_quotes: set[str] = set()
+    for _, cit in scored_pool:
+        q_key = cit.quote_text.strip()
+        if q_key in seen_quotes:
+            continue
+        seen_quotes.add(q_key)
+        citations.append(cit)
+        if len(citations) >= MAX_STRONG_CITATIONS:
+            break
 
     if not citations and not inferences:
         return QaAnswerResponse(
@@ -472,10 +546,10 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
             found=False,
             answer="Không có dữ liệu trong truyện đang chọn cho câu hỏi này.",
             citations=[],
-            conclusion="Chưa có dữ kiện được kiểm chứng trong truyện cho câu hỏi này.",
+            conclusion="Chưa có dữ kiện đủ căn cứ trong truyện cho câu hỏi này.",
             evidence_summary=[],
             inferences=[],
-            missing_data=["Chưa có đoạn văn, dữ kiện hay hồ sơ quan hệ nào khớp câu hỏi."],
+            missing_data=["Chưa có đoạn văn, dữ kiện hay hồ sơ quan hệ nào đạt ngưỡng tin cậy cho câu hỏi này."],
             source_manifest=[],
             retrieval_mode="abstract_hybrid" if is_abstract else "specific",
         )
@@ -485,12 +559,12 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
         f"Ch. {c.chapter_number}"
         + (f", đoạn {c.paragraph_position}" if c.paragraph_position else "")
         + f" [{c.evidence_type}]: {c.summary}"
-        for c in citations[:6]
+        for c in citations[:MAX_STRONG_CITATIONS]
     ]
     if is_abstract and inferences:
         conclusion = inferences[0]
     elif citations:
-        conclusion = f"Tìm thấy {len(citations)} căn cứ đối chiếu: {'; '.join(c.summary for c in citations[:3])}."
+        conclusion = f"Tìm thấy {len(citations)} căn cứ mạnh: {'; '.join(c.summary for c in citations[:MAX_STRONG_CITATIONS])}."
     else:
         conclusion = inferences[0]
 
