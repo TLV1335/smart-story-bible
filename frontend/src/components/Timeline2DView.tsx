@@ -144,7 +144,7 @@ function readPersistedTimelineState(storyId: string): SavedTimelineState | undef
       tiltDeg: sanitizeBoundedNumber(parsed.tiltDeg, 0, 80, 28),
       is3D: typeof parsed.is3D === 'boolean' ? parsed.is3D === true : supports3DStage() === true,
       chapterInput: sanitizeOptionalChapter(parsed.chapterInput),
-      arcIdInput: sanitizeSafeId(parsed.arcIdInput),
+      arcIdInput: undefined,
       factionFilter: '',
       statusFilter: sanitizeStatusFilter(parsed.statusFilter),
       searchText: '',
@@ -167,7 +167,6 @@ function persistTimelineState(storyId: string, state: SavedTimelineState): void 
     tiltDeg: sanitizeBoundedNumber(state.tiltDeg, 0, 80, 28),
     is3D: state.is3D === true,
     chapterInput: sanitizeOptionalChapter(state.chapterInput),
-    arcIdInput: sanitizeSafeId(state.arcIdInput),
     statusFilter: sanitizeStatusFilter(state.statusFilter),
   }
   try {
