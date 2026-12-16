@@ -150,6 +150,7 @@ from app.repositories import (
     create_character,
     create_clue,
     create_story,
+    delete_story,
     get_chapter_detail,
     get_chapter_queue_status,
     get_character_detail,
@@ -272,6 +273,7 @@ from app.schemas import (
     SemanticSearchResponse,
     StoryHealthDashboardResponse,
     StoryCreateRequest,
+    StoryDeleteResponse,
     StoryListResponse,
     StoryOverview,
     StoryThreadReportsResponse,
@@ -436,6 +438,17 @@ def post_create_story(payload: StoryCreateRequest, request: Request) -> StorySum
         return create_story(conn, payload.title, payload.author)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}", response_model=StoryDeleteResponse)
+def remove_story(story_id: str, request: Request) -> StoryDeleteResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return delete_story(conn, story_id, db_path=request.app.state.db_path)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     finally:
         conn.close()
 

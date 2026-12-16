@@ -2257,3 +2257,184 @@ dialog.source-side-dialog::backdrop {
   color: #f8fafc;
   border-color: #475569;
 }
+
+/* Nút xóa truyện, danh sách truyện trong Cài đặt và hộp xác nhận xóa (Issue #143) */
+.danger-button {
+  padding: 0.65rem 1.05rem;
+  border: 1px solid #dc2626;
+  border-radius: 8px;
+  background-color: #dc2626;
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.danger-button:hover:not(:disabled) {
+  background-color: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.danger-button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.danger-button.compact-button {
+  padding: 0.42rem 0.8rem;
+  font-size: 0.88rem;
+}
+
+.danger-zone-card {
+  border-color: #fecaca;
+}
+
+.danger-zone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.settings-story-list-box {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.settings-story-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.settings-story-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.settings-story-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+dialog.confirm-delete-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  width: min(480px, 92vw);
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
+}
+
+dialog.confirm-delete-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.confirm-delete-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.confirm-delete-panel {
+  padding: 1.35rem 1.4rem;
+}
+
+.confirm-delete-title {
+  margin: 0 0 0.45rem;
+  font-size: 1.18rem;
+  color: #991b1b;
+}
+
+.confirm-delete-desc {
+  margin: 0 0 0.85rem;
+  font-size: 0.94rem;
+  color: #475569;
+}
+
+.confirm-delete-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.85rem;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.confirm-delete-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.95rem;
+}
+
+.confirm-delete-note {
+  margin: 0 0 1rem;
+  font-size: 0.88rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.confirm-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+[data-theme='dark'] .danger-zone-card {
+  border-color: #7f1d1d;
+}
+
+[data-theme='dark'] .settings-story-list-box {
+  background-color: #0f172a;
+  border-color: #334155;
+}
+
+[data-theme='dark'] .settings-story-item {
+  background-color: #1e293b;
+  border-color: #334155;
+}
+
+[data-theme='dark'] dialog.confirm-delete-dialog {
+  background-color: #0f172a;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+[data-theme='dark'] .confirm-delete-title {
+  color: #fca5a5;
+}
+
+[data-theme='dark'] .confirm-delete-desc,
+[data-theme='dark'] .confirm-delete-note {
+  color: #cbd5e1;
+}
+
+[data-theme='dark'] .confirm-delete-summary {
+  background-color: #450a0a;
+  border-color: #991b1b;
+  color: #fecaca;
+}
