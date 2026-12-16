@@ -57,19 +57,36 @@ interface Timeline2DViewProps {
   milestoneChapter?: number | null
 }
 
+interface SavedTimelineState {
+  panX: number
+  panY: number
+  zoomScale: number
+  rotateDeg: number
+  tiltDeg: number
+  chapterInput?: number
+  arcIdInput?: string
+  factionFilter: string
+  statusFilter: string
+  searchText: string
+  scrollY: number
+}
+
+const savedTimelineByStory = new Map<string, SavedTimelineState>()
+
 export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline2DViewProps) {
+  const initialSaved = savedTimelineByStory.get(storyId)
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null)
-  const [chapterInput, setChapterInput] = useState<number | undefined>(undefined)
+  const [chapterInput, setChapterInput] = useState<number | undefined>(() => initialSaved?.chapterInput)
 
   useEffect(() => {
     if (milestoneChapter !== undefined) {
       setChapterInput(milestoneChapter ?? undefined)
     }
   }, [milestoneChapter])
-  const [arcIdInput, setArcIdInput] = useState<string | undefined>(undefined)
-  const [factionFilter, setFactionFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [searchText, setSearchText] = useState('')
+  const [arcIdInput, setArcIdInput] = useState<string | undefined>(() => initialSaved?.arcIdInput)
+  const [factionFilter, setFactionFilter] = useState(() => initialSaved?.factionFilter ?? '')
+  const [statusFilter, setStatusFilter] = useState(() => initialSaved?.statusFilter ?? '')
+  const [searchText, setSearchText] = useState(() => initialSaved?.searchText ?? '')
   const [selectedChar, setSelectedChar] = useState<TimelineCharacterItem | null>(null)
   const [selectedLocId, setSelectedLocId] = useState<string | null>(null)
   const [focusedParentLocId, setFocusedParentLocId] = useState<string | null>(null)
@@ -84,17 +101,23 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     }
     return true
   })
-  const [tiltDeg, setTiltDeg] = useState(28)
-  const [rotateDeg, setRotateDeg] = useState(0)
-  const [zoomScale, setZoomScale] = useState(1)
-  const [panX, setPanX] = useState(0)
-  const [panY, setPanY] = useState(0)
+  const [tiltDeg, setTiltDeg] = useState(() => initialSaved?.tiltDeg ?? 28)
+  const [rotateDeg, setRotateDeg] = useState(() => initialSaved?.rotateDeg ?? 0)
+  const [zoomScale, setZoomScale] = useState(() => initialSaved?.zoomScale ?? 1)
+  const [panX, setPanX] = useState(() => initialSaved?.panX ?? 0)
+  const [panY, setPanY] = useState(() => initialSaved?.panY ?? 0)
   const stageViewportRef = useRef<HTMLDivElement | null>(null)
   const mapCanvasRef = useRef<HTMLDivElement | null>(null)
   const rafIdRef = useRef<number | null>(null)
   const is3DRef = useRef(is3D)
   is3DRef.current = is3D
-  const viewRef = useRef({ panX: 0, panY: 0, zoomScale: 1, rotateDeg: 0, tiltDeg: 28 })
+  const viewRef = useRef({
+    panX: initialSaved?.panX ?? 0,
+    panY: initialSaved?.panY ?? 0,
+    zoomScale: initialSaved?.zoomScale ?? 1,
+    rotateDeg: initialSaved?.rotateDeg ?? 0,
+    tiltDeg: initialSaved?.tiltDeg ?? 28,
+  })
   const dragRef = useRef<{
     startX: number
     startY: number
@@ -158,10 +181,82 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   }, [storyId, chapterInput, arcIdInput, factionFilter, statusFilter, searchText, selectedChar])
 
   useEffect(() => {
-    setChapterInput(undefined)
-    setArcIdInput(undefined)
+    const saved = savedTimelineByStory.get(storyId)
+    if (saved) {
+      setChapterInput(saved.chapterInput)
+      setArcIdInput(saved.arcIdInput)
+      setFactionFilter(saved.factionFilter)
+      setStatusFilter(saved.statusFilter)
+      setSearchText(saved.searchText)
+      setPanX(saved.panX)
+      setPanY(saved.panY)
+      setZoomScale(saved.zoomScale)
+      setRotateDeg(saved.rotateDeg)
+      setTiltDeg(saved.tiltDeg)
+      viewRef.current = {
+        panX: saved.panX,
+        panY: saved.panY,
+        zoomScale: saved.zoomScale,
+        rotateDeg: saved.rotateDeg,
+        tiltDeg: saved.tiltDeg,
+      }
+      window.requestAnimationFrame(() => {
+        applyCanvasTransform(viewRef.current, is3DRef.current)
+        if (saved.scrollY > 0) {
+          window.scrollTo({ top: saved.scrollY })
+        }
+      })
+    } else {
+      setChapterInput(undefined)
+      setArcIdInput(undefined)
+      setFactionFilter('')
+      setStatusFilter('')
+      setSearchText('')
+      setPanX(0)
+      setPanY(0)
+      setZoomScale(1)
+      setRotateDeg(0)
+      setTiltDeg(28)
+      viewRef.current = { panX: 0, panY: 0, zoomScale: 1, rotateDeg: 0, tiltDeg: 28 }
+    }
     setSelectedChar(null)
+  }, [storyId, applyCanvasTransform])
+
+  useEffect(() => {
+    if (!storyId) return
+    const prev = savedTimelineByStory.get(storyId)
+    savedTimelineByStory.set(storyId, {
+      panX,
+      panY,
+      zoomScale,
+      rotateDeg,
+      tiltDeg,
+      chapterInput,
+      arcIdInput,
+      factionFilter,
+      statusFilter,
+      searchText,
+      scrollY: prev?.scrollY ?? window.scrollY,
+    })
+  }, [storyId, panX, panY, zoomScale, rotateDeg, tiltDeg, chapterInput, arcIdInput, factionFilter, statusFilter, searchText])
+
+  useEffect(() => {
+    if (!storyId) return
+    const onScroll = () => {
+      const prev = savedTimelineByStory.get(storyId)
+      if (prev) {
+        prev.scrollY = window.scrollY
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
   }, [storyId])
+
+  useEffect(() => {
+    if (timeline) {
+      applyCanvasTransform(viewRef.current, is3D)
+    }
+  }, [timeline, is3D, applyCanvasTransform])
 
   useEffect(() => {
     void loadTimeline()

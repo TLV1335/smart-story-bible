@@ -194,3 +194,85 @@ def test_abstract_qa_source_manifest_and_thread_reports(client_with_stories):
     assert rep_res.status_code == 200
     reports = rep_res.json()["reports"]
     assert any(r["scope_kind"] == "thread" and "Tuyến giao ước" in r["title"] for r in reports)
+
+
+def test_qa_drops_below_threshold_limits_strong_citations_and_reports_insufficient(client_with_stories):
+    test_client = client_with_stories
+
+    # Nạp thêm 5 đoạn + dữ kiện mạnh & yếu giả lập để kiểm tra ngưỡng và giới hạn <= 3 căn cứ mạnh
+    extra_md = "\n\n".join(
+        [
+            f"Chương {n}: Diễn biến {n}\n\n"
+            + (
+                "Lâm Phong và Tô Mộc lập huyết thệ tại Cổng Nam trong đêm trăng."
+                if n in (3, 4, 5)
+                else "Lâm Phong đứng gần cổng gỗ nghe tiếng gió nhẹ ở ngoài sân."
+            )
+            for n in range(3, 9)
+        ]
+    )
+    assert (
+        test_client.post(
+            "/api/stories/truyen-a/chapters/import",
+            files=[("files", ("extra.txt", extra_md.encode("utf-8"), "text/plain"))],
+        ).status_code
+        == 200
+    )
+
+    facts_batch = [
+        {
+            "subject": "Lâm Phong",
+            "relation": "lập huyết thệ",
+            "object": "Tô Mộc",
+            "start_chapter": n,
+            "certainty": "confirmed",
+            "fact_tier": "milestone",
+            "evidence": {
+                "chapter_number": n,
+                "paragraph_position": 1,
+                "quote_text": "Lâm Phong và Tô Mộc lập huyết thệ tại Cổng Nam trong đêm trăng.",
+            },
+        }
+        for n in (3, 4, 5)
+    ] + [
+        {
+            "subject": "Lâm Phong",
+            "relation": "đứng gần cổng gỗ",
+            "object": "",
+            "start_chapter": n,
+            "certainty": "confirmed",
+            "fact_tier": "detail",
+            "evidence": {
+                "chapter_number": n,
+                "paragraph_position": 1,
+                "quote_text": "Lâm Phong đứng gần cổng gỗ nghe tiếng gió nhẹ ở ngoài sân.",
+            },
+        }
+        for n in (6, 7, 8)
+    ]
+    assert (
+        test_client.post(
+            "/api/stories/truyen-a/facts/import",
+            json={"facts": facts_batch},
+        ).status_code
+        == 200
+    )
+
+    # Câu cụ thể có nhiều dữ kiện khớp mạnh: trả kết luận trước và tối đa 3 căn cứ mạnh, không kèm chi tiết yếu
+    strong_res = test_client.post(
+        "/api/stories/truyen-a/qa",
+        json={"question": "Lâm Phong lập huyết thệ với Tô Mộc tại Cổng Nam khi nào?"},
+    ).json()
+    assert strong_res["found"] is True
+    assert strong_res["conclusion"]
+    assert 1 <= len(strong_res["citations"]) <= 3
+    assert all("huyết thệ" in c["quote_text"] for c in strong_res["citations"])
+
+    # Câu không đủ căn cứ (chỉ trùng từ rời hoặc chi tiết dưới ngưỡng) -> báo chưa có dữ kiện
+    weak_res = test_client.post(
+        "/api/stories/truyen-a/qa",
+        json={"question": "Lâm Phong nhận mật lệnh ở đảo Nam khi nào?"},
+    ).json()
+    assert weak_res["found"] is False
+    assert weak_res["citations"] == []
+    assert "chưa có dữ kiện" in weak_res["conclusion"].lower()
