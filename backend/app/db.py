@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS locations (
     map_x REAL NOT NULL DEFAULT 50.0,
     map_y REAL NOT NULL DEFAULT 50.0,
     color TEXT NOT NULL DEFAULT '#38bdf8',
+    is_manual INTEGER NOT NULL DEFAULT 0,
+    source_key TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
@@ -189,12 +191,33 @@ CREATE TABLE IF NOT EXISTS character_locations (
     to_chapter INTEGER,
     certainty TEXT NOT NULL DEFAULT 'confirmed',
     review_status TEXT NOT NULL DEFAULT 'approved',
-    evidence_id TEXT NOT NULL,
+    evidence_id TEXT,
+    is_manual INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
     FOREIGN KEY (character_id) REFERENCES entities(id) ON DELETE CASCADE,
     FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE,
     FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS timeline_manual_locks (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    lock_kind TEXT NOT NULL,
+    target_key TEXT NOT NULL,
+    chapter_number INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, lock_kind, target_key, chapter_number),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS timeline_undo_history (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    action_label TEXT NOT NULL DEFAULT '',
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS paragraph_vectors (
@@ -645,6 +668,21 @@ def _ensure_gateway_and_network_columns(conn: sqlite3.Connection) -> None:
         )
 
 
+def _ensure_timeline_columns(conn: sqlite3.Connection) -> None:
+    loc_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(locations)").fetchall()
+    }
+    if "is_manual" not in loc_cols:
+        conn.execute("ALTER TABLE locations ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0")
+    if "source_key" not in loc_cols:
+        conn.execute("ALTER TABLE locations ADD COLUMN source_key TEXT NOT NULL DEFAULT ''")
+    cl_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(character_locations)").fetchall()
+    }
+    if "is_manual" not in cl_cols:
+        conn.execute("ALTER TABLE character_locations ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0")
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -656,5 +694,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_entity_columns(conn)
         _ensure_vector_columns(conn)
         _ensure_gateway_and_network_columns(conn)
+        _ensure_timeline_columns(conn)
     finally:
         conn.close()

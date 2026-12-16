@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import uuid
@@ -24,6 +25,7 @@ from .schemas import (
     StoryArcCreateRequest,
     StoryArcItem,
     TimelineCharacterItem,
+    TimelineCharacterPlacementRequest,
     TimelineResponse,
 )
 from .text_processing import normalize_for_match
@@ -70,28 +72,108 @@ MENTION_ONLY_LOCATION_HINTS: tuple[str, ...] = (
 )
 
 
+MAX_TIMELINE_UNDO_STEPS = 30
+
+
+def _capture_timeline_snapshot(conn: sqlite3.Connection, story_id: str) -> dict[str, Any]:
+    locations = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, story_id, name, level, parent_id, map_x, map_y, color, is_manual, source_key "
+            "FROM locations WHERE story_id = ?",
+            (story_id,),
+        ).fetchall()
+    ]
+    char_locs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, story_id, character_id, location_id, from_chapter, to_chapter, "
+            "certainty, review_status, evidence_id, is_manual, created_at "
+            "FROM character_locations WHERE story_id = ?",
+            (story_id,),
+        ).fetchall()
+    ]
+    ev_ids = sorted({str(row["evidence_id"]) for row in char_locs if row.get("evidence_id")})
+    evidences: list[dict[str, Any]] = []
+    if ev_ids:
+        placeholders = ",".join("?" for _ in ev_ids)
+        ev_rows = conn.execute(
+            f"SELECT id, story_id, chapter_id, paragraph_id, quote_text, status, updated_at "
+            f"FROM evidences WHERE story_id = ? AND id IN ({placeholders})",
+            (story_id, *ev_ids),
+        ).fetchall()
+        evidences = [dict(r) for r in ev_rows]
+    locks = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, story_id, lock_kind, target_key, chapter_number, created_at "
+            "FROM timeline_manual_locks WHERE story_id = ?",
+            (story_id,),
+        ).fetchall()
+    ]
+    profiles = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, faction, life_status, avatar_url FROM entities WHERE story_id = ? AND kind = 'character'",
+            (story_id,),
+        ).fetchall()
+    ]
+    return {
+        "locations": locations,
+        "character_locations": char_locs,
+        "evidences": evidences,
+        "timeline_manual_locks": locks,
+        "character_profiles": profiles,
+    }
+
+
+def _push_undo_snapshot(conn: sqlite3.Connection, story_id: str, action_label: str) -> None:
+    snapshot = _capture_timeline_snapshot(conn, story_id)
+    undo_id = f"tundo-{uuid.uuid4().hex[:10]}"
+    conn.execute(
+        "INSERT INTO timeline_undo_history (id, story_id, action_label, snapshot_json) VALUES (?, ?, ?, ?)",
+        (undo_id, story_id, action_label, json.dumps(snapshot, ensure_ascii=False)),
+    )
+    conn.execute(
+        """
+        DELETE FROM timeline_undo_history
+        WHERE story_id = ?
+          AND id NOT IN (
+            SELECT id FROM timeline_undo_history
+            WHERE story_id = ?
+            ORDER BY rowid DESC
+            LIMIT ?
+          )
+        """,
+        (story_id, story_id, MAX_TIMELINE_UNDO_STEPS),
+    )
+
+
 def _get_or_create_scene_location(
     conn: sqlite3.Connection,
     story_id: str,
     loc_name: str,
-    loc_by_lower: dict[str, str],
-) -> str:
+    loc_by_key: dict[str, str],
+    deleted_loc_keys: set[str],
+) -> str | None:
     clean = loc_name.strip()
     key = clean.lower()
-    if key in loc_by_lower:
-        return loc_by_lower[key]
-    idx = len(loc_by_lower)
+    if key in loc_by_key:
+        return loc_by_key[key]
+    if key in deleted_loc_keys:
+        return None
+    idx = len(loc_by_key)
     map_x = _clamp_coord(20.0 + (idx % 4) * 20.0)
     map_y = _clamp_coord(25.0 + ((idx // 4) % 3) * 24.0)
     loc_id = f"loc-{uuid.uuid4().hex[:8]}"
     conn.execute(
         """
-        INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color)
-        VALUES (?, ?, ?, 'place', NULL, ?, ?, ?)
+        INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color, is_manual, source_key)
+        VALUES (?, ?, ?, 'place', NULL, ?, ?, ?, 0, ?)
         """,
-        (loc_id, story_id, clean, map_x, map_y, "#38bdf8"),
+        (loc_id, story_id, clean, map_x, map_y, "#38bdf8", key),
     )
-    loc_by_lower[key] = loc_id
+    loc_by_key[key] = loc_id
     return loc_id
 
 
@@ -129,10 +211,31 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
         return
 
     existing_locs = conn.execute(
-        "SELECT id, name FROM locations WHERE story_id = ?",
+        "SELECT id, name, source_key FROM locations WHERE story_id = ?",
         (story_id,),
     ).fetchall()
-    loc_by_lower = {str(r["name"]).strip().lower(): str(r["id"]) for r in existing_locs}
+    loc_by_key: dict[str, str] = {}
+    for r in existing_locs:
+        loc_id = str(r["id"])
+        loc_by_key[str(r["name"]).strip().lower()] = loc_id
+        skey = str(r["source_key"] or "").strip().lower()
+        if skey:
+            loc_by_key[skey] = loc_id
+
+    lock_rows = conn.execute(
+        "SELECT lock_kind, target_key, chapter_number FROM timeline_manual_locks WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    deleted_loc_keys = {
+        str(r["target_key"]).strip().lower()
+        for r in lock_rows
+        if r["lock_kind"] == "location_deleted"
+    }
+    char_chapter_locks = {
+        (str(r["target_key"]), int(r["chapter_number"]))
+        for r in lock_rows
+        if r["lock_kind"] == "char_chapter_override"
+    }
 
     occupied_char_chap = {
         (str(r["character_id"]), int(r["from_chapter"]))
@@ -140,7 +243,7 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
             "SELECT character_id, from_chapter FROM character_locations WHERE story_id = ?",
             (story_id,),
         ).fetchall()
-    }
+    } | char_chapter_locks
 
     with conn:
         # 1. Từ dữ kiện đã duyệt có chỉ dẫn địa điểm
@@ -175,13 +278,17 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
                 if 2 <= len(obj_raw) <= 60 and obj_l not in char_by_name_lower:
                     matched_place = obj_raw[0].upper() + obj_raw[1:]
             if matched_place:
-                loc_id = _get_or_create_scene_location(conn, story_id, matched_place, loc_by_lower)
+                loc_id = _get_or_create_scene_location(
+                    conn, story_id, matched_place, loc_by_key, deleted_loc_keys
+                )
+                if loc_id is None:
+                    continue
                 conn.execute(
                     """
                     INSERT INTO character_locations (
                         id, story_id, character_id, location_id, from_chapter, to_chapter,
-                        certainty, review_status, evidence_id
-                    ) VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?)
+                        certainty, review_status, evidence_id, is_manual
+                    ) VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?, 0)
                     """,
                     (f"cl-{uuid.uuid4().hex[:8]}", story_id, cid, loc_id, chap_num, str(fr["evidence_id"])),
                 )
@@ -223,7 +330,11 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
                 if (cid, chap_num) in occupied_char_chap or pat is None:
                     continue
                 if pat.search(norm_content):
-                    loc_id = _get_or_create_scene_location(conn, story_id, matched_label, loc_by_lower)
+                    loc_id = _get_or_create_scene_location(
+                        conn, story_id, matched_label, loc_by_key, deleted_loc_keys
+                    )
+                    if loc_id is None:
+                        continue
                     ev_id = f"ev-{uuid.uuid4().hex[:8]}"
                     conn.execute(
                         """
@@ -236,8 +347,8 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
                         """
                         INSERT INTO character_locations (
                             id, story_id, character_id, location_id, from_chapter, to_chapter,
-                            certainty, review_status, evidence_id
-                        ) VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?)
+                            certainty, review_status, evidence_id, is_manual
+                        ) VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?, 0)
                         """,
                         (f"cl-{uuid.uuid4().hex[:8]}", story_id, cid, loc_id, chap_num, ev_id),
                     )
@@ -306,7 +417,7 @@ def create_arc(conn: sqlite3.Connection, story_id: str, req: StoryArcCreateReque
 def list_locations(conn: sqlite3.Connection, story_id: str) -> list[LocationItem]:
     _require_story(conn, story_id)
     rows = conn.execute(
-        "SELECT id, story_id, name, level, parent_id, map_x, map_y, color "
+        "SELECT id, story_id, name, level, parent_id, map_x, map_y, color, is_manual "
         "FROM locations WHERE story_id = ? ORDER BY level ASC, name ASC",
         (story_id,),
     ).fetchall()
@@ -323,6 +434,7 @@ def list_locations(conn: sqlite3.Connection, story_id: str) -> list[LocationItem
                 map_x=float(data["map_x"]),
                 map_y=float(data["map_y"]),
                 color=str(data["color"]),
+                is_manual=bool(data.get("is_manual", 0)),
             )
         )
     return items
@@ -346,11 +458,17 @@ def create_location(conn: sqlite3.Connection, story_id: str, req: LocationCreate
     loc_id = f"loc-{uuid.uuid4().hex[:10]}"
     mx = _clamp_coord(req.map_x)
     my = _clamp_coord(req.map_y)
+    source_key = name.lower()
     with conn:
+        _push_undo_snapshot(conn, story_id, f"Thêm địa điểm {name}")
         conn.execute(
-            "INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (loc_id, story_id, name, req.level, req.parent_id, mx, my, req.color or "#38bdf8"),
+            "DELETE FROM timeline_manual_locks WHERE story_id = ? AND lock_kind = 'location_deleted' AND target_key = ?",
+            (story_id, source_key),
+        )
+        conn.execute(
+            "INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color, is_manual, source_key) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            (loc_id, story_id, name, req.level, req.parent_id, mx, my, req.color or "#38bdf8", source_key),
         )
     return LocationItem(
         id=loc_id,
@@ -361,6 +479,7 @@ def create_location(conn: sqlite3.Connection, story_id: str, req: LocationCreate
         map_x=mx,
         map_y=my,
         color=req.color or "#38bdf8",
+        is_manual=True,
     )
 
 
@@ -369,7 +488,7 @@ def update_location(
 ) -> LocationItem:
     _require_story(conn, story_id)
     row = conn.execute(
-        "SELECT id, story_id, name, level, parent_id, map_x, map_y, color "
+        "SELECT id, story_id, name, level, parent_id, map_x, map_y, color, source_key "
         "FROM locations WHERE id = ? AND story_id = ?",
         (location_id, story_id),
     ).fetchone()
@@ -383,18 +502,23 @@ def update_location(
     level = req.level if req.level is not None else str(cur["level"])
     if level not in ALLOWED_LEVELS:
         raise ValueError("Cấp bậc địa điểm không hợp lệ.")
-    parent_id = req.parent_id if req.parent_id is not None else cur["parent_id"]
+    if "parent_id" in req.model_fields_set:
+        parent_id = req.parent_id or None
+    else:
+        parent_id = cur["parent_id"]
     if parent_id == location_id:
         raise ValueError("Địa điểm không thể tự làm cha của chính mình.")
     mx = _clamp_coord(req.map_x) if req.map_x is not None else float(cur["map_x"])
     my = _clamp_coord(req.map_y) if req.map_y is not None else float(cur["map_y"])
     color = req.color if req.color is not None else str(cur["color"])
+    source_key = str(cur.get("source_key") or "").strip().lower() or str(cur["name"]).strip().lower()
 
     with conn:
+        _push_undo_snapshot(conn, story_id, f"Sửa địa điểm {name}")
         conn.execute(
-            "UPDATE locations SET name = ?, level = ?, parent_id = ?, map_x = ?, map_y = ?, color = ? "
+            "UPDATE locations SET name = ?, level = ?, parent_id = ?, map_x = ?, map_y = ?, color = ?, is_manual = 1, source_key = ? "
             "WHERE id = ? AND story_id = ?",
-            (name, level, parent_id, mx, my, color, location_id, story_id),
+            (name, level, parent_id, mx, my, color, source_key, location_id, story_id),
         )
     return LocationItem(
         id=location_id,
@@ -405,7 +529,39 @@ def update_location(
         map_x=mx,
         map_y=my,
         color=color,
+        is_manual=True,
     )
+
+
+def delete_location(conn: sqlite3.Connection, story_id: str, location_id: str) -> None:
+    _require_story(conn, story_id)
+    row = conn.execute(
+        "SELECT id, name, source_key FROM locations WHERE id = ? AND story_id = ?",
+        (location_id, story_id),
+    ).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy địa điểm trong truyện này.")
+    loc_name = str(row["name"]).strip()
+    keys_to_lock = {loc_name.lower()}
+    skey = str(row["source_key"] or "").strip().lower()
+    if skey:
+        keys_to_lock.add(skey)
+
+    with conn:
+        _push_undo_snapshot(conn, story_id, f"Xóa địa điểm {loc_name}")
+        conn.execute(
+            "UPDATE locations SET parent_id = NULL WHERE story_id = ? AND parent_id = ?",
+            (story_id, location_id),
+        )
+        for lock_key in keys_to_lock:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO timeline_manual_locks (id, story_id, lock_kind, target_key, chapter_number)
+                VALUES (?, ?, 'location_deleted', ?, 0)
+                """,
+                (f"tlock-{uuid.uuid4().hex[:10]}", story_id, lock_key),
+            )
+        conn.execute("DELETE FROM locations WHERE id = ? AND story_id = ?", (location_id, story_id))
 
 
 def update_character_profile(
@@ -413,7 +569,7 @@ def update_character_profile(
 ) -> None:
     _require_story(conn, story_id)
     row = conn.execute(
-        "SELECT id, faction, life_status, avatar_url FROM entities "
+        "SELECT id, primary_name, faction, life_status, avatar_url FROM entities "
         "WHERE id = ? AND story_id = ? AND kind = 'character'",
         (character_id, story_id),
     ).fetchone()
@@ -426,11 +582,201 @@ def update_character_profile(
         raise ValueError("Trạng thái nhân vật không hợp lệ.")
     avatar_url = req.avatar_url.strip() if req.avatar_url is not None else str(cur["avatar_url"])
     with conn:
+        _push_undo_snapshot(conn, story_id, f"Chỉnh hồ sơ {cur['primary_name']}")
         conn.execute(
             "UPDATE entities SET faction = ?, life_status = ?, avatar_url = ? "
             "WHERE id = ? AND story_id = ?",
             (faction, life_status, avatar_url, character_id, story_id),
         )
+
+
+def _resolve_manual_evidence_id(
+    conn: sqlite3.Connection, story_id: str, chapter_number: int
+) -> str | None:
+    chap_row = conn.execute(
+        "SELECT id FROM chapters WHERE story_id = ? AND number = ? LIMIT 1",
+        (story_id, chapter_number),
+    ).fetchone()
+    if chap_row is None:
+        chap_row = conn.execute(
+            "SELECT id FROM chapters WHERE story_id = ? ORDER BY number ASC LIMIT 1",
+            (story_id,),
+        ).fetchone()
+    if chap_row is None:
+        return None
+    ev_id = f"ev-{uuid.uuid4().hex[:10]}"
+    conn.execute(
+        "INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status) "
+        "VALUES (?, ?, ?, NULL, '', 'manual')",
+        (ev_id, story_id, str(chap_row["id"])),
+    )
+    return ev_id
+
+
+def set_character_placement(
+    conn: sqlite3.Connection, story_id: str, req: TimelineCharacterPlacementRequest
+) -> TimelineResponse:
+    _require_story(conn, story_id)
+    if req.chapter_number < 1:
+        raise ValueError("Số chương không hợp lệ.")
+    char_row = conn.execute(
+        "SELECT id, primary_name FROM entities WHERE id = ? AND story_id = ? AND kind = 'character'",
+        (req.character_id, story_id),
+    ).fetchone()
+    if char_row is None:
+        raise ValueError("Nhân vật không thuộc truyện này.")
+
+    loc_name = ""
+    if req.location_id is not None:
+        loc_row = conn.execute(
+            "SELECT id, name FROM locations WHERE id = ? AND story_id = ?",
+            (req.location_id, story_id),
+        ).fetchone()
+        if loc_row is None:
+            raise ValueError("Địa điểm không thuộc truyện này.")
+        loc_name = str(loc_row["name"])
+
+    char_name = str(char_row["primary_name"])
+    action_label = (
+        f"Đặt {char_name} tại {loc_name} (Ch.{req.chapter_number})"
+        if req.location_id
+        else f"Đưa {char_name} ra Chưa rõ ở đâu (Ch.{req.chapter_number})"
+    )
+
+    with conn:
+        _push_undo_snapshot(conn, story_id, action_label)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO timeline_manual_locks (id, story_id, lock_kind, target_key, chapter_number)
+            VALUES (?, ?, 'char_chapter_override', ?, ?)
+            """,
+            (f"tlock-{uuid.uuid4().hex[:10]}", story_id, req.character_id, req.chapter_number),
+        )
+        conn.execute(
+            "DELETE FROM character_locations WHERE story_id = ? AND character_id = ? AND from_chapter = ?",
+            (story_id, req.character_id, req.chapter_number),
+        )
+        if req.location_id is None:
+            conn.execute(
+                """
+                UPDATE character_locations
+                SET to_chapter = ?
+                WHERE story_id = ?
+                  AND character_id = ?
+                  AND from_chapter < ?
+                  AND (to_chapter IS NULL OR to_chapter >= ?)
+                """,
+                (req.chapter_number - 1, story_id, req.character_id, req.chapter_number, req.chapter_number),
+            )
+        else:
+            ev_id = _resolve_manual_evidence_id(conn, story_id, req.chapter_number)
+            entry_id = f"cloc-{uuid.uuid4().hex[:10]}"
+            conn.execute(
+                "INSERT INTO character_locations "
+                "(id, story_id, character_id, location_id, from_chapter, to_chapter, certainty, review_status, evidence_id, is_manual) "
+                "VALUES (?, ?, ?, ?, ?, NULL, 'confirmed', 'approved', ?, 1)",
+                (entry_id, story_id, req.character_id, req.location_id, req.chapter_number, ev_id),
+            )
+    return get_timeline(conn, story_id, chapter=req.chapter_number)
+
+
+def undo_timeline_action(
+    conn: sqlite3.Connection, story_id: str, chapter: int | None = None
+) -> TimelineResponse:
+    _require_story(conn, story_id)
+    row = conn.execute(
+        "SELECT id, snapshot_json FROM timeline_undo_history WHERE story_id = ? ORDER BY rowid DESC LIMIT 1",
+        (story_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Không còn thao tác nào để hoàn tác.")
+
+    snap = json.loads(str(row["snapshot_json"]))
+    with conn:
+        for ev in snap.get("evidences", []):
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ev["id"],
+                    story_id,
+                    ev["chapter_id"],
+                    ev.get("paragraph_id"),
+                    ev.get("quote_text", ""),
+                    ev.get("status", "valid"),
+                    ev.get("updated_at", ""),
+                ),
+            )
+        conn.execute("DELETE FROM character_locations WHERE story_id = ?", (story_id,))
+        conn.execute("DELETE FROM locations WHERE story_id = ?", (story_id,))
+        conn.execute("DELETE FROM timeline_manual_locks WHERE story_id = ?", (story_id,))
+
+        for loc in snap.get("locations", []):
+            conn.execute(
+                """
+                INSERT INTO locations (id, story_id, name, level, parent_id, map_x, map_y, color, is_manual, source_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    loc["id"],
+                    story_id,
+                    loc["name"],
+                    loc["level"],
+                    loc.get("parent_id"),
+                    loc["map_x"],
+                    loc["map_y"],
+                    loc.get("color", "#38bdf8"),
+                    int(loc.get("is_manual", 0)),
+                    loc.get("source_key", ""),
+                ),
+            )
+        for cl in snap.get("character_locations", []):
+            conn.execute(
+                """
+                INSERT INTO character_locations (
+                    id, story_id, character_id, location_id, from_chapter, to_chapter,
+                    certainty, review_status, evidence_id, is_manual, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cl["id"],
+                    story_id,
+                    cl["character_id"],
+                    cl["location_id"],
+                    cl["from_chapter"],
+                    cl.get("to_chapter"),
+                    cl.get("certainty", "confirmed"),
+                    cl.get("review_status", "approved"),
+                    cl.get("evidence_id"),
+                    int(cl.get("is_manual", 0)),
+                    cl.get("created_at", ""),
+                ),
+            )
+        for lock in snap.get("timeline_manual_locks", []):
+            conn.execute(
+                """
+                INSERT INTO timeline_manual_locks (id, story_id, lock_kind, target_key, chapter_number, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    lock["id"],
+                    story_id,
+                    lock["lock_kind"],
+                    lock["target_key"],
+                    int(lock.get("chapter_number", 0)),
+                    lock.get("created_at", ""),
+                ),
+            )
+        for prof in snap.get("character_profiles", []):
+            conn.execute(
+                "UPDATE entities SET faction = ?, life_status = ?, avatar_url = ? WHERE id = ? AND story_id = ?",
+                (prof.get("faction", ""), prof.get("life_status", "alive"), prof.get("avatar_url", ""), prof["id"], story_id),
+            )
+        conn.execute("DELETE FROM timeline_undo_history WHERE id = ?", (str(row["id"]),))
+
+    return get_timeline(conn, story_id, chapter=chapter)
 
 
 def create_character_location(
@@ -473,6 +819,14 @@ def create_character_location(
     entry_id = f"cloc-{uuid.uuid4().hex[:10]}"
 
     with conn:
+        _push_undo_snapshot(conn, story_id, "Ghi vị trí nhân vật")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO timeline_manual_locks (id, story_id, lock_kind, target_key, chapter_number)
+            VALUES (?, ?, 'char_chapter_override', ?, ?)
+            """,
+            (f"tlock-{uuid.uuid4().hex[:10]}", story_id, req.character_id, req.from_chapter),
+        )
         conn.execute(
             "INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text, status) "
             "VALUES (?, ?, ?, ?, ?, 'valid')",
@@ -480,8 +834,8 @@ def create_character_location(
         )
         conn.execute(
             "INSERT INTO character_locations "
-            "(id, story_id, character_id, location_id, from_chapter, to_chapter, certainty, review_status, evidence_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(id, story_id, character_id, location_id, from_chapter, to_chapter, certainty, review_status, evidence_id, is_manual) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
             (
                 entry_id,
                 story_id,
@@ -622,14 +976,14 @@ def get_timeline(
 
         loc_rows = conn.execute(
             "SELECT cl.location_id, l.name AS location_name, cl.from_chapter, cl.to_chapter, "
-            "cl.certainty, e.chapter_id, c.number AS chapter_number, e.paragraph_id, e.quote_text "
+            "cl.certainty, cl.is_manual, e.chapter_id, c.number AS chapter_number, e.paragraph_id, e.quote_text "
             "FROM character_locations cl "
             "JOIN locations l ON l.id = cl.location_id "
-            "JOIN evidences e ON e.id = cl.evidence_id "
-            "JOIN chapters c ON c.id = e.chapter_id "
+            "LEFT JOIN evidences e ON e.id = cl.evidence_id "
+            "LEFT JOIN chapters c ON c.id = e.chapter_id "
             "WHERE cl.story_id = ? AND cl.character_id = ? AND cl.review_status = 'approved' "
             "AND cl.from_chapter <= ? AND (cl.to_chapter IS NULL OR cl.to_chapter >= ?) "
-            "ORDER BY cl.from_chapter DESC, cl.created_at DESC",
+            "ORDER BY cl.from_chapter DESC, cl.is_manual DESC, cl.created_at DESC",
             (story_id, char_id, selected_chapter, selected_chapter),
         ).fetchall()
 
@@ -687,15 +1041,16 @@ def get_timeline(
                 current_location_name=str(current_loc["location_name"]) if current_loc else None,
                 from_chapter=int(current_loc["from_chapter"]) if current_loc else None,
                 certainty=str(current_loc["certainty"]) if current_loc else None,
-                chapter_id=str(current_loc["chapter_id"]) if current_loc else None,
-                chapter_number=int(current_loc["chapter_number"]) if current_loc else None,
-                paragraph_id=str(current_loc["paragraph_id"]) if current_loc and current_loc["paragraph_id"] else None,
-                quote_text=str(current_loc["quote_text"]) if current_loc else "",
+                chapter_id=str(current_loc["chapter_id"]) if current_loc and current_loc.get("chapter_id") else None,
+                chapter_number=int(current_loc["chapter_number"]) if current_loc and current_loc.get("chapter_number") is not None else None,
+                paragraph_id=str(current_loc["paragraph_id"]) if current_loc and current_loc.get("paragraph_id") else None,
+                quote_text=str(current_loc.get("quote_text") or "") if current_loc else "",
                 previous_location_id=str(prev_loc["location_id"]) if prev_loc else None,
                 previous_location_name=str(prev_loc["location_name"]) if prev_loc else None,
                 trail_location_ids=trail_ids,
                 known_facts=known_facts,
                 related_clues=related_clues,
+                is_manual=bool(current_loc.get("is_manual", 0)) if current_loc else False,
             )
         )
 
@@ -777,6 +1132,13 @@ def get_timeline(
             absent_characters=absent_characters,
         )
 
+    undo_rows = conn.execute(
+        "SELECT action_label FROM timeline_undo_history WHERE story_id = ? ORDER BY rowid DESC",
+        (story_id,),
+    ).fetchall()
+    undo_count = len(undo_rows)
+    last_undo_label = str(undo_rows[0]["action_label"]) if undo_rows else ""
+
     return TimelineResponse(
         story_id=story_id,
         arcs=arcs,
@@ -789,6 +1151,9 @@ def get_timeline(
         characters=characters,
         pending_locations=pending_locations,
         arc_summary=arc_summary,
+        can_undo=undo_count > 0,
+        undo_count=undo_count,
+        last_undo_label=last_undo_label,
     )
 
 

@@ -948,6 +948,7 @@ export interface LocationItem {
   map_x: number
   map_y: number
   color: string
+  is_manual?: boolean
 }
 
 export interface TimelineCharacterItem {
@@ -970,6 +971,7 @@ export interface TimelineCharacterItem {
   trail_location_ids?: string[]
   known_facts: string[]
   related_clues: string[]
+  is_manual?: boolean
 }
 
 export interface CharacterLocationEntry {
@@ -1016,6 +1018,9 @@ export interface TimelineResponse {
   characters: TimelineCharacterItem[]
   pending_locations: CharacterLocationEntry[]
   arc_summary?: ArcSummary | null
+  can_undo?: boolean
+  undo_count?: number
+  last_undo_label?: string
 }
 
 export async function fetchTimeline(
@@ -1051,11 +1056,65 @@ export async function createLocation(
 export async function updateLocation(
   storyId: string,
   locationId: string,
-  payload: { map_x?: number; map_y?: number; name?: string; level?: string },
+  payload: {
+    map_x?: number
+    map_y?: number
+    name?: string
+    level?: string
+    parent_id?: string | null
+    color?: string
+  },
 ): Promise<LocationItem> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeLocId = assertSafeIdentifier(locationId, 'địa điểm')
   return requestJson<LocationItem>(`/api/stories/${safeStoryId}/locations/${safeLocId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function deleteLocation(
+  storyId: string,
+  locationId: string,
+  chapter?: number,
+): Promise<TimelineResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeLocId = assertSafeIdentifier(locationId, 'địa điểm')
+  const suffix = chapter !== undefined ? `?chapter=${encodeURIComponent(String(chapter))}` : ''
+  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/locations/${safeLocId}${suffix}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function setCharacterPlacement(
+  storyId: string,
+  payload: { character_id: string; chapter_number: number; location_id: string | null },
+): Promise<TimelineResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline/character-placement`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function undoTimeline(storyId: string, chapter?: number): Promise<TimelineResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const suffix = chapter !== undefined ? `?chapter=${encodeURIComponent(String(chapter))}` : ''
+  return requestJson<TimelineResponse>(`/api/stories/${safeStoryId}/timeline/undo${suffix}`, {
+    method: 'POST',
+  })
+}
+
+export async function updateCharacterProfile(
+  storyId: string,
+  characterId: string,
+  payload: { faction?: string; life_status?: string },
+): Promise<{ status: string }> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
+  return requestJson<{ status: string }>(`/api/stories/${safeStoryId}/characters/${safeCharId}/profile`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
