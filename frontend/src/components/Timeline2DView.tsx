@@ -95,26 +95,59 @@ interface SavedTimelineState {
 
 const savedTimelineByStory = new Map<string, SavedTimelineState>()
 
+function sanitizeBoundedNumber(raw: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.round(Math.max(min, Math.min(max, n)) * 100) / 100
+}
+
+function sanitizeOptionalChapter(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return undefined
+  return Math.max(1, Math.min(100000, Math.round(n)))
+}
+
+function sanitizeSafeId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const cleaned = raw.replaceAll(/[^A-Za-z0-9_-]/g, '').slice(0, 80)
+  return cleaned || undefined
+}
+
+function sanitizeStatusFilter(raw: unknown): string {
+  switch (raw) {
+    case 'alive':
+      return 'alive'
+    case 'missing':
+      return 'missing'
+    case 'dead':
+      return 'dead'
+    default:
+      return ''
+  }
+}
+
 function readPersistedTimelineState(storyId: string): SavedTimelineState | undefined {
   const inMem = savedTimelineByStory.get(storyId)
   if (inMem) return inMem
-  if (!SAFE_STORY_ID_RE.test(storyId)) return undefined
+  const cleanStoryId = sanitizeSafeId(storyId)
+  if (!cleanStoryId || !SAFE_STORY_ID_RE.test(cleanStoryId)) return undefined
   try {
-    const raw = localStorage.getItem(`ssb:timelineState:${storyId}`)
+    const raw = localStorage.getItem(`ssb:timelineState:${cleanStoryId}`)
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as Partial<SavedTimelineState>
     return {
-      panX: Number.isFinite(parsed.panX) ? Number(parsed.panX) : 0,
-      panY: Number.isFinite(parsed.panY) ? Number(parsed.panY) : 0,
-      zoomScale: Number.isFinite(parsed.zoomScale) ? Number(parsed.zoomScale) : 1,
-      rotateDeg: Number.isFinite(parsed.rotateDeg) ? Number(parsed.rotateDeg) : 0,
-      tiltDeg: Number.isFinite(parsed.tiltDeg) ? Number(parsed.tiltDeg) : 28,
-      is3D: typeof parsed.is3D === 'boolean' ? parsed.is3D : supports3DStage(),
-      chapterInput: Number.isFinite(parsed.chapterInput) ? Number(parsed.chapterInput) : undefined,
-      arcIdInput: typeof parsed.arcIdInput === 'string' ? parsed.arcIdInput : undefined,
-      factionFilter: typeof parsed.factionFilter === 'string' ? parsed.factionFilter : '',
-      statusFilter: typeof parsed.statusFilter === 'string' ? parsed.statusFilter : '',
-      searchText: typeof parsed.searchText === 'string' ? parsed.searchText : '',
+      panX: sanitizeBoundedNumber(parsed.panX, -2000, 2000, 0),
+      panY: sanitizeBoundedNumber(parsed.panY, -2000, 2000, 0),
+      zoomScale: sanitizeBoundedNumber(parsed.zoomScale, 0.4, 3.0, 1),
+      rotateDeg: sanitizeBoundedNumber(parsed.rotateDeg, -180, 180, 0),
+      tiltDeg: sanitizeBoundedNumber(parsed.tiltDeg, 0, 80, 28),
+      is3D: typeof parsed.is3D === 'boolean' ? parsed.is3D === true : supports3DStage() === true,
+      chapterInput: sanitizeOptionalChapter(parsed.chapterInput),
+      arcIdInput: sanitizeSafeId(parsed.arcIdInput),
+      factionFilter: '',
+      statusFilter: sanitizeStatusFilter(parsed.statusFilter),
+      searchText: '',
       scrollY: 0,
     }
   } catch {
@@ -124,9 +157,21 @@ function readPersistedTimelineState(storyId: string): SavedTimelineState | undef
 
 function persistTimelineState(storyId: string, state: SavedTimelineState): void {
   savedTimelineByStory.set(storyId, state)
-  if (!SAFE_STORY_ID_RE.test(storyId)) return
+  const cleanStoryId = sanitizeSafeId(storyId)
+  if (!cleanStoryId || !SAFE_STORY_ID_RE.test(cleanStoryId)) return
+  const safePayload = {
+    panX: sanitizeBoundedNumber(state.panX, -2000, 2000, 0),
+    panY: sanitizeBoundedNumber(state.panY, -2000, 2000, 0),
+    zoomScale: sanitizeBoundedNumber(state.zoomScale, 0.4, 3.0, 1),
+    rotateDeg: sanitizeBoundedNumber(state.rotateDeg, -180, 180, 0),
+    tiltDeg: sanitizeBoundedNumber(state.tiltDeg, 0, 80, 28),
+    is3D: state.is3D === true,
+    chapterInput: sanitizeOptionalChapter(state.chapterInput),
+    arcIdInput: sanitizeSafeId(state.arcIdInput),
+    statusFilter: sanitizeStatusFilter(state.statusFilter),
+  }
   try {
-    localStorage.setItem(`ssb:timelineState:${storyId}`, JSON.stringify(state))
+    localStorage.setItem(`ssb:timelineState:${cleanStoryId}`, JSON.stringify(safePayload))
   } catch {
     // Bỏ qua nếu trình duyệt chặn lưu trữ
   }
