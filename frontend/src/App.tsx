@@ -773,6 +773,77 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
+  function renderFactTierRow(fact: FactItem, includeChapterLabel: boolean, showOpenSource: boolean) {
+    return (
+      <li key={fact.id} className="chapter-row">
+        <div className="chapter-meta">
+          <strong>
+            {fact.subject} — {fact.relation}
+            {fact.object ? ` — ${fact.object}` : ''}
+          </strong>
+          <span className="chapter-sub">
+            <span className="badge-tag">
+              {FACT_TIER_LABELS[fact.fact_tier ?? 'core'] ?? 'Cốt lõi'}
+            </span>
+            {fact.is_tier_pinned && (
+              <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                Đã ghim
+              </span>
+            )}
+            {includeChapterLabel ? ` · Chương ${fact.chapter_number}` : ''}
+            {fact.paragraph_position !== null ? `, đoạn ${fact.paragraph_position}` : ''}
+          </span>
+          <span className="clue-quote">“{fact.quote_text}”</span>
+        </div>
+        <div className="button-group">
+          <select
+            className="story-select"
+            aria-label={`Chọn mức dữ kiện ${fact.subject}`}
+            value={fact.fact_tier ?? 'core'}
+            disabled={busyAction !== null}
+            onChange={(e) =>
+              void handlePinFactTier(
+                fact.id,
+                e.target.value as 'core' | 'milestone' | 'detail',
+                true,
+              )
+            }
+          >
+            <option value="core">Cốt lõi</option>
+            <option value="milestone">Mốc</option>
+            <option value="detail">Chi tiết chương</option>
+          </select>
+          {fact.is_tier_pinned && (
+            <button
+              type="button"
+              className="secondary-button compact-button"
+              disabled={busyAction !== null}
+              onClick={() =>
+                void handlePinFactTier(
+                  fact.id,
+                  (fact.fact_tier as 'core' | 'milestone' | 'detail') ?? 'core',
+                  false,
+                )
+              }
+            >
+              Bỏ ghim
+            </button>
+          )}
+          {showOpenSource && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busyAction !== null}
+              onClick={() => handleOpenChapter(fact.chapter_id, fact.paragraph_id)}
+            >
+              Xem câu gốc
+            </button>
+          )}
+        </div>
+      </li>
+    )
+  }
+
   async function handleSaveClueThreshold(event: FormEvent) {
     event.preventDefault()
     if (!selectedStoryId) return
@@ -1788,63 +1859,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       Hiển thị cả dữ kiện cốt lõi, mốc và chi tiết chương. Tác giả có thể ghim mức để không bị ghi đè khi nạp lại.
                     </p>
                     <ul className="chapter-list">
-                      {activeChapter.facts.map((fact) => (
-                        <li key={fact.id} className="chapter-row">
-                          <div className="chapter-meta">
-                            <strong>
-                              {fact.subject} — {fact.relation}
-                              {fact.object ? ` — ${fact.object}` : ''}
-                            </strong>
-                            <span className="chapter-sub">
-                              <span className="badge-tag">
-                                {FACT_TIER_LABELS[fact.fact_tier ?? 'core'] ?? 'Cốt lõi'}
-                              </span>
-                              {fact.is_tier_pinned && (
-                                <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
-                                  Đã ghim
-                                </span>
-                              )}
-                              {fact.paragraph_position !== null ? ` · Đoạn ${fact.paragraph_position}` : ''}
-                            </span>
-                            <span className="clue-quote">“{fact.quote_text}”</span>
-                          </div>
-                          <div className="button-group">
-                            <select
-                              className="story-select"
-                              aria-label={`Chọn mức dữ kiện ${fact.subject}`}
-                              value={fact.fact_tier ?? 'core'}
-                              disabled={busyAction !== null}
-                              onChange={(e) =>
-                                void handlePinFactTier(
-                                  fact.id,
-                                  e.target.value as 'core' | 'milestone' | 'detail',
-                                  true,
-                                )
-                              }
-                            >
-                              <option value="core">Cốt lõi</option>
-                              <option value="milestone">Mốc</option>
-                              <option value="detail">Chi tiết chương</option>
-                            </select>
-                            {fact.is_tier_pinned && (
-                              <button
-                                type="button"
-                                className="secondary-button compact-button"
-                                disabled={busyAction !== null}
-                                onClick={() =>
-                                  void handlePinFactTier(
-                                    fact.id,
-                                    (fact.fact_tier as 'core' | 'milestone' | 'detail') ?? 'core',
-                                    false,
-                                  )
-                                }
-                              >
-                                Bỏ ghim
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      ))}
+                      {activeChapter.facts.map((fact) => renderFactTierRow(fact, false, false))}
                     </ul>
                   </div>
                 )}
@@ -2587,60 +2602,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     <p className="panel-desc">Chưa có dữ kiện cốt lõi/mốc nào cho nhân vật này.</p>
                   ) : (
                     <ul className="chapter-list">
-                      {activeCharacter.facts.map((fact) => (
-                        <li key={fact.id} className="chapter-row">
-                          <div className="chapter-meta">
-                            <strong>
-                              {fact.subject} — {fact.relation}
-                              {fact.object ? ` — ${fact.object}` : ''}
-                            </strong>
-                            <span className="chapter-sub">
-                              <span className="badge-tag">
-                                {FACT_TIER_LABELS[fact.fact_tier ?? 'core'] ?? 'Cốt lõi'}
-                              </span>
-                              {fact.is_tier_pinned && (
-                                <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
-                                  Đã ghim
-                                </span>
-                              )}{' '}
-                              · Chương {fact.chapter_number}
-                              {fact.paragraph_position !== null
-                                ? `, đoạn ${fact.paragraph_position}`
-                                : ''}
-                            </span>
-                            <span className="clue-quote">“{fact.quote_text}”</span>
-                          </div>
-                          <div className="button-group">
-                            <select
-                              className="story-select"
-                              aria-label={`Chọn mức dữ kiện ${fact.subject}`}
-                              value={fact.fact_tier ?? 'core'}
-                              disabled={busyAction !== null}
-                              onChange={(e) =>
-                                void handlePinFactTier(
-                                  fact.id,
-                                  e.target.value as 'core' | 'milestone' | 'detail',
-                                  true,
-                                )
-                              }
-                            >
-                              <option value="core">Cốt lõi</option>
-                              <option value="milestone">Mốc</option>
-                              <option value="detail">Chi tiết chương</option>
-                            </select>
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={busyAction !== null}
-                              onClick={() =>
-                                handleOpenChapter(fact.chapter_id, fact.paragraph_id)
-                              }
-                            >
-                              Xem câu gốc
-                            </button>
-                          </div>
-                        </li>
-                      ))}
+                      {activeCharacter.facts.map((fact) => renderFactTierRow(fact, true, true))}
                     </ul>
                   )}
                 </div>
