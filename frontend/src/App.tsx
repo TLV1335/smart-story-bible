@@ -171,6 +171,7 @@ export function App() {
     highlightParagraphId: string | null
   } | null>(null)
   const savedScrollYRef = useRef<number>(0)
+  const workspaceScrollRef = useRef<HTMLElement | null>(null)
   const [loadingStories, setLoadingStories] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [loadingChapter, setLoadingChapter] = useState(false)
@@ -583,7 +584,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     paragraphId: string | null = null,
   ) {
     if (!selectedStoryId) return
-    savedScrollYRef.current = window.scrollY
+    savedScrollYRef.current = workspaceScrollRef.current?.scrollTop ?? window.scrollY
     setLoadingChapter(true)
     setErrorMessage(null)
     try {
@@ -600,7 +601,11 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     setSourcePopup(null)
     const targetY = savedScrollYRef.current
     window.requestAnimationFrame(() => {
-      window.scrollTo({ top: targetY })
+      if (workspaceScrollRef.current) {
+        workspaceScrollRef.current.scrollTo({ top: targetY })
+      } else {
+        window.scrollTo({ top: targetY })
+      }
     })
   }
 
@@ -1203,7 +1208,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
         </div>
       </header>
 
-      <main className="main-content">
+      <main className={stories.length > 0 && !serverOffline && (!authStatus?.auth_enabled || authStatus.authenticated) && !loadingStories ? 'main-content main-content--workspace' : 'main-content main-content--standalone'}>
+        {(errorMessage || storyDeleteNotice || (showCreateStory && !serverOffline && (!authStatus?.auth_enabled || authStatus.authenticated))) && (
+          <div className="top-alerts-strip">
         {errorMessage && (
           <div className="status-banner status-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
             <span>{errorMessage}</span>
@@ -1270,6 +1277,8 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               </button>
             </form>
           </section>
+        )}
+          </div>
         )}
 
         {serverOffline ? (
@@ -1374,7 +1383,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               onSelectChapter={(cid) => void handleOpenChapter(cid)}
               onCollapsedChange={setTreeCollapsed}
             />
-            <section aria-live="polite" className="story-workspace">
+            <section ref={workspaceScrollRef} aria-live="polite" className="story-workspace">
             <div className="section-header">
               <div className="section-header-title">
                 <h1>{overview?.title ?? 'Tổng quan truyện'}</h1>
