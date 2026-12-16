@@ -140,6 +140,7 @@ class ChapterDetailResponse(BaseModel):
     next_chapter_id: str | None = None
     paragraphs: list[ParagraphItem]
     entity_links: list[ChapterEntityMatchItem] = []
+    facts: list["FactItem"] = []
 
 
 class SearchHit(BaseModel):
@@ -207,6 +208,7 @@ class CharacterBacklinkItem(BaseModel):
     excerpt: str
     presence_type: Literal["present", "mentioned_only"]
     location_name: str | None = None
+    is_important: bool = False
 
 
 class CharacterDetailResponse(BaseModel):
@@ -229,10 +231,20 @@ class ClueCreateRequest(BaseModel):
     paragraph_id: str
     content: str
     quote_text: str = ""
+    thread_id: str = ""
 
 
 class ClueResolveRequest(BaseModel):
     resolved_chapter: int
+
+
+class ClueResolutionSuggestion(BaseModel):
+    chapter_number: int
+    chapter_id: str
+    paragraph_id: str | None = None
+    paragraph_position: int | None = None
+    quote_text: str
+    reason: str
 
 
 class ClueItem(BaseModel):
@@ -249,11 +261,29 @@ class ClueItem(BaseModel):
     due_chapter: int | None = None
     postpone_reason: str = ""
     lifecycle_state: str = "pending"
+    thread_id: str = ""
+    thread_name: str = ""
+    resolution_suggestion: ClueResolutionSuggestion | None = None
 
 
 class ClueDueUpdateRequest(BaseModel):
     due_chapter: int | None = None
     postpone_reason: str = ""
+
+
+class ClueBatchActionRequest(BaseModel):
+    clue_ids: list[str]
+    action: Literal["resolve", "postpone", "reopen", "set_due"]
+    resolved_chapter: int | None = None
+    due_chapter: int | None = None
+    postpone_reason: str = ""
+    use_suggested: bool = True
+
+
+class ClueBatchActionResponse(BaseModel):
+    story_id: str
+    updated_count: int
+    clues: list[ClueItem]
 
 
 class ClueListResponse(BaseModel):
@@ -346,6 +376,7 @@ class FactItem(BaseModel):
     evidence_status: str
     review_status: str = "approved"
     fact_tier: str = "core"
+    is_tier_pinned: bool = False
     evidence_type: str = "narrator"
     review_note: str = ""
     reviewed_at: str = ""
@@ -380,6 +411,11 @@ class FactInlineUpdateRequest(BaseModel):
     relation: str
     object: str = ""
     certainty: str = "confirmed"
+
+
+class FactTierUpdateRequest(BaseModel):
+    fact_tier: str
+    pin: bool = True
 
 
 class MergeCharacterAliasRequest(BaseModel):

@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS clues (
     quote_text TEXT NOT NULL DEFAULT '',
     due_chapter INTEGER,
     postpone_reason TEXT NOT NULL DEFAULT '',
+    thread_id TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS facts (
     certainty TEXT NOT NULL DEFAULT 'confirmed',
     review_status TEXT NOT NULL DEFAULT 'approved',
     fact_tier TEXT NOT NULL DEFAULT 'core',
+    is_tier_pinned INTEGER NOT NULL DEFAULT 0,
     evidence_type TEXT NOT NULL DEFAULT 'narrator',
     review_note TEXT NOT NULL DEFAULT '',
     reviewed_at TEXT NOT NULL DEFAULT '',
@@ -562,6 +564,7 @@ def _ensure_clue_columns(conn: sqlite3.Connection) -> None:
         ("quote_text", "ALTER TABLE clues ADD COLUMN quote_text TEXT NOT NULL DEFAULT ''"),
         ("due_chapter", "ALTER TABLE clues ADD COLUMN due_chapter INTEGER"),
         ("postpone_reason", "ALTER TABLE clues ADD COLUMN postpone_reason TEXT NOT NULL DEFAULT ''"),
+        ("thread_id", "ALTER TABLE clues ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''"),
         ("created_at", "ALTER TABLE clues ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:
@@ -576,6 +579,7 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
     migrations = (
         ("review_status", "ALTER TABLE facts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'"),
         ("fact_tier", "ALTER TABLE facts ADD COLUMN fact_tier TEXT NOT NULL DEFAULT 'core'"),
+        ("is_tier_pinned", "ALTER TABLE facts ADD COLUMN is_tier_pinned INTEGER NOT NULL DEFAULT 0"),
         ("evidence_type", "ALTER TABLE facts ADD COLUMN evidence_type TEXT NOT NULL DEFAULT 'narrator'"),
         ("review_note", "ALTER TABLE facts ADD COLUMN review_note TEXT NOT NULL DEFAULT ''"),
         ("reviewed_at", "ALTER TABLE facts ADD COLUMN reviewed_at TEXT NOT NULL DEFAULT ''"),

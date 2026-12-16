@@ -146,6 +146,7 @@ from app.vectors import (
 )
 from app.repositories import (
     add_character_knowledge,
+    batch_update_clues,
     create_character,
     create_clue,
     create_story,
@@ -165,6 +166,7 @@ from app.repositories import (
     rollback_import_batch,
     update_fact_inline,
     update_fact_knowledge_layers,
+    update_fact_tier,
     upsert_secret_character_state,
     list_clues,
     list_review_queue,
@@ -226,6 +228,8 @@ from app.schemas import (
     DropboxRunResponse,
     DropboxScheduleRequest,
     DropboxStatusResponse,
+    ClueBatchActionRequest,
+    ClueBatchActionResponse,
     ClueCreateRequest,
     ClueDueUpdateRequest,
     ClueItem,
@@ -243,6 +247,7 @@ from app.schemas import (
     FactKnowledgeLayersUpdateRequest,
     FactListResponse,
     FactReviewRequest,
+    FactTierUpdateRequest,
     ForgottenCluesResponse,
     ForeshadowingGapResponse,
     HealthResponse,
@@ -652,10 +657,17 @@ def read_story_character(
     character_id: str,
     request: Request,
     at_chapter: int | None = Query(default=None, ge=1),
+    include_detail: bool = Query(default=False),
 ) -> CharacterDetailResponse:
     conn = get_connection(request.app.state.db_path)
     try:
-        detail = get_character_detail(conn, story_id, character_id, at_chapter=at_chapter)
+        detail = get_character_detail(
+            conn,
+            story_id,
+            character_id,
+            at_chapter=at_chapter,
+            include_detail=include_detail,
+        )
         if detail is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy nhân vật trong truyện đang chọn.")
         return detail
@@ -838,6 +850,7 @@ def add_story_clue(
                 payload.paragraph_id,
                 payload.content,
                 payload.quote_text,
+                thread_id=payload.thread_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -864,6 +877,33 @@ def resolve_story_clue(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy manh mối trong truyện đang chọn.")
         return updated
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/clues/batch", response_model=ClueBatchActionResponse)
+def batch_update_story_clues(
+    story_id: str,
+    payload: ClueBatchActionRequest,
+    request: Request,
+) -> ClueBatchActionResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        try:
+            return batch_update_clues(
+                conn,
+                story_id,
+                payload.clue_ids,
+                payload.action,
+                resolved_chapter=payload.resolved_chapter,
+                due_chapter=payload.due_chapter,
+                postpone_reason=payload.postpone_reason,
+                use_suggested=payload.use_suggested,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 
@@ -999,6 +1039,31 @@ def put_story_fact_inline(
             relation=payload.relation,
             object_name=payload.object,
             certainty=payload.certainty,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}/tier", response_model=FactItem)
+def put_story_fact_tier(
+    story_id: str,
+    fact_id: str,
+    payload: FactTierUpdateRequest,
+    request: Request,
+) -> FactItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_fact_tier(
+            conn,
+            story_id,
+            fact_id,
+            payload.fact_tier,
+            pin=payload.pin,
         )
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
