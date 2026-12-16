@@ -104,6 +104,7 @@ export interface ChapterDetailResponse {
   next_chapter_id?: string | null
   paragraphs: ParagraphItem[]
   entity_links?: ChapterEntityMatchItem[]
+  facts?: FactItem[]
 }
 
 export interface SearchHit {
@@ -163,7 +164,8 @@ export interface FactItem {
   quote_text: string
   evidence_status: string
   review_status: 'pending' | 'approved' | 'rejected' | string
-  fact_tier?: 'core' | 'detail' | string
+  fact_tier?: 'core' | 'milestone' | 'detail' | string
+  is_tier_pinned?: boolean
   evidence_type?: 'narrator' | 'dialogue' | 'action' | 'ai_inferred' | string
   review_note: string
   reviewed_at: string
@@ -330,6 +332,7 @@ export interface CharacterBacklinkItem {
   excerpt: string
   presence_type: 'present' | 'mentioned_only'
   location_name?: string | null
+  is_important?: boolean
 }
 
 export interface CharacterDetailResponse {
@@ -347,6 +350,15 @@ export interface CharacterDetailResponse {
   backlinks?: CharacterBacklinkItem[]
 }
 
+export interface ClueResolutionSuggestion {
+  chapter_number: number
+  chapter_id: string
+  paragraph_id?: string | null
+  paragraph_position?: number | null
+  quote_text: string
+  reason: string
+}
+
 export interface ClueItem {
   id: string
   story_id: string
@@ -361,6 +373,15 @@ export interface ClueItem {
   due_chapter?: number | null
   postpone_reason?: string
   lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
+  thread_id?: string
+  thread_name?: string
+  resolution_suggestion?: ClueResolutionSuggestion | null
+}
+
+export interface ClueBatchActionResponse {
+  story_id: string
+  updated_count: number
+  clues: ClueItem[]
 }
 
 export interface ForgottenClueItem extends ClueItem {
@@ -607,11 +628,16 @@ export async function fetchCharacterDetail(
   storyId: string,
   characterId: string,
   atChapter?: number | null,
+  includeDetail = false,
 ): Promise<CharacterDetailResponse> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeCharId = assertSafeIdentifier(characterId, 'nhân vật')
   const safeChapter = normalizePositiveChapter(atChapter)
-  const suffix = safeChapter !== null ? `?at_chapter=${safeChapter}` : ''
+  const params = new URLSearchParams()
+  if (safeChapter !== null) params.set('at_chapter', String(safeChapter))
+  if (includeDetail) params.set('include_detail', 'true')
+  const qs = params.toString()
+  const suffix = qs ? `?${qs}` : ''
   return requestJson<CharacterDetailResponse>(
     `/api/stories/${safeStoryId}/characters/${safeCharId}${suffix}`,
   )
@@ -2218,5 +2244,39 @@ export async function logWritingSession(
       words_written: Math.max(0, Math.trunc(wordsWritten)),
       note,
     }),
+  })
+}
+
+export async function updateFactTier(
+  storyId: string,
+  factId: string,
+  factTier: 'core' | 'milestone' | 'detail',
+  pin = true,
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(`/api/stories/${safeStoryId}/facts/${safeFactId}/tier`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fact_tier: factTier, pin }),
+  })
+}
+
+export async function batchUpdateClues(
+  storyId: string,
+  payload: {
+    clue_ids: string[]
+    action: 'resolve' | 'postpone' | 'reopen' | 'set_due'
+    resolved_chapter?: number | null
+    due_chapter?: number | null
+    postpone_reason?: string
+    use_suggested?: boolean
+  },
+): Promise<ClueBatchActionResponse> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  return requestJson<ClueBatchActionResponse>(`/api/stories/${safeStoryId}/clues/batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   })
 }

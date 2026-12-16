@@ -281,7 +281,7 @@ def get_story_health_dashboard(conn: sqlite3.Connection, story_id: str) -> Story
 
     # 4. Dữ kiện chờ duyệt & mâu thuẫn đang mở
     pending_row = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM facts WHERE story_id = ? AND review_status = 'pending'",
+        "SELECT COUNT(*) AS cnt FROM facts WHERE story_id = ? AND review_status = 'pending' AND COALESCE(fact_tier, 'core') != 'detail'",
         (story_id,),
     ).fetchone()
     open_contr_row = conn.execute(

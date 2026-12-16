@@ -22,7 +22,9 @@ from app.schemas import (
     ChapterImportResponse,
     ChapterQueueStatusResponse,
     ChapterSummaryItem,
+    ClueBatchActionResponse,
     ClueItem,
+    ClueResolutionSuggestion,
     CoMentionItem,
     EntityProfileFactItem,
     FactImportItem,
@@ -519,6 +521,26 @@ def get_chapter_detail(
         chapter_paragraphs=[str(r["content"]) for r in para_rows],
         chapter_number=chap_num,
     )
+    chapter_fact_rows = conn.execute(
+        """
+        SELECT
+            f.id, f.subject_name, f.predicate, f.object_name,
+            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
+            f.review_status, f.fact_tier, f.is_tier_pinned, f.evidence_type,
+            f.review_note, f.reviewed_at, f.world_truth, f.character_knowledge_note,
+            f.reader_seen_note, f.reader_seen_chapter,
+            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
+            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.story_id = ? AND e.chapter_id = ? AND f.review_status = 'approved'
+        ORDER BY COALESCE(p.position, 0) ASC, f.created_at ASC
+        """,
+        (story_id, chapter_id),
+    ).fetchall()
+    chapter_facts = [_row_to_fact(r) for r in chapter_fact_rows]
     return ChapterDetailResponse(
         id=chap["id"],
         story_id=chap["story_id"],
@@ -538,6 +560,7 @@ def get_chapter_detail(
             for r in para_rows
         ],
         entity_links=entity_links,
+        facts=chapter_facts,
     )
 
 
@@ -700,6 +723,7 @@ def get_entity_profile_at_chapter(
         FROM facts f
         JOIN evidences e ON e.id = f.evidence_id
         WHERE f.story_id = ? AND f.review_status = 'approved' AND f.start_chapter <= ?
+          AND COALESCE(f.fact_tier, 'core') != 'detail'
         ORDER BY f.start_chapter DESC, f.created_at DESC
         """,
         (story_id, effective_chap),
@@ -909,22 +933,31 @@ def is_background_character_name(name: str) -> bool:
     return any(clean == kw or clean.startswith(f"{kw} ") for kw in BACKGROUND_ROLE_KEYWORDS)
 
 
+TIER_ALIASES: dict[str, str] = {
+    "core": "core",
+    "cốt lõi": "core",
+    "cot loi": "core",
+    "milestone": "milestone",
+    "mốc": "milestone",
+    "moc": "milestone",
+    "detail": "detail",
+    "chi tiết": "detail",
+    "chi tiet": "detail",
+    "chi tiết chương": "detail",
+    "chi tiet chuong": "detail",
+}
+
+
 def _classify_fact_tier(
     predicate: str,
     object_val: str,
     world_truth: str,
     requested_tier: str = "auto",
 ) -> str:
+    """Chấm mức cốt lõi / mốc / chi tiết chương theo phân loại lúc nạp, không suy từ tần suất."""
+    del predicate, object_val, world_truth
     req = requested_tier.strip().lower()
-    if req in ("core", "detail"):
-        return req
-    combined = f"{predicate} {object_val} {world_truth}".strip().lower()
-    if any(kw in combined for kw in CORE_SIGNAL_KEYWORDS):
-        return "core"
-    pred_lower = predicate.strip().lower()
-    if any(pred_lower.startswith(pref) for pref in DETAIL_PREDICATE_PREFIXES):
-        return "detail"
-    return "core"
+    return TIER_ALIASES.get(req, "core")
 
 
 def _normalize_evidence_type(raw: str) -> str:
@@ -1116,6 +1149,7 @@ def get_character_detail(
     story_id: str,
     character_id: str,
     at_chapter: int | None = None,
+    include_detail: bool = False,
 ) -> CharacterDetailResponse | None:
     chars = _load_story_characters(conn, story_id)
     target = next((c for c in chars if c[0] == character_id), None)
@@ -1179,9 +1213,19 @@ def get_character_detail(
         for r in loc_rows
     ]
 
-    character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases])
-    main_fact_para_ids = {f.paragraph_id for f in character_facts if f.paragraph_id and f.scene_context == "main"}
-    non_main_para_ids = {f.paragraph_id for f in character_facts if f.paragraph_id and f.scene_context != "main"}
+    character_facts_all = list_facts_for_character(conn, story_id, [primary_name, *aliases], include_detail=True)
+    main_fact_para_ids = {f.paragraph_id for f in character_facts_all if f.paragraph_id and f.scene_context == "main"}
+    non_main_para_ids = {f.paragraph_id for f in character_facts_all if f.paragraph_id and f.scene_context != "main"}
+    important_fact_para_ids = {
+        f.paragraph_id for f in character_facts_all if f.paragraph_id and f.fact_tier != "detail"
+    }
+    clue_para_ids = {
+        str(r["paragraph_id"])
+        for r in conn.execute(
+            "SELECT paragraph_id FROM clues WHERE story_id = ? AND paragraph_id IS NOT NULL",
+            (story_id,),
+        ).fetchall()
+    }
 
     def _verified_location_for_chapter(chap_num: int) -> str | None:
         for f_ch, t_ch, loc_name in loc_spans:
@@ -1214,6 +1258,7 @@ def get_character_detail(
         )
         raw_content = str(row["content"]).strip()
         excerpt = raw_content if len(raw_content) <= 180 else f"{raw_content[:177]}..."
+        is_important = is_present or (para_id in important_fact_para_ids) or (para_id in clue_para_ids)
         backlinks.append(
             CharacterBacklinkItem(
                 chapter_id=str(chap_id),
@@ -1224,6 +1269,7 @@ def get_character_detail(
                 excerpt=excerpt,
                 presence_type="present" if is_present else "mentioned_only",
                 location_name=verified_loc if is_present else None,
+                is_important=is_important,
             )
         )
 
@@ -1276,7 +1322,13 @@ def get_character_detail(
         key=lambda item: (-item.shared_paragraphs, -item.shared_chapters, item.primary_name)
     )
 
-    character_facts = list_facts_for_character(conn, story_id, [primary_name, *aliases], at_chapter=at_chapter)
+    character_facts = list_facts_for_character(
+        conn,
+        story_id,
+        [primary_name, *aliases],
+        at_chapter=at_chapter,
+        include_detail=include_detail,
+    )
     knowledge_items = list_character_knowledge(conn, story_id, character_id, at_chapter=at_chapter)
 
     return CharacterDetailResponse(
@@ -1334,6 +1386,7 @@ def _sync_hanging_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> N
         FROM facts f
         JOIN evidences e ON e.id = f.evidence_id
         WHERE f.story_id = ? AND f.review_status = 'approved'
+          AND COALESCE(f.fact_tier, 'core') != 'detail'
         ORDER BY f.start_chapter ASC, f.created_at ASC
         """,
         (story_id,),
@@ -1408,15 +1461,240 @@ def _compute_clue_lifecycle(
     return "pending"
 
 
+_CLUE_STOPWORDS = frozenset(
+    {
+        "nhân",
+        "vật",
+        "chương",
+        "trong",
+        "người",
+        "được",
+        "cùng",
+        "không",
+        "những",
+        "chiếc",
+        "một",
+        "hắn",
+        "nàng",
+        "của",
+        "với",
+        "cho",
+        "này",
+        "kia",
+        "đang",
+        "từng",
+        "bị",
+        "làm",
+        "khi",
+        "nếu",
+        "sau",
+        "trước",
+    }
+)
+_CLUE_RESOLVE_TERMS = (
+    "đã trả",
+    "giải quyết",
+    "lộ",
+    "thú nhận",
+    "phát hiện",
+    "hoàn thành",
+    "trả lại",
+    "đền đáp",
+    "kết thúc",
+    "lật tẩy",
+    "phá giải",
+)
+
+
+def _extract_clue_tokens(text: str) -> set[str]:
+    norm = normalize_for_match(text).lower()
+    raw_tokens = re.findall(r"[^\W\d_]{2,}", norm, flags=re.UNICODE)
+    return {tok for tok in raw_tokens if len(tok) >= 3 and tok not in _CLUE_STOPWORDS}
+
+
+def _build_clue_thread_context(
+    conn: sqlite3.Connection, story_id: str
+) -> tuple[dict[str, str], list[tuple[str, str, int, set[str]]]]:
+    thread_rows = conn.execute(
+        "SELECT id, name FROM story_threads WHERE story_id = ? ORDER BY created_at ASC",
+        (story_id,),
+    ).fetchall()
+    names_by_id = {str(r["id"]): str(r["name"]) for r in thread_rows}
+    entry_rows = conn.execute(
+        "SELECT thread_id, chapter_number, summary FROM thread_entries WHERE story_id = ?",
+        (story_id,),
+    ).fetchall()
+    entries: list[tuple[str, str, int, set[str]]] = []
+    for er in entry_rows:
+        tid = str(er["thread_id"])
+        tname = names_by_id.get(tid, "")
+        entries.append((tid, tname, int(er["chapter_number"]), _extract_clue_tokens(str(er["summary"]))))
+    return names_by_id, entries
+
+
+def _resolve_clue_thread(
+    explicit_tid: str,
+    clue_content: str,
+    planted_chapter: int | None,
+    names_by_id: dict[str, str],
+    thread_entries: list[tuple[str, str, int, set[str]]],
+) -> tuple[str, str]:
+    if explicit_tid and explicit_tid in names_by_id:
+        return explicit_tid, names_by_id[explicit_tid]
+    clue_tokens = _extract_clue_tokens(clue_content)
+    best_score = 0
+    best_tid = ""
+    best_name = "Chưa gắn tuyến"
+    for tid, tname in names_by_id.items():
+        name_tokens = _extract_clue_tokens(tname)
+        score = len(clue_tokens & name_tokens) * 3
+        if score > best_score:
+            best_score = score
+            best_tid = tid
+            best_name = tname
+    for tid, tname, ch_num, entry_tokens in thread_entries:
+        overlap = len(clue_tokens & entry_tokens)
+        if overlap == 0:
+            continue
+        score = overlap * 2 + (1 if planted_chapter is not None and ch_num == planted_chapter else 0)
+        if score > best_score:
+            best_score = score
+            best_tid = tid
+            best_name = tname or names_by_id.get(tid, "Chưa gắn tuyến")
+    return (best_tid, best_name) if best_score > 0 else ("", "Chưa gắn tuyến")
+
+
+def _load_later_evidence_pool(
+    conn: sqlite3.Connection, story_id: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    fact_rows = conn.execute(
+        """
+        SELECT c.number AS chapter_number, e.chapter_id, e.paragraph_id,
+               p.position AS paragraph_position, e.quote_text,
+               f.subject_name, f.predicate, f.object_name, f.world_truth
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.story_id = ? AND f.review_status = 'approved'
+          AND COALESCE(f.fact_tier, 'core') != 'detail'
+        ORDER BY c.number ASC, COALESCE(p.position, 0) ASC
+        """,
+        (story_id,),
+    ).fetchall()
+    para_rows = conn.execute(
+        """
+        SELECT c.number AS chapter_number, c.id AS chapter_id,
+               p.id AS paragraph_id, p.position AS paragraph_position, p.content
+        FROM paragraphs p
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE p.story_id = ? AND c.story_id = ?
+        ORDER BY c.number ASC, p.position ASC
+        """,
+        (story_id, story_id),
+    ).fetchall()
+    facts_pool = [
+        {
+            **dict(r),
+            "tokens": _extract_clue_tokens(
+                f"{r['subject_name']} {r['predicate']} {r['object_name']} {r['world_truth']} {r['quote_text']}"
+            ),
+            "lower_text": normalize_for_match(
+                f"{r['predicate']} {r['world_truth']} {r['quote_text']}"
+            ).lower(),
+        }
+        for r in fact_rows
+    ]
+    paras_pool = [
+        {
+            "chapter_number": int(r["chapter_number"]),
+            "chapter_id": str(r["chapter_id"]),
+            "paragraph_id": str(r["paragraph_id"]),
+            "paragraph_position": int(r["paragraph_position"]),
+            "content": str(r["content"]).strip(),
+            "tokens": _extract_clue_tokens(str(r["content"])),
+            "lower_text": normalize_for_match(str(r["content"])).lower(),
+        }
+        for r in para_rows
+    ]
+    return facts_pool, paras_pool
+
+
+def _suggest_clue_resolution(
+    clue_content: str,
+    planted_chapter: int | None,
+    status: str,
+    facts_pool: list[dict[str, Any]],
+    paras_pool: list[dict[str, Any]],
+) -> ClueResolutionSuggestion | None:
+    if status != "pending" or planted_chapter is None:
+        return None
+    clue_tokens = _extract_clue_tokens(clue_content)
+    if not clue_tokens:
+        return None
+    min_overlap = 2 if len(clue_tokens) >= 2 else 1
+
+    best_fact: tuple[int, dict[str, Any]] | None = None
+    for item in facts_pool:
+        if int(item["chapter_number"]) <= planted_chapter:
+            continue
+        overlap = len(clue_tokens & item["tokens"])
+        has_resolve_signal = any(term in item["lower_text"] for term in _CLUE_RESOLVE_TERMS)
+        if overlap < min_overlap and not (overlap >= 1 and has_resolve_signal):
+            continue
+        score = overlap * 3 + (2 if has_resolve_signal else 0)
+        if best_fact is None or score > best_fact[0]:
+            best_fact = (score, item)
+    if best_fact is not None:
+        hit = best_fact[1]
+        return ClueResolutionSuggestion(
+            chapter_number=int(hit["chapter_number"]),
+            chapter_id=str(hit["chapter_id"]),
+            paragraph_id=hit["paragraph_id"],
+            paragraph_position=hit["paragraph_position"],
+            quote_text=str(hit["quote_text"]),
+            reason=f"Trùng khớp dữ kiện đã duyệt ở Chương {hit['chapter_number']}",
+        )
+
+    best_para: tuple[int, dict[str, Any]] | None = None
+    for para in paras_pool:
+        if para["chapter_number"] <= planted_chapter:
+            continue
+        overlap = len(clue_tokens & para["tokens"])
+        has_resolve_signal = any(term in para["lower_text"] for term in _CLUE_RESOLVE_TERMS)
+        if overlap < min_overlap and not (overlap >= 1 and has_resolve_signal):
+            continue
+        score = overlap * 2 + (2 if has_resolve_signal else 0)
+        if best_para is None or score > best_para[0]:
+            best_para = (score, para)
+    if best_para is not None:
+        para_hit = best_para[1]
+        raw_content = para_hit["content"]
+        excerpt = raw_content if len(raw_content) <= 220 else f"{raw_content[:217]}..."
+        return ClueResolutionSuggestion(
+            chapter_number=para_hit["chapter_number"],
+            chapter_id=para_hit["chapter_id"],
+            paragraph_id=para_hit["paragraph_id"],
+            paragraph_position=para_hit["paragraph_position"],
+            quote_text=excerpt,
+            reason=f"Đoạn ở Chương {para_hit['chapter_number']} nhắc lại manh mối này",
+        )
+    return None
+
+
 def _row_to_clue(
     row: sqlite3.Row,
     current_chapter: int = 0,
     threshold: int = 10,
+    thread_id: str = "",
+    thread_name: str = "Chưa gắn tuyến",
+    resolution_suggestion: ClueResolutionSuggestion | None = None,
 ) -> ClueItem:
     data: dict[str, Any] = dict(row)
     postpone_reason = str(data.get("postpone_reason") or "")
     due_chap = data.get("due_chapter")
     planted_chap = data["planted_chapter"]
+    explicit_tid = thread_id or str(data.get("thread_id") or "")
     lifecycle = _compute_clue_lifecycle(
         str(data["status"]),
         postpone_reason,
@@ -1439,6 +1717,9 @@ def _row_to_clue(
         due_chapter=due_chap,
         postpone_reason=postpone_reason,
         lifecycle_state=lifecycle,
+        thread_id=explicit_tid,
+        thread_name=thread_name,
+        resolution_suggestion=resolution_suggestion,
     )
 
 
@@ -1455,7 +1736,8 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
         rows = conn.execute(
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason
+                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+                   COALESCE(thread_id, '') AS thread_id
             FROM clues
             WHERE story_id = ? AND status = ?
             ORDER BY COALESCE(planted_chapter, 0) ASC, created_at ASC, id ASC
@@ -1466,7 +1748,8 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
         rows = conn.execute(
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason
+                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+                   COALESCE(thread_id, '') AS thread_id
             FROM clues
             WHERE story_id = ?
             ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
@@ -1476,7 +1759,37 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """,
             (story_id,),
         ).fetchall()
-    return [_row_to_clue(row, current_chapter=current_chapter, threshold=threshold) for row in rows]
+    names_by_id, thread_entries = _build_clue_thread_context(conn, story_id)
+    facts_pool, paras_pool = _load_later_evidence_pool(conn, story_id)
+    result: list[ClueItem] = []
+    for row in rows:
+        rd = dict(row)
+        planted = int(rd["planted_chapter"]) if rd["planted_chapter"] is not None else None
+        tid, tname = _resolve_clue_thread(
+            str(rd.get("thread_id") or ""),
+            str(rd["content"]),
+            planted,
+            names_by_id,
+            thread_entries,
+        )
+        suggestion = _suggest_clue_resolution(
+            str(rd["content"]),
+            planted,
+            str(rd["status"]),
+            facts_pool,
+            paras_pool,
+        )
+        result.append(
+            _row_to_clue(
+                row,
+                current_chapter=current_chapter,
+                threshold=threshold,
+                thread_id=tid,
+                thread_name=tname,
+                resolution_suggestion=suggestion,
+            )
+        )
+    return result
 
 
 def create_clue(
@@ -1486,10 +1799,20 @@ def create_clue(
     paragraph_id: str,
     content: str,
     quote_text: str,
+    thread_id: str = "",
 ) -> ClueItem | None:
     clean_content = content.strip()
     if not clean_content:
         raise ValueError("Nội dung manh mối không được để trống.")
+
+    clean_thread_id = thread_id.strip()
+    if clean_thread_id:
+        trow = conn.execute(
+            "SELECT id FROM story_threads WHERE id = ? AND story_id = ?",
+            (clean_thread_id, story_id),
+        ).fetchone()
+        if trow is None:
+            raise ValueError("Không tìm thấy tuyến truyện được chọn trong truyện này.")
 
     row = conn.execute(
         """
@@ -1514,9 +1837,9 @@ def create_clue(
             """
             INSERT INTO clues (
                 id, story_id, content, planted_chapter, status,
-                chapter_id, paragraph_id, paragraph_position, quote_text
+                chapter_id, paragraph_id, paragraph_position, quote_text, thread_id
             )
-            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
             """,
             (
                 clue_id,
@@ -1527,19 +1850,29 @@ def create_clue(
                 paragraph_id,
                 int(row["paragraph_position"]),
                 clean_quote,
+                clean_thread_id,
             ),
         )
     created = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-               chapter_id, paragraph_id, paragraph_position, quote_text
+               chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+               COALESCE(thread_id, '') AS thread_id
         FROM clues
         WHERE id = ?
         """,
         (clue_id,),
     ).fetchone()
     assert created is not None
-    return _row_to_clue(created)
+    names_by_id, thread_entries = _build_clue_thread_context(conn, story_id)
+    tid, tname = _resolve_clue_thread(
+        clean_thread_id,
+        clean_content,
+        int(row["chapter_number"]),
+        names_by_id,
+        thread_entries,
+    )
+    return _row_to_clue(created, thread_id=tid, thread_name=tname)
 
 
 def resolve_clue(
@@ -1566,7 +1899,8 @@ def resolve_clue(
     updated = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-               chapter_id, paragraph_id, paragraph_position, quote_text
+               chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+               COALESCE(thread_id, '') AS thread_id
         FROM clues
         WHERE id = ?
         """,
@@ -1574,6 +1908,76 @@ def resolve_clue(
     ).fetchone()
     assert updated is not None
     return _row_to_clue(updated)
+
+
+def batch_update_clues(
+    conn: sqlite3.Connection,
+    story_id: str,
+    clue_ids: list[str],
+    action: str,
+    *,
+    resolved_chapter: int | None = None,
+    due_chapter: int | None = None,
+    postpone_reason: str = "",
+    use_suggested: bool = True,
+) -> ClueBatchActionResponse:
+    unique_ids = list(dict.fromkeys(cid.strip() for cid in clue_ids if cid.strip()))
+    if not unique_ids:
+        raise ValueError("Cần chọn ít nhất một manh mối để duyệt hàng loạt.")
+
+    all_clues = {c.id: c for c in list_clues(conn, story_id)}
+    target_clues = [all_clues[cid] for cid in unique_ids if cid in all_clues]
+    if not target_clues:
+        raise ValueError("Không tìm thấy manh mối hợp lệ trong truyện đang chọn.")
+
+    max_row = conn.execute(
+        "SELECT COALESCE(MAX(number), 1) AS max_chap FROM chapters WHERE story_id = ?",
+        (story_id,),
+    ).fetchone()
+    fallback_chap = max(1, int(max_row["max_chap"])) if max_row is not None else 1
+
+    updated_count = 0
+    with conn:
+        for clue in target_clues:
+            if action == "resolve":
+                res_ch = resolved_chapter
+                if res_ch is None and use_suggested and clue.resolution_suggestion is not None:
+                    res_ch = clue.resolution_suggestion.chapter_number
+                if res_ch is None:
+                    res_ch = clue.planted_chapter or fallback_chap
+                if res_ch < 1:
+                    raise ValueError("Số chương trả manh mối phải từ 1 trở lên.")
+                conn.execute(
+                    "UPDATE clues SET status = 'resolved', resolved_chapter = ?, postpone_reason = '' "
+                    "WHERE id = ? AND story_id = ?",
+                    (res_ch, clue.id, story_id),
+                )
+            elif action == "postpone":
+                reason = postpone_reason.strip() or "Tạm gác lại"
+                conn.execute(
+                    "UPDATE clues SET postpone_reason = ? WHERE id = ? AND story_id = ?",
+                    (reason, clue.id, story_id),
+                )
+            elif action == "reopen":
+                conn.execute(
+                    "UPDATE clues SET status = 'pending', resolved_chapter = NULL, postpone_reason = '' "
+                    "WHERE id = ? AND story_id = ?",
+                    (clue.id, story_id),
+                )
+            elif action == "set_due":
+                if due_chapter is not None and due_chapter < 1:
+                    raise ValueError("Chương dự kiến trả phải từ 1 trở lên.")
+                conn.execute(
+                    "UPDATE clues SET due_chapter = ? WHERE id = ? AND story_id = ?",
+                    (due_chapter, clue.id, story_id),
+                )
+            updated_count += 1
+
+    return ClueBatchActionResponse(
+        story_id=story_id,
+        updated_count=updated_count,
+        clues=list_clues(conn, story_id),
+    )
 
 
 def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenCluesResponse | None:
@@ -1675,6 +2079,30 @@ def _compute_foreshadowing_gap(
     return False
 
 
+_FACT_BASE_SELECT = """
+        SELECT
+            f.id, f.subject_name, f.predicate, f.object_name,
+            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
+            f.review_status, f.fact_tier, COALESCE(f.is_tier_pinned, 0) AS is_tier_pinned,
+            f.evidence_type, f.review_note, f.reviewed_at,
+            f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
+            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
+            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+"""
+
+
+def _fetch_fact_by_id(conn: sqlite3.Connection, story_id: str, fact_id: str) -> FactItem | None:
+    row = conn.execute(
+        _FACT_BASE_SELECT + " WHERE f.id = ? AND f.story_id = ?",
+        (fact_id, story_id),
+    ).fetchone()
+    return _row_to_fact(row) if row is not None else None
+
+
 def _row_to_fact(row: sqlite3.Row) -> FactItem:
     data: dict[str, Any] = dict(row)
     world_truth = str(data.get("world_truth") or "")
@@ -1699,6 +2127,7 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         evidence_status=data["evidence_status"],
         review_status=data["review_status"],
         fact_tier=str(data.get("fact_tier") or "core"),
+        is_tier_pinned=bool(data.get("is_tier_pinned")),
         evidence_type=str(data.get("evidence_type") or "narrator"),
         review_note=data["review_note"],
         reviewed_at=data["reviewed_at"],
@@ -1717,6 +2146,7 @@ def list_facts_for_character(
     story_id: str,
     names: list[str],
     at_chapter: int | None = None,
+    include_detail: bool = False,
 ) -> list[FactItem]:
     norm_names = {normalize_for_match(n).lower() for n in names if n.strip()}
     if not norm_names:
@@ -1727,40 +2157,12 @@ def list_facts_for_character(
     if at_chapter is not None:
         chapter_clause = " AND f.start_chapter <= ? AND (f.end_chapter IS NULL OR f.end_chapter >= ?)"
         params.extend([at_chapter, at_chapter])
+    detail_clause = "" if include_detail else " AND COALESCE(f.fact_tier, 'core') != 'detail'"
 
     rows = conn.execute(
-        f"""
-        SELECT
-            f.id,
-            f.subject_name,
-            f.predicate,
-            f.object_name,
-            f.start_chapter,
-            f.end_chapter,
-            f.scene_context,
-            f.certainty,
-            f.review_status,
-            f.fact_tier,
-            f.evidence_type,
-            f.review_note,
-            f.reviewed_at,
-            f.world_truth,
-            f.character_knowledge_note,
-            f.reader_seen_note,
-            f.reader_seen_chapter,
-            e.chapter_id,
-            c.number AS chapter_number,
-            e.paragraph_id,
-            p.position AS paragraph_position,
-            e.quote_text,
-            e.status AS evidence_status
-        FROM facts f
-        JOIN evidences e ON e.id = f.evidence_id
-        JOIN chapters c ON c.id = e.chapter_id
-        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.story_id = ? AND c.story_id = ? AND f.review_status = 'approved'{chapter_clause}
-        ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
-        """,
+        _FACT_BASE_SELECT
+        + f" WHERE f.story_id = ? AND c.story_id = ? AND f.review_status = 'approved'{chapter_clause}{detail_clause} "
+        "ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC, f.created_at ASC",
         tuple(params),
     ).fetchall()
 
@@ -1872,20 +2274,28 @@ def import_facts(
     with conn:
         if replace_existing and validated:
             replaced_count = int(
-                conn.execute("SELECT COUNT(*) FROM facts WHERE story_id = ?", (story_id,)).fetchone()[0]
+                conn.execute(
+                    "SELECT COUNT(*) FROM facts WHERE story_id = ? AND COALESCE(is_tier_pinned, 0) = 0",
+                    (story_id,),
+                ).fetchone()[0]
             )
-            conn.execute("DELETE FROM facts WHERE story_id = ?", (story_id,))
+            conn.execute(
+                "DELETE FROM facts WHERE story_id = ? AND COALESCE(is_tier_pinned, 0) = 0",
+                (story_id,),
+            )
             conn.execute(
                 """
                 DELETE FROM evidences
                 WHERE story_id = ?
                   AND id NOT IN (
+                    SELECT evidence_id FROM facts WHERE story_id = ?
+                    UNION
                     SELECT evidence_id FROM character_locations WHERE evidence_id IS NOT NULL
                     UNION
                     SELECT evidence_id FROM character_knowledge WHERE evidence_id IS NOT NULL
                   )
                 """,
-                (story_id,),
+                (story_id, story_id),
             )
             ent_rows = conn.execute(
                 "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character'",
@@ -2082,37 +2492,7 @@ def list_review_queue(
     story_id: str,
     status: str | None = None,
 ) -> list[FactItem]:
-    base_sql = """
-        SELECT
-            f.id,
-            f.subject_name,
-            f.predicate,
-            f.object_name,
-            f.start_chapter,
-            f.end_chapter,
-            f.scene_context,
-            f.certainty,
-            f.review_status,
-            f.fact_tier,
-            f.evidence_type,
-            f.review_note,
-            f.reviewed_at,
-            f.world_truth,
-            f.character_knowledge_note,
-            f.reader_seen_note,
-            f.reader_seen_chapter,
-            e.chapter_id,
-            c.number AS chapter_number,
-            e.paragraph_id,
-            p.position AS paragraph_position,
-            e.quote_text,
-            e.status AS evidence_status
-        FROM facts f
-        JOIN evidences e ON e.id = f.evidence_id
-        JOIN chapters c ON c.id = e.chapter_id
-        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.story_id = ? AND c.story_id = ?
-    """
+    base_sql = _FACT_BASE_SELECT + " WHERE f.story_id = ? AND c.story_id = ? "
     if status in ("pending", "approved", "rejected"):
         rows = conn.execute(
             base_sql + " AND f.review_status = ? ORDER BY f.start_chapter ASC, COALESCE(p.position, 0) ASC",
@@ -2152,42 +2532,7 @@ def review_fact(
             (decision, note.strip(), fact_id, story_id),
         )
 
-    row = conn.execute(
-        """
-        SELECT
-            f.id,
-            f.subject_name,
-            f.predicate,
-            f.object_name,
-            f.start_chapter,
-            f.end_chapter,
-            f.scene_context,
-            f.certainty,
-            f.review_status,
-            f.fact_tier,
-            f.evidence_type,
-            f.review_note,
-            f.reviewed_at,
-            f.world_truth,
-            f.character_knowledge_note,
-            f.reader_seen_note,
-            f.reader_seen_chapter,
-            e.chapter_id,
-            c.number AS chapter_number,
-            e.paragraph_id,
-            p.position AS paragraph_position,
-            e.quote_text,
-            e.status AS evidence_status
-        FROM facts f
-        JOIN evidences e ON e.id = f.evidence_id
-        JOIN chapters c ON c.id = e.chapter_id
-        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.id = ? AND f.story_id = ?
-        """,
-        (fact_id, story_id),
-    ).fetchone()
-    assert row is not None
-    return _row_to_fact(row)
+    return _fetch_fact_by_id(conn, story_id, fact_id)
 
 
 def update_fact_knowledge_layers(
@@ -2225,25 +2570,7 @@ def update_fact_knowledge_layers(
                 story_id,
             ),
         )
-    row = conn.execute(
-        """
-        SELECT
-            f.id, f.subject_name, f.predicate, f.object_name,
-            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.fact_tier, f.evidence_type, f.review_note, f.reviewed_at,
-            f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
-            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
-            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
-        FROM facts f
-        JOIN evidences e ON e.id = f.evidence_id
-        JOIN chapters c ON c.id = e.chapter_id
-        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.id = ? AND f.story_id = ?
-        """,
-        (fact_id, story_id),
-    ).fetchone()
-    assert row is not None
-    return _row_to_fact(row)
+    return _fetch_fact_by_id(conn, story_id, fact_id)
 
 
 def update_fact_inline(
@@ -2272,25 +2599,32 @@ def update_fact_inline(
             "UPDATE facts SET subject_name = ?, predicate = ?, object_name = ?, certainty = ? WHERE id = ? AND story_id = ?",
             (subj_clean, rel_clean, object_name.strip(), cert_clean, fact_id, story_id),
         )
-    row = conn.execute(
-        """
-        SELECT
-            f.id, f.subject_name, f.predicate, f.object_name,
-            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.fact_tier, f.evidence_type, f.review_note, f.reviewed_at,
-            f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
-            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
-            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
-        FROM facts f
-        JOIN evidences e ON e.id = f.evidence_id
-        JOIN chapters c ON c.id = e.chapter_id
-        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.id = ? AND f.story_id = ?
-        """,
+    return _fetch_fact_by_id(conn, story_id, fact_id)
+
+
+def update_fact_tier(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    fact_tier: str,
+    pin: bool = True,
+) -> FactItem | None:
+    existing = conn.execute(
+        "SELECT id FROM facts WHERE id = ? AND story_id = ?",
         (fact_id, story_id),
     ).fetchone()
-    assert row is not None
-    return _row_to_fact(row)
+    if existing is None:
+        return None
+    req = fact_tier.strip().lower()
+    normalized = TIER_ALIASES.get(req)
+    if normalized not in {"core", "milestone", "detail"}:
+        raise ValueError("Mức dữ kiện phải là core (cốt lõi), milestone (mốc) hoặc detail (chi tiết chương).")
+    with conn:
+        conn.execute(
+            "UPDATE facts SET fact_tier = ?, is_tier_pinned = ? WHERE id = ? AND story_id = ?",
+            (normalized, 1 if pin else 0, fact_id, story_id),
+        )
+    return _fetch_fact_by_id(conn, story_id, fact_id)
 
 
 def upsert_secret_character_state(

@@ -375,6 +375,57 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
   margin-top: 1rem;
+  align-items: start;
+}
+
+.backlink-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+[data-theme='dark'] .backlink-summary-bar {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: #334155;
+}
+
+.backlinks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.6rem 0 0;
+}
+
+.clue-thread-group {
+  margin-top: 0.9rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed #cbd5e1;
+}
+
+[data-theme='dark'] .clue-thread-group {
+  border-top-color: #334155;
+}
+
+.clue-suggestion-box {
+  margin-top: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  font-size: 0.88rem;
+}
+
+[data-theme='dark'] .clue-suggestion-box {
+  background: rgba(30, 58, 138, 0.25);
+  border-color: #3b82f6;
 }
 
 .char-detail-cols h3 {
@@ -384,7 +435,8 @@ body {
 }
 
 @media (max-width: 640px) {
-  .char-detail-cols {
+  .char-detail-cols,
+  .backlinks-grid {
     grid-template-columns: 1fr;
   }
 }

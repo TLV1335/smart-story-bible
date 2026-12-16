@@ -249,7 +249,12 @@ export function FastReviewQueuePanel({
                         : fact.evidence_type === 'ai_inferred'
                           ? 'AI suy luận'
                           : 'Truyện nói thẳng'}
-                    {fact.fact_tier === 'detail' ? ' · Tầng thấp' : ''}
+                    {fact.fact_tier === 'detail'
+                      ? ' · Chi tiết chương'
+                      : fact.fact_tier === 'milestone'
+                        ? ' · Mốc'
+                        : ' · Cốt lõi'}
+                    {fact.is_tier_pinned ? ' (Đã ghim)' : ''}
                     {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
                   </span>
                   <span className="clue-quote">“{fact.quote_text}”</span>
