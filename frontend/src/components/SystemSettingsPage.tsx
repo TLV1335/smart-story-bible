@@ -4,10 +4,14 @@ import {
   fetchSystemSettings,
   moveStoragePath,
   saveSystemSettings,
+  type StorySummary,
   type SystemSettingsResponse,
 } from '../api/stories'
 
 interface SystemSettingsPageProps {
+  stories?: StorySummary[]
+  selectedStoryId?: string
+  onRequestDeleteStory?: (story: StorySummary) => void
   onStorageMoved?: () => void
   onPasswordChanged?: (loggedOut: boolean) => void
 }
@@ -25,7 +29,13 @@ function readStoredNumber(key: string, fallback: number, min: number, max: numbe
   }
 }
 
-export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: SystemSettingsPageProps) {
+export function SystemSettingsPage({
+  stories = [],
+  selectedStoryId = '',
+  onRequestDeleteStory,
+  onStorageMoved,
+  onPasswordChanged,
+}: SystemSettingsPageProps) {
   const [settings, setSettings] = useState<SystemSettingsResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -272,6 +282,39 @@ export function SystemSettingsPage({ onStorageMoved, onPasswordChanged }: System
         <p className="muted-text" style={{ marginTop: 0 }}>
           Đường dẫn tệp kho hiện tại: <code>{settings?.db_path ?? '—'}</code>
         </p>
+        {onRequestDeleteStory && (
+          <div className="settings-story-list-box">
+            <div className="settings-label" style={{ marginBottom: '0.45rem' }}>
+              Danh sách truyện trong kho ({stories.length})
+            </div>
+            {stories.length === 0 ? (
+              <p className="muted-text" style={{ margin: 0 }}>Chưa có truyện nào trong kho.</p>
+            ) : (
+              <ul className="settings-story-list">
+                {stories.map((story) => (
+                  <li key={story.id} className="settings-story-item">
+                    <div className="settings-story-meta">
+                      <strong>{story.title}</strong>
+                      <span className="muted-text">
+                        {story.chapter_count ?? 0} chương
+                        {story.author ? ` · Tác giả: ${story.author}` : ''}
+                        {story.id === selectedStoryId ? ' · Đang xem' : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="danger-button compact-button"
+                      disabled={busy !== null}
+                      onClick={() => onRequestDeleteStory(story)}
+                    >
+                      Xóa truyện
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="settings-field-row">
           <label className="settings-label" htmlFor="storage-dir-input">
             Thư mục lưu kho trên máy nhà

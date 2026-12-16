@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sqlite3
 import unicodedata
 import uuid
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any
 
+from app.db import DEFAULT_DB_PATH
 from app.schemas import (
     CharacterBacklinkItem,
     CharacterChapterHit,
@@ -39,6 +42,7 @@ from app.schemas import (
     RejectedFactItem,
     SearchHit,
     SearchResponse,
+    StoryDeleteResponse,
     StoryOverview,
     StorySummary,
     SuspectChapterItem,
@@ -59,9 +63,67 @@ def story_exists(conn: sqlite3.Connection, story_id: str) -> bool:
 
 def list_stories(conn: sqlite3.Connection) -> list[StorySummary]:
     rows = conn.execute(
-        "SELECT id, title, author FROM stories ORDER BY created_at ASC, id ASC"
+        """
+        SELECT
+            s.id,
+            s.title,
+            s.author,
+            (SELECT COUNT(*) FROM chapters c WHERE c.story_id = s.id) AS chapter_count
+        FROM stories s
+        ORDER BY s.created_at ASC, s.id ASC
+        """
     ).fetchall()
-    return [StorySummary(id=row["id"], title=row["title"], author=row["author"]) for row in rows]
+    return [
+        StorySummary(
+            id=row["id"],
+            title=row["title"],
+            author=row["author"],
+            chapter_count=int(row["chapter_count"]),
+        )
+        for row in rows
+    ]
+
+
+_SAFE_STORY_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def delete_story(
+    conn: sqlite3.Connection,
+    story_id: str,
+    db_path: Path | str | None = None,
+) -> StoryDeleteResponse:
+    """Xóa hoàn toàn một truyện cùng toàn bộ chương, dữ kiện, manh mối và FTS5 của truyện đó."""
+    row = conn.execute("SELECT id, title FROM stories WHERE id = ?", (story_id,)).fetchone()
+    if row is None:
+        raise LookupError("Không tìm thấy truyện được chọn.")
+
+    chapter_count = int(
+        conn.execute(
+            "SELECT COUNT(*) AS cnt FROM chapters WHERE story_id = ?",
+            (story_id,),
+        ).fetchone()["cnt"]
+    )
+    with conn:
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute(
+            "DELETE FROM paragraphs_fts WHERE story_id = ? OR paragraph_id IN (SELECT id FROM paragraphs WHERE story_id = ?)",
+            (story_id, story_id),
+        )
+        conn.execute("DELETE FROM stories WHERE id = ?", (story_id,))
+
+    if _SAFE_STORY_ID_RE.match(story_id):
+        base_dir = Path(db_path).resolve().parent if db_path else DEFAULT_DB_PATH.parent
+        avatar_root = (base_dir / "avatars").resolve()
+        target_dir = (avatar_root / story_id).resolve()
+        if target_dir.parent == avatar_root and target_dir.is_dir():
+            shutil.rmtree(target_dir, ignore_errors=True)
+
+    return StoryDeleteResponse(
+        deleted=True,
+        story_id=story_id,
+        title=str(row["title"]),
+        deleted_chapter_count=chapter_count,
+    )
 
 
 def _slugify_story_id(title: str) -> str:
