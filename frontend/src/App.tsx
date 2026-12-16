@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import {
   addCharacterKnowledge,
   askQuestion,
+  batchUpdateClues,
   createCharacter,
   createClue,
   createStory,
@@ -38,6 +39,7 @@ import {
   semanticSearchStory,
   updateCharacterAliases,
   updateClueThreshold,
+  updateFactTier,
   type AuthStatusResponse,
   type ChapterDetailResponse,
   type ChapterImportResponse,
@@ -91,6 +93,13 @@ const CONTRADICTION_RULE_LABELS: Record<string, string> = {
   realm_regression: 'Cảnh giới tụt bất thường',
 }
 
+const FACT_TIER_LABELS: Record<string, string> = {
+  core: 'Cốt lõi',
+  milestone: 'Mốc',
+  detail: 'Chi tiết chương',
+}
+const FRONT_CLUE_LIMIT = 20
+
 const SAFE_STORY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 export function App() {
@@ -128,9 +137,13 @@ export function App() {
   const [newCharAliases, setNewCharAliases] = useState('')
   const [activeCharacter, setActiveCharacter] = useState<CharacterDetailResponse | null>(null)
   const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
+  const [backlinkViewMode, setBacklinkViewMode] = useState<'summary' | 'important' | 'all'>('summary')
+  const [includeDetailFacts, setIncludeDetailFacts] = useState(false)
   const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
   const [clueFilter, setClueFilter] = useState<'pending' | 'overdue' | 'postponed' | 'resolved'>('pending')
+  const [selectedClueIds, setSelectedClueIds] = useState<string[]>([])
+  const [showSecondaryClues, setShowSecondaryClues] = useState(false)
   const [dueInputs, setDueInputs] = useState<Record<string, string>>({})
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
   const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
@@ -586,8 +599,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     setBusyAction(`char-${characterId}`)
     setErrorMessage(null)
     try {
-      const detail = await fetchCharacterDetail(selectedStoryId, characterId, milestoneChapter)
+      const detail = await fetchCharacterDetail(selectedStoryId, characterId, milestoneChapter, includeDetailFacts)
       setActiveCharacter(detail)
+      setBacklinkViewMode('summary')
       setEditAliasesInput(detail.aliases.join(', '))
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không tải được trang nhân vật.')
@@ -670,6 +684,90 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được vòng đời manh mối.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleConfirmSuggestedClue(clueId: string, suggestedChapter: number) {
+    if (!selectedStoryId) return
+    setBusyAction(`resolve-${clueId}`)
+    setErrorMessage(null)
+    try {
+      await resolveClue(selectedStoryId, clueId, suggestedChapter)
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không xác nhận được manh mối đã trả.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleBatchClues(action: 'resolve' | 'postpone' | 'reopen') {
+    if (!selectedStoryId || selectedClueIds.length === 0) return
+    setBusyAction(`batch-${action}`)
+    setErrorMessage(null)
+    try {
+      const res = await batchUpdateClues(selectedStoryId, {
+        clue_ids: selectedClueIds,
+        action,
+        use_suggested: true,
+      })
+      setClues(res.clues)
+      setSelectedClueIds([])
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không duyệt hàng loạt được manh mối.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handlePinFactTier(
+    factId: string,
+    tier: 'core' | 'milestone' | 'detail',
+    pin = true,
+  ) {
+    if (!selectedStoryId) return
+    setBusyAction(`tier-${factId}`)
+    setErrorMessage(null)
+    try {
+      await updateFactTier(selectedStoryId, factId, tier, pin)
+      if (activeChapter) {
+        const refreshedChap = await fetchChapterDetail(selectedStoryId, activeChapter.id)
+        setActiveChapter(refreshedChap)
+      }
+      if (activeCharacter) {
+        const refreshedChar = await fetchCharacterDetail(
+          selectedStoryId,
+          activeCharacter.id,
+          milestoneChapter,
+          includeDetailFacts,
+        )
+        setActiveCharacter(refreshedChar)
+      }
+      await loadStoryDetails(selectedStoryId)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không ghim được mức dữ kiện.')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleToggleIncludeDetailFacts(nextInclude: boolean) {
+    setIncludeDetailFacts(nextInclude)
+    if (!selectedStoryId || !activeCharacter) return
+    setBusyAction('toggle-detail-facts')
+    try {
+      const detail = await fetchCharacterDetail(
+        selectedStoryId,
+        activeCharacter.id,
+        milestoneChapter,
+        nextInclude,
+      )
+      setActiveCharacter(detail)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Không tải được chi tiết chương.')
     } finally {
       setBusyAction(null)
     }
@@ -1682,6 +1780,74 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     })}
                   </div>
                 )}
+
+                {activeChapter.facts && activeChapter.facts.length > 0 && (
+                  <div className="char-facts-section" style={{ marginTop: '1rem' }}>
+                    <h3>Dữ kiện trong chương ({activeChapter.facts.length})</h3>
+                    <p className="panel-desc">
+                      Hiển thị cả dữ kiện cốt lõi, mốc và chi tiết chương. Tác giả có thể ghim mức để không bị ghi đè khi nạp lại.
+                    </p>
+                    <ul className="chapter-list">
+                      {activeChapter.facts.map((fact) => (
+                        <li key={fact.id} className="chapter-row">
+                          <div className="chapter-meta">
+                            <strong>
+                              {fact.subject} — {fact.relation}
+                              {fact.object ? ` — ${fact.object}` : ''}
+                            </strong>
+                            <span className="chapter-sub">
+                              <span className="badge-tag">
+                                {FACT_TIER_LABELS[fact.fact_tier ?? 'core'] ?? 'Cốt lõi'}
+                              </span>
+                              {fact.is_tier_pinned && (
+                                <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                                  Đã ghim
+                                </span>
+                              )}
+                              {fact.paragraph_position !== null ? ` · Đoạn ${fact.paragraph_position}` : ''}
+                            </span>
+                            <span className="clue-quote">“{fact.quote_text}”</span>
+                          </div>
+                          <div className="button-group">
+                            <select
+                              className="story-select"
+                              aria-label={`Chọn mức dữ kiện ${fact.subject}`}
+                              value={fact.fact_tier ?? 'core'}
+                              disabled={busyAction !== null}
+                              onChange={(e) =>
+                                void handlePinFactTier(
+                                  fact.id,
+                                  e.target.value as 'core' | 'milestone' | 'detail',
+                                  true,
+                                )
+                              }
+                            >
+                              <option value="core">Cốt lõi</option>
+                              <option value="milestone">Mốc</option>
+                              <option value="detail">Chi tiết chương</option>
+                            </select>
+                            {fact.is_tier_pinned && (
+                              <button
+                                type="button"
+                                className="secondary-button compact-button"
+                                disabled={busyAction !== null}
+                                onClick={() =>
+                                  void handlePinFactTier(
+                                    fact.id,
+                                    (fact.fact_tier as 'core' | 'milestone' | 'detail') ?? 'core',
+                                    false,
+                                  )
+                                }
+                              >
+                                Bỏ ghim
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </section>
             )}
 
@@ -1793,122 +1959,254 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 </div>
               </div>
 
-              {clues.filter((c) => (c.lifecycle_state ?? c.status) === clueFilter).length === 0 ? (
-                <p className="panel-desc">Không có manh mối nào trong trạng thái này.</p>
-              ) : (
-                <ul className="chapter-list">
-                  {clues
-                    .filter((c) => (c.lifecycle_state ?? c.status) === clueFilter)
-                    .map((clue) => (
-                      <li key={clue.id} className="chapter-row">
-                        <div className="chapter-meta">
-                          <strong>{clue.content}</strong>
-                          <span className="chapter-sub">
-                            {clue.planted_chapter !== null
-                              ? `Gieo ở chương ${clue.planted_chapter}`
-                              : 'Gieo thủ công'}
-                            {clue.paragraph_position !== null
-                              ? `, đoạn ${clue.paragraph_position}`
-                              : ''}
-                            {clue.due_chapter !== null && clue.due_chapter !== undefined
-                              ? ` · Dự kiến trả Ch. ${clue.due_chapter}`
-                              : ''}
-                            {clue.postpone_reason
-                              ? ` · Gác lại: ${clue.postpone_reason}`
-                              : ''}
-                            {clue.resolved_chapter !== null
-                              ? ` · Đã trả ở chương ${clue.resolved_chapter}`
-                              : ''}
-                          </span>
-                          {clue.quote_text && (
-                            <span className="clue-quote">“{clue.quote_text}”</span>
-                          )}
-                        </div>
-                        <div className="button-group">
-                          {clue.chapter_id && (
+              {(() => {
+                const filteredClues = clues.filter(
+                  (c) => (c.lifecycle_state ?? c.status) === clueFilter,
+                )
+                const frontClues = filteredClues.slice(0, FRONT_CLUE_LIMIT)
+                const secondaryClues = filteredClues.slice(FRONT_CLUE_LIMIT)
+
+                const groupByThread = (items: ClueItem[]) => {
+                  const map = new Map<string, ClueItem[]>()
+                  for (const item of items) {
+                    const label = item.thread_name?.trim() || 'Chưa gắn tuyến'
+                    const existing = map.get(label) ?? []
+                    existing.push(item)
+                    map.set(label, existing)
+                  }
+                  return Array.from(map.entries())
+                }
+
+                const renderClueRow = (clue: ClueItem) => (
+                  <li key={clue.id} className="chapter-row">
+                    <div className="chapter-meta">
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedClueIds.includes(clue.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedClueIds((prev) => (prev.includes(clue.id) ? prev : [...prev, clue.id]))
+                            } else {
+                              setSelectedClueIds((prev) => prev.filter((id) => id !== clue.id))
+                            }
+                          }}
+                        />
+                        <strong>{clue.content}</strong>
+                      </label>
+                      <span className="chapter-sub">
+                        {clue.planted_chapter !== null
+                          ? `Gieo ở chương ${clue.planted_chapter}`
+                          : 'Gieo thủ công'}
+                        {clue.paragraph_position !== null
+                          ? `, đoạn ${clue.paragraph_position}`
+                          : ''}
+                        {clue.due_chapter !== null && clue.due_chapter !== undefined
+                          ? ` · Dự kiến trả Ch. ${clue.due_chapter}`
+                          : ''}
+                        {clue.postpone_reason
+                          ? ` · Gác lại: ${clue.postpone_reason}`
+                          : ''}
+                        {clue.resolved_chapter !== null
+                          ? ` · Đã trả ở chương ${clue.resolved_chapter}`
+                          : ''}
+                      </span>
+                      {clue.quote_text && (
+                        <span className="clue-quote">“{clue.quote_text}”</span>
+                      )}
+                      {clue.status === 'pending' && clue.resolution_suggestion && (
+                        <div className="clue-suggestion-box">
+                          <strong>
+                            Đề xuất đã trả ở Chương {clue.resolution_suggestion.chapter_number}:
+                          </strong>{' '}
+                          <span>{clue.resolution_suggestion.reason}</span>
+                          <div className="clue-quote" style={{ marginTop: '0.2rem' }}>
+                            “{clue.resolution_suggestion.quote_text}”
+                          </div>
+                          <div className="button-group" style={{ marginTop: '0.35rem' }}>
                             <button
                               type="button"
-                              className="secondary-button"
+                              className="primary-button compact-button"
                               disabled={busyAction !== null}
                               onClick={() =>
-                                handleOpenChapter(clue.chapter_id!, clue.paragraph_id)
+                                void handleConfirmSuggestedClue(
+                                  clue.id,
+                                  clue.resolution_suggestion!.chapter_number,
+                                )
                               }
                             >
-                              Xem câu gốc
+                              Xác nhận đã trả (Ch. {clue.resolution_suggestion.chapter_number})
                             </button>
-                          )}
-                          {clue.status === 'pending' && (
-                            <>
-                              <input
-                                type="number"
-                                min={1}
-                                className="chapter-num-input"
-                                placeholder="Ch. trả"
-                                aria-label="Số chương trả manh mối"
-                                value={resolveInputs[clue.id] ?? ''}
-                                onChange={(e) =>
-                                  setResolveInputs((prev) => ({
-                                    ...prev,
-                                    [clue.id]: e.target.value,
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="primary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => handleResolveClue(clue.id)}
-                              >
-                                Đánh dấu đã trả
-                              </button>
-                              <input
-                                type="number"
-                                min={1}
-                                className="chapter-num-input"
-                                placeholder="Hạn ch."
-                                aria-label="Chương dự kiến trả"
-                                value={dueInputs[clue.id] ?? (clue.due_chapter ? String(clue.due_chapter) : '')}
-                                onChange={(e) =>
-                                  setDueInputs((prev) => ({ ...prev, [clue.id]: e.target.value }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => {
-                                  const rawDue = dueInputs[clue.id] ?? ''
-                                  const numDue = rawDue.trim() ? Math.max(1, Math.trunc(Number(rawDue))) : null
-                                  void handleUpdateClueLifecycle(
-                                    clue.id,
-                                    Number.isFinite(numDue) ? numDue : null,
-                                    clue.postpone_reason ?? '',
-                                  )
-                                }}
-                              >
-                                Đặt hạn
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={busyAction !== null}
-                                onClick={() =>
-                                  void handleUpdateClueLifecycle(
-                                    clue.id,
-                                    clue.due_chapter ?? null,
-                                    clue.postpone_reason ? '' : 'Tạm gác lại',
-                                  )
-                                }
-                              >
-                                {clue.postpone_reason ? 'Mở lại treo' : 'Gác lại'}
-                              </button>
-                            </>
-                          )}
+                            <button
+                              type="button"
+                              className="secondary-button compact-button"
+                              disabled={busyAction !== null}
+                              onClick={() =>
+                                void handleOpenChapter(
+                                  clue.resolution_suggestion!.chapter_id,
+                                  clue.resolution_suggestion!.paragraph_id ?? null,
+                                )
+                              }
+                            >
+                              Xem bằng chứng đề xuất
+                            </button>
+                          </div>
                         </div>
-                      </li>
+                      )}
+                    </div>
+                    <div className="button-group">
+                      {clue.chapter_id && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={busyAction !== null}
+                          onClick={() =>
+                            handleOpenChapter(clue.chapter_id!, clue.paragraph_id)
+                          }
+                        >
+                          Xem câu gốc
+                        </button>
+                      )}
+                      {clue.status === 'pending' && (
+                        <>
+                          <input
+                            type="number"
+                            min={1}
+                            className="chapter-num-input"
+                            placeholder="Ch. trả"
+                            aria-label="Số chương trả manh mối"
+                            value={resolveInputs[clue.id] ?? ''}
+                            onChange={(e) =>
+                              setResolveInputs((prev) => ({
+                                ...prev,
+                                [clue.id]: e.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="primary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => handleResolveClue(clue.id)}
+                          >
+                            Đánh dấu đã trả
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            className="chapter-num-input"
+                            placeholder="Hạn ch."
+                            aria-label="Chương dự kiến trả"
+                            value={dueInputs[clue.id] ?? (clue.due_chapter ? String(clue.due_chapter) : '')}
+                            onChange={(e) =>
+                              setDueInputs((prev) => ({ ...prev, [clue.id]: e.target.value }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() => {
+                              const rawDue = dueInputs[clue.id] ?? ''
+                              const numDue = rawDue.trim() ? Math.max(1, Math.trunc(Number(rawDue))) : null
+                              void handleUpdateClueLifecycle(
+                                clue.id,
+                                Number.isFinite(numDue) ? numDue : null,
+                                clue.postpone_reason ?? '',
+                              )
+                            }}
+                          >
+                            Đặt hạn
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              void handleUpdateClueLifecycle(
+                                clue.id,
+                                clue.due_chapter ?? null,
+                                clue.postpone_reason ? '' : 'Tạm gác lại',
+                              )
+                            }
+                          >
+                            {clue.postpone_reason ? 'Mở lại treo' : 'Gác lại'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                )
+
+                if (filteredClues.length === 0) {
+                  return <p className="panel-desc">Không có manh mối nào trong trạng thái này.</p>
+                }
+
+                return (
+                  <>
+                    <div className="button-group" style={{ marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="secondary-button compact-button"
+                        onClick={() => setSelectedClueIds(frontClues.map((c) => c.id))}
+                      >
+                        Chọn mặt tiền ({frontClues.length})
+                      </button>
+                      {selectedClueIds.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            className="secondary-button compact-button"
+                            onClick={() => setSelectedClueIds([])}
+                          >
+                            Bỏ chọn ({selectedClueIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            className="primary-button compact-button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleBatchClues('resolve')}
+                          >
+                            Xác nhận đã trả hàng loạt ({selectedClueIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary-button compact-button"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleBatchClues('postpone')}
+                          >
+                            Gác lại hàng loạt
+                          </button>
+                        </>
+                      )}
+                    </div>
+
+                    {groupByThread(frontClues).map(([threadName, items]) => (
+                      <div key={threadName} className="clue-thread-group">
+                        <h3 style={{ margin: '0 0 0.45rem', fontSize: '0.98rem' }}>
+                          Tuyến: {threadName} ({items.length})
+                        </h3>
+                        <ul className="chapter-list">{items.map(renderClueRow)}</ul>
+                      </div>
                     ))}
-                </ul>
-              )}
+
+                    {secondaryClues.length > 0 && (
+                      <details
+                        open={showSecondaryClues}
+                        onToggle={(e) => setShowSecondaryClues(e.currentTarget.open)}
+                        style={{ marginTop: '0.85rem' }}
+                      >
+                        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                          Hàng chờ phụ ({secondaryClues.length} manh mối ngoài mặt tiền tối đa {FRONT_CLUE_LIMIT})
+                        </summary>
+                        <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                          {secondaryClues.map(renderClueRow)}
+                        </ul>
+                      </details>
+                    )}
+                  </>
+                )
+              })()}
             </section>
               </>
             )}
@@ -2100,70 +2398,6 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       </ul>
                     )}
 
-                    <h3 style={{ marginTop: '1rem' }}>
-                      Liên kết ngược chi tiết ({(activeCharacter.backlinks ?? []).length})
-                    </h3>
-                    <div className="button-group" style={{ marginBottom: '0.5rem' }}>
-                      <button
-                        type="button"
-                        className={backlinkFilter === 'all' ? 'primary-button' : 'secondary-button'}
-                        onClick={() => setBacklinkFilter('all')}
-                      >
-                        Tất cả
-                      </button>
-                      <button
-                        type="button"
-                        className={backlinkFilter === 'present' ? 'primary-button' : 'secondary-button'}
-                        onClick={() => setBacklinkFilter('present')}
-                      >
-                        Có mặt thật
-                      </button>
-                      <button
-                        type="button"
-                        className={backlinkFilter === 'mentioned_only' ? 'primary-button' : 'secondary-button'}
-                        onClick={() => setBacklinkFilter('mentioned_only')}
-                      >
-                        Chỉ nhắc tên
-                      </button>
-                    </div>
-                    {(activeCharacter.backlinks ?? []).filter(
-                      (b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter,
-                    ).length === 0 ? (
-                      <p className="panel-desc">Chưa có liên kết ngược nào khớp bộ lọc.</p>
-                    ) : (
-                      <ul className="chapter-list">
-                        {(activeCharacter.backlinks ?? [])
-                          .filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
-                          .map((b) => (
-                            <li key={`${b.paragraph_id}`} className="chapter-row">
-                              <div className="chapter-meta">
-                                <span>
-                                  <strong>
-                                    Chương {b.chapter_number}, đoạn {b.paragraph_position}
-                                  </strong>{' '}
-                                  <span className="badge-tag">
-                                    {b.presence_type === 'present' ? 'Có mặt thật' : 'Chỉ nhắc tên'}
-                                  </span>
-                                  {b.location_name && (
-                                    <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
-                                      {b.location_name}
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="clue-quote">“{b.excerpt}”</span>
-                              </div>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => void handleOpenChapter(b.chapter_id, b.paragraph_id)}
-                              >
-                                Mở đoạn gốc
-                              </button>
-                            </li>
-                          ))}
-                      </ul>
-                    )}
                   </div>
 
                   <div>
@@ -2186,6 +2420,119 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     )}
                   </div>
                 </div>
+
+                {(() => {
+                  const allBacklinks = activeCharacter.backlinks ?? []
+                  const presentCount = allBacklinks.filter((b) => b.presence_type === 'present').length
+                  const mentionedCount = allBacklinks.length - presentCount
+                  const importantList = allBacklinks.filter(
+                    (b) => b.is_important || b.presence_type === 'present',
+                  )
+                  const visibleList =
+                    backlinkViewMode === 'important'
+                      ? importantList.filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
+                      : allBacklinks.filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
+
+                  return (
+                    <div className="char-facts-section">
+                      <h3>Liên kết ngược ({allBacklinks.length})</h3>
+                      <div className="backlink-summary-bar">
+                        <span>
+                          Tóm tắt: <strong>{presentCount}</strong> đoạn có mặt thật ·{' '}
+                          <strong>{mentionedCount}</strong> đoạn chỉ nhắc tên ·{' '}
+                          <strong>{importantList.length}</strong> đoạn quan trọng
+                        </span>
+                        <div className="button-group">
+                          <button
+                            type="button"
+                            className={backlinkViewMode === 'important' ? 'primary-button compact-button' : 'secondary-button compact-button'}
+                            onClick={() => setBacklinkViewMode('important')}
+                          >
+                            Mở đoạn quan trọng ({importantList.length})
+                          </button>
+                          <button
+                            type="button"
+                            className={backlinkViewMode === 'all' ? 'primary-button compact-button' : 'secondary-button compact-button'}
+                            onClick={() => setBacklinkViewMode('all')}
+                          >
+                            Xem tất cả ({allBacklinks.length})
+                          </button>
+                          {backlinkViewMode !== 'summary' && (
+                            <button
+                              type="button"
+                              className="secondary-button compact-button"
+                              onClick={() => setBacklinkViewMode('summary')}
+                            >
+                              Thu gọn
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {backlinkViewMode !== 'summary' && (
+                        <div style={{ marginTop: '0.6rem' }}>
+                          <div className="button-group" style={{ marginBottom: '0.5rem' }}>
+                            <button
+                              type="button"
+                              className={backlinkFilter === 'all' ? 'primary-button compact-button' : 'secondary-button compact-button'}
+                              onClick={() => setBacklinkFilter('all')}
+                            >
+                              Tất cả
+                            </button>
+                            <button
+                              type="button"
+                              className={backlinkFilter === 'present' ? 'primary-button compact-button' : 'secondary-button compact-button'}
+                              onClick={() => setBacklinkFilter('present')}
+                            >
+                              Có mặt thật
+                            </button>
+                            <button
+                              type="button"
+                              className={backlinkFilter === 'mentioned_only' ? 'primary-button compact-button' : 'secondary-button compact-button'}
+                              onClick={() => setBacklinkFilter('mentioned_only')}
+                            >
+                              Chỉ nhắc tên
+                            </button>
+                          </div>
+                          {visibleList.length === 0 ? (
+                            <p className="panel-desc">Chưa có liên kết ngược nào khớp bộ lọc.</p>
+                          ) : (
+                            <ul className="backlinks-grid">
+                              {visibleList.map((b) => (
+                                <li key={`${b.paragraph_id}`} className="chapter-row">
+                                  <div className="chapter-meta">
+                                    <span>
+                                      <strong>
+                                        Chương {b.chapter_number}, đoạn {b.paragraph_position}
+                                      </strong>{' '}
+                                      <span className="badge-tag">
+                                        {b.presence_type === 'present' ? 'Có mặt thật' : 'Chỉ nhắc tên'}
+                                      </span>
+                                      {b.location_name && (
+                                        <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                                          {b.location_name}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="clue-quote">“{b.excerpt}”</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="secondary-button compact-button"
+                                    disabled={busyAction !== null}
+                                    onClick={() => void handleOpenChapter(b.chapter_id, b.paragraph_id)}
+                                  >
+                                    Mở đoạn gốc
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
 
                 <div className="char-facts-section">
                   <h3>Điều nhân vật đã biết ({activeCharacter.knowledge.length})</h3>
@@ -2225,9 +2572,19 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 </div>
 
                 <div className="char-facts-section">
-                  <h3>Dữ kiện đã kiểm chứng ({activeCharacter.facts.length})</h3>
+                  <div className="reader-header">
+                    <h3>Dữ kiện cốt lõi &amp; mốc ({activeCharacter.facts.length})</h3>
+                    <button
+                      type="button"
+                      className={includeDetailFacts ? 'primary-button compact-button' : 'secondary-button compact-button'}
+                      disabled={busyAction !== null}
+                      onClick={() => void handleToggleIncludeDetailFacts(!includeDetailFacts)}
+                    >
+                      {includeDetailFacts ? 'Ẩn chi tiết chương' : 'Hiện thêm chi tiết chương'}
+                    </button>
+                  </div>
                   {activeCharacter.facts.length === 0 ? (
-                    <p className="panel-desc">Chưa có dữ kiện đã kiểm chứng nào cho nhân vật này.</p>
+                    <p className="panel-desc">Chưa có dữ kiện cốt lõi/mốc nào cho nhân vật này.</p>
                   ) : (
                     <ul className="chapter-list">
                       {activeCharacter.facts.map((fact) => (
@@ -2238,23 +2595,50 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               {fact.object ? ` — ${fact.object}` : ''}
                             </strong>
                             <span className="chapter-sub">
-                              Chương {fact.chapter_number}
+                              <span className="badge-tag">
+                                {FACT_TIER_LABELS[fact.fact_tier ?? 'core'] ?? 'Cốt lõi'}
+                              </span>
+                              {fact.is_tier_pinned && (
+                                <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                                  Đã ghim
+                                </span>
+                              )}{' '}
+                              · Chương {fact.chapter_number}
                               {fact.paragraph_position !== null
                                 ? `, đoạn ${fact.paragraph_position}`
                                 : ''}
                             </span>
                             <span className="clue-quote">“{fact.quote_text}”</span>
                           </div>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenChapter(fact.chapter_id, fact.paragraph_id)
-                            }
-                          >
-                            Xem câu gốc
-                          </button>
+                          <div className="button-group">
+                            <select
+                              className="story-select"
+                              aria-label={`Chọn mức dữ kiện ${fact.subject}`}
+                              value={fact.fact_tier ?? 'core'}
+                              disabled={busyAction !== null}
+                              onChange={(e) =>
+                                void handlePinFactTier(
+                                  fact.id,
+                                  e.target.value as 'core' | 'milestone' | 'detail',
+                                  true,
+                                )
+                              }
+                            >
+                              <option value="core">Cốt lõi</option>
+                              <option value="milestone">Mốc</option>
+                              <option value="detail">Chi tiết chương</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={busyAction !== null}
+                              onClick={() =>
+                                handleOpenChapter(fact.chapter_id, fact.paragraph_id)
+                              }
+                            >
+                              Xem câu gốc
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ul>
