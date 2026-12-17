@@ -8,6 +8,7 @@ import {
   type StorySnapshotDiffResponse,
   type StorySnapshotItem,
 } from '../api/stories'
+import { AppConfirmDialog } from './AppConfirmDialog'
 
 interface ExportAndVersionsPanelProps {
   storyId: string
@@ -21,6 +22,7 @@ export function ExportAndVersionsPanel({ storyId, onRolledBack }: ExportAndVersi
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [pendingRollback, setPendingRollback] = useState<StorySnapshotItem | null>(null)
 
   const reload = useCallback(async () => {
     if (!storyId) return
@@ -62,9 +64,7 @@ export function ExportAndVersionsPanel({ storyId, onRolledBack }: ExportAndVersi
   }
 
   async function handleRollback(snap: StorySnapshotItem) {
-    if (!window.confirm(`Quay lui toàn bộ truyện về phiên bản "${snap.label}"? Hệ thống sẽ tự chụp bản hiện tại trước.`)) {
-      return
-    }
+    setPendingRollback(null)
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -148,7 +148,7 @@ export function ExportAndVersionsPanel({ storyId, onRolledBack }: ExportAndVersi
                 <button type="button" className="secondary-btn" disabled={busy} onClick={() => void handleViewDiff(snap.id)}>
                   Xem khác biệt
                 </button>
-                <button type="button" className="secondary-btn" disabled={busy} onClick={() => void handleRollback(snap)}>
+                <button type="button" className="secondary-btn" disabled={busy} onClick={() => setPendingRollback(snap)}>
                   Quay lui
                 </button>
               </div>
@@ -156,6 +156,23 @@ export function ExportAndVersionsPanel({ storyId, onRolledBack }: ExportAndVersi
           ))}
         </ul>
       )}
+      <AppConfirmDialog
+        open={pendingRollback !== null}
+        title="Xác nhận quay lui phiên bản"
+        message={
+          pendingRollback
+            ? `Quay lui toàn bộ truyện về phiên bản "${pendingRollback.label}"? Hệ thống sẽ tự chụp bản hiện tại trước.`
+            : ''
+        }
+        confirmLabel="Xác nhận quay lui"
+        busy={busy}
+        busyLabel="Đang quay lui..."
+        danger
+        onCancel={() => setPendingRollback(null)}
+        onConfirm={() => {
+          if (pendingRollback) void handleRollback(pendingRollback)
+        }}
+      />
     </section>
   )
 }

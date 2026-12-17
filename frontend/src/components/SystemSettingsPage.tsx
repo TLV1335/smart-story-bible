@@ -9,6 +9,7 @@ import {
   type StorySummary,
   type SystemSettingsResponse,
 } from '../api/stories'
+import { AppConfirmDialog } from './AppConfirmDialog'
 import { FileDropzone, inspectBackupFile, type DropzoneFileEntry } from './FileDropzone'
 
 interface SystemSettingsPageProps {
@@ -65,6 +66,7 @@ export function SystemSettingsPage({
   const [serverPort, setServerPort] = useState(8000)
   const [tunnelUrl, setTunnelUrl] = useState('')
   const [autostartEnabled, setAutostartEnabled] = useState(false)
+  const [pendingSettingsConfirm, setPendingSettingsConfirm] = useState<'save-port' | 'autostart' | null>(null)
 
   // Khôi phục thử từ tệp sao lưu cục bộ
   const [backupEntries, setBackupEntries] = useState<DropzoneFileEntry[]>([])
@@ -130,15 +132,17 @@ export function SystemSettingsPage({
       .finally(() => setLoading(false))
   }, [])
 
-  async function handleSaveBackendSettings(e: FormEvent) {
+  function handleSaveBackendSettings(e: FormEvent) {
     e.preventDefault()
-    if (
-      settings &&
-      serverPort !== settings.server_port &&
-      !window.confirm(`Đổi cổng máy chủ sang ${serverPort} cần khởi động lại máy chủ để có hiệu lực. Xác nhận lưu?`)
-    ) {
+    if (settings && serverPort !== settings.server_port) {
+      setPendingSettingsConfirm('save-port')
       return
     }
+    void performSaveBackendSettings()
+  }
+
+  async function performSaveBackendSettings() {
+    setPendingSettingsConfirm(null)
     setBusy('save')
     setError(null)
     setNotice(null)
@@ -160,11 +164,13 @@ export function SystemSettingsPage({
     }
   }
 
-  async function handleToggleAutostart() {
+  function handleToggleAutostart() {
+    setPendingSettingsConfirm('autostart')
+  }
+
+  async function performToggleAutostart() {
     const next = !autostartEnabled
-    if (!window.confirm(next ? 'Bật tự khởi động máy chủ & đường hầm cùng máy?' : 'Tắt tự khởi động cùng máy?')) {
-      return
-    }
+    setPendingSettingsConfirm(null)
     setBusy('autostart')
     setError(null)
     setNotice(null)
@@ -431,7 +437,7 @@ export function SystemSettingsPage({
               type="button"
               className={autostartEnabled ? 'primary-button' : 'secondary-btn'}
               disabled={busy !== null}
-              onClick={() => void handleToggleAutostart()}
+              onClick={handleToggleAutostart}
             >
               {autostartEnabled ? 'Đang bật — Bấm để tắt' : 'Đang tắt — Bấm để bật'}
             </button>
@@ -712,6 +718,28 @@ export function SystemSettingsPage({
           </div>
         </div>
       )}
+      <AppConfirmDialog
+        open={pendingSettingsConfirm !== null}
+        title={pendingSettingsConfirm === 'autostart' ? 'Xác nhận tự khởi động' : 'Xác nhận đổi cổng máy chủ'}
+        message={
+          pendingSettingsConfirm === 'autostart'
+            ? autostartEnabled
+              ? 'Tắt tự khởi động máy chủ và đường hầm cùng máy?'
+              : 'Bật tự khởi động máy chủ và đường hầm cùng máy?'
+            : `Đổi cổng máy chủ sang ${serverPort}? Cần khởi động lại máy chủ để thay đổi có hiệu lực.`
+        }
+        confirmLabel="Xác nhận"
+        busy={busy !== null}
+        busyLabel="Đang lưu..."
+        onCancel={() => setPendingSettingsConfirm(null)}
+        onConfirm={() => {
+          if (pendingSettingsConfirm === 'autostart') {
+            void performToggleAutostart()
+          } else {
+            void performSaveBackendSettings()
+          }
+        }}
+      />
     </div>
   )
 }

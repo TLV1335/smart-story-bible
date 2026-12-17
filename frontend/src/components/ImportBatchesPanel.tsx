@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { AppConfirmDialog } from './AppConfirmDialog'
 import { fetchImportBatches, rollbackImportBatch, type ImportBatchItem } from '../api/stories'
 
 interface ImportBatchesPanelProps {
@@ -12,6 +13,7 @@ export function ImportBatchesPanel({ storyId, onRolledBack }: ImportBatchesPanel
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [pendingRollback, setPendingRollback] = useState<ImportBatchItem | null>(null)
 
   const reload = useCallback(async () => {
     if (!storyId) return
@@ -32,13 +34,7 @@ export function ImportBatchesPanel({ storyId, onRolledBack }: ImportBatchesPanel
   }, [reload])
 
   async function handleRollback(batch: ImportBatchItem) {
-    if (
-      !window.confirm(
-        `Quay lui cả lô ${batch.batch_kind === 'chapters' ? 'chương' : 'dữ kiện'} (${batch.source_chapter_range})?`,
-      )
-    ) {
-      return
-    }
+    setPendingRollback(null)
     setBusyId(batch.id)
     setError(null)
     setNotice(null)
@@ -97,7 +93,7 @@ export function ImportBatchesPanel({ storyId, onRolledBack }: ImportBatchesPanel
                   type="button"
                   className="secondary-btn"
                   disabled={busyId !== null}
-                  onClick={() => void handleRollback(b)}
+                  onClick={() => setPendingRollback(b)}
                 >
                   {busyId === b.id ? 'Đang quay lui...' : 'Quay lui cả lô'}
                 </button>
@@ -106,6 +102,23 @@ export function ImportBatchesPanel({ storyId, onRolledBack }: ImportBatchesPanel
           ))}
         </ul>
       )}
+      <AppConfirmDialog
+        open={pendingRollback !== null}
+        title="Xác nhận quay lui lô nhập"
+        message={
+          pendingRollback
+            ? `Quay lui cả lô ${pendingRollback.batch_kind === 'chapters' ? 'chương' : 'dữ kiện'} (${pendingRollback.source_chapter_range}, ${pendingRollback.item_count} mục)?`
+            : ''
+        }
+        confirmLabel="Xác nhận quay lui"
+        busy={busyId !== null}
+        busyLabel="Đang quay lui..."
+        danger
+        onCancel={() => setPendingRollback(null)}
+        onConfirm={() => {
+          if (pendingRollback) void handleRollback(pendingRollback)
+        }}
+      />
     </section>
   )
 }

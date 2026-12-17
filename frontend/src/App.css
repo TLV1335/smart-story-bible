@@ -3151,3 +3151,108 @@ dialog.confirm-delete-dialog::backdrop {
   color: #fecaca;
 }
 
+/* Hộp xác nhận trong app, thay hộp thoại gốc của trình duyệt */
+dialog.app-confirm-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  width: min(520px, 92vw);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
+  animation: app-confirm-in 0.16s ease-out;
+}
+
+dialog.app-confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.app-confirm-dialog::backdrop {
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+@keyframes app-confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.app-confirm-panel {
+  padding: 1.35rem 1.4rem;
+}
+
+.app-confirm-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.18rem;
+}
+
+.app-confirm-message {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.app-confirm-details {
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  max-height: 180px;
+  overflow: auto;
+}
+
+.app-confirm-file-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.app-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 1.15rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.app-confirm-dialog {
+    animation: none;
+  }
+}
+
+/* Kéo Timeline bằng transform trên lớp riêng, không vẽ lại bố cục mỗi khung hình */
+.map-stage-3d-viewport {
+  contain: layout paint style;
+}
+
+.map-location-zone {
+  transform: translate3d(-50%, -50%, 0);
+  transition: none;
+}
+
+.map-location-zone.dragging-loc {
+  will-change: transform;
+  transition: none !important;
+  cursor: grabbing;
+  user-select: none;
+}
+
+.map-canvas.interacting .char-token,
+.map-canvas.interacting .map-location-zone {
+  transition: none !important;
+}
+
+.map-canvas.interacting .char-token {
+  box-shadow: none;
+}

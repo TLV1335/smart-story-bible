@@ -63,6 +63,7 @@ import {
   type StoryOverview,
   type StorySummary,
 } from './api/stories'
+import { AppConfirmDialog } from './components/AppConfirmDialog'
 import { AgentGatewayAndGoalsPanel } from './components/AgentGatewayAndGoalsPanel'
 import { ChapterSummarySidebar } from './components/ChapterSummarySidebar'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
@@ -167,6 +168,7 @@ export function App() {
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [replaceExistingFacts, setReplaceExistingFacts] = useState(false)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
+  const [pendingImportConfirm, setPendingImportConfirm] = useState<'chapters' | 'facts' | null>(null)
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
   const [contradictions, setContradictions] = useState<ContradictionAlertItem[]>([])
@@ -494,12 +496,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
-  async function handleImport() {
+  function handleImport() {
+    if (!selectedStoryId || selectedFiles.length === 0 || busyAction !== null) return
+    setPendingImportConfirm('chapters')
+  }
+
+  async function performChapterImport() {
     if (!selectedStoryId || selectedFiles.length === 0) return
-    const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
-    if (!window.confirm(`Xác nhận nhập ${selectedFiles.length} tệp chương vào truyện "${storyTitle}"?`)) {
-      return
-    }
+    setPendingImportConfirm(null)
     setBusyAction('import')
     setErrorMessage(null)
     try {
@@ -915,19 +919,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
-  async function handleImportFacts() {
+  function handleImportFacts() {
+    if (!selectedStoryId || factEntries.length === 0 || busyAction !== null) return
+    setPendingImportConfirm('facts')
+  }
+
+  async function performFactsImport() {
     if (!selectedStoryId || factEntries.length === 0) return
-    const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
-    const namesLabel =
-      factEntries.length === 1
-        ? `"${factEntries[0].name}"`
-        : `${factEntries.length} tệp (${factEntries.map((f) => f.name).join(', ')})`
-    const confirmMsg = replaceExistingFacts
-      ? `Xác nhận thay thế toàn bộ dữ kiện cũ của truyện "${storyTitle}" bằng ${namesLabel}?`
-      : `Xác nhận nạp dữ kiện từ ${namesLabel} vào truyện "${storyTitle}"?`
-    if (!window.confirm(confirmMsg)) {
-      return
-    }
+    setPendingImportConfirm(null)
     setBusyAction('import-facts')
     setErrorMessage(null)
     try {
@@ -3116,6 +3115,37 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
           />
         )}
       </main>
+
+      <AppConfirmDialog
+        open={pendingImportConfirm !== null}
+        title={pendingImportConfirm === 'facts' ? 'Xác nhận nạp dữ kiện' : 'Xác nhận nhập chương'}
+        message={
+          pendingImportConfirm === 'facts'
+            ? replaceExistingFacts
+              ? `Thay thế toàn bộ dữ kiện cũ của truyện "${stories.find((story) => story.id === selectedStoryId)?.title ?? selectedStoryId}" bằng dữ kiện trong ${factEntries.length} tệp đã chọn? Chương truyện vẫn được giữ nguyên.`
+              : `Nạp dữ kiện từ ${factEntries.length} tệp đã chọn vào truyện "${stories.find((story) => story.id === selectedStoryId)?.title ?? selectedStoryId}"?`
+            : `Nhập ${selectedFiles.length} tệp chương vào truyện "${stories.find((story) => story.id === selectedStoryId)?.title ?? selectedStoryId}"?`
+        }
+        details={
+          <ul className="app-confirm-file-list">
+            {(pendingImportConfirm === 'facts' ? factEntries : chapterEntries).map((entry) => (
+              <li key={entry.id}>{entry.name}</li>
+            ))}
+          </ul>
+        }
+        confirmLabel={pendingImportConfirm === 'facts' ? 'Xác nhận nạp dữ kiện' : 'Xác nhận nhập chương'}
+        busy={busyAction === 'import' || busyAction === 'import-facts'}
+        busyLabel="Đang nạp..."
+        danger={pendingImportConfirm === 'facts' && replaceExistingFacts}
+        onCancel={() => setPendingImportConfirm(null)}
+        onConfirm={() => {
+          if (pendingImportConfirm === 'facts') {
+            void performFactsImport()
+          } else {
+            void performChapterImport()
+          }
+        }}
+      />
 
       <DeleteStoryConfirmDialog
         story={storyPendingDelete}
