@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .repositories import _build_name_regex, is_compound_character_name
+from .repositories import _build_name_regex, _sync_explicit_clues_from_facts, is_compound_character_name
 from .schemas import (
     ArcMovementItem,
     ArcSummary,
@@ -28,7 +28,7 @@ from .schemas import (
     TimelineCharacterPlacementRequest,
     TimelineResponse,
 )
-from .text_processing import normalize_for_match
+from .text_processing import normalize_chapter_title, normalize_for_match
 
 ALLOWED_LEVELS = {"realm", "country", "region", "place"}
 ALLOWED_LIFE_STATUSES = {"alive", "dead", "missing"}
@@ -70,6 +70,75 @@ MENTION_ONLY_LOCATION_HINTS: tuple[str, ...] = (
     "nghĩ về",
     "kể về",
 )
+
+
+_TIME_LOCATION_RE = re.compile(
+    r"^(?:ngày|tháng|năm|tuần|giờ|phút|buổi|sáng|trưa|chiều|tối|đêm)(?:\s+\d+)?"
+    r"(?:\s+(?:sau|trước|hôm\s+sau|hôm\s+trước))?$"
+    r"|^\d+\s*(?:ngày|tháng|năm|tuần|giờ|phút)(?:\s+(?:sau|trước))?$",
+    re.IGNORECASE,
+)
+_PLACE_NOUN_PREFIXES: tuple[str, ...] = (
+    "quán", "tiệm", "nhà", "căn", "phòng", "văn", "công", "bệnh", "trường",
+    "chợ", "phố", "đường", "thành", "làng", "đảo", "núi", "sông", "hồ",
+    "biển", "rừng", "cung", "điện", "chùa", "tháp", "khu", "tòa", "biệt",
+    "khách", "thư", "sân", "ga", "cảng", "xưởng", "trang", "dinh", "lầu",
+    "động", "hang", "vực", "đỉnh", "thung", "bãi", "cầu", "cổng", "chung",
+    "trụ", "học", "sở", "trại", "vườn", "đồng", "suối", "thác", "bến",
+)
+
+
+def is_valid_auto_location_name(name: str) -> bool:
+    """Địa điểm tự nhận diện phải là tên nơi chốn ngắn, không phải mốc ngày/câu dữ kiện."""
+    clean = " ".join((name or "").strip().split())
+    lower = clean.lower()
+    if not (2 <= len(clean) <= 60) or _TIME_LOCATION_RE.match(lower):
+        return False
+    if any(mark in clean for mark in (",", ";", ":", "!", "?")):
+        return False
+    words = lower.split()
+    if len(words) > 6:
+        return False
+    sentence_markers = {"muốn", "mệt", "ý", "định", "cảm", "thấy", "vì", "nên", "nhưng", "đang", "sẽ"}
+    if len(words) >= 5 and sentence_markers.intersection(words):
+        return False
+    return True
+
+
+def _looks_like_place_name(name: str) -> bool:
+    if not is_valid_auto_location_name(name):
+        return False
+    clean = " ".join(name.strip().split())
+    lower_words = clean.lower().split()
+    if lower_words and lower_words[0] in _PLACE_NOUN_PREFIXES:
+        return True
+    # Tên riêng ngắn viết hoa từng từ, vd "Vân Sơn", "Thanh Phong".
+    return len(lower_words) <= 4 and all(word[:1].isupper() for word in clean.split() if word)
+
+
+def _cleanup_invalid_auto_locations(conn: sqlite3.Connection, story_id: str) -> None:
+    rows = conn.execute(
+        "SELECT id, name FROM locations WHERE story_id = ? AND COALESCE(is_manual, 0) = 0",
+        (story_id,),
+    ).fetchall()
+    invalid_ids = [
+        str(row["id"]) for row in rows if not is_valid_auto_location_name(str(row["name"] or ""))
+    ]
+    if not invalid_ids:
+        return
+    with conn:
+        for location_id in invalid_ids:
+            conn.execute(
+                "DELETE FROM character_locations WHERE story_id = ? AND location_id = ?",
+                (story_id, location_id),
+            )
+            conn.execute(
+                "UPDATE locations SET parent_id = NULL WHERE story_id = ? AND parent_id = ?",
+                (story_id, location_id),
+            )
+            conn.execute(
+                "DELETE FROM locations WHERE story_id = ? AND id = ?", (story_id, location_id)
+            )
 
 
 MAX_TIMELINE_UNDO_STEPS = 30
@@ -156,7 +225,9 @@ def _get_or_create_scene_location(
     loc_by_key: dict[str, str],
     deleted_loc_keys: set[str],
 ) -> str | None:
-    clean = loc_name.strip()
+    clean = " ".join(loc_name.strip().split())
+    if not is_valid_auto_location_name(clean):
+        return None
     key = clean.lower()
     if key in loc_by_key:
         return loc_by_key[key]
@@ -179,6 +250,7 @@ def _get_or_create_scene_location(
 
 def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) -> None:
     """Tự nhận diện địa điểm cảnh (vd: quán massage, căn hộ) từ dữ kiện & đoạn văn chương có bằng chứng."""
+    _cleanup_invalid_auto_locations(conn, story_id)
     char_rows = conn.execute(
         "SELECT id, primary_name FROM entities WHERE story_id = ? AND kind = 'character'",
         (story_id,),
@@ -250,6 +322,7 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
         fact_rows = conn.execute(
             """
             SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter,
+                   COALESCE(f.location_name, '') AS location_name,
                    f.evidence_id, e.quote_text
             FROM facts f
             JOIN evidences e ON e.id = f.evidence_id
@@ -270,12 +343,18 @@ def _sync_scene_locations_from_story(conn: sqlite3.Connection, story_id: str) ->
             obj_raw = str(fr["object_name"]).strip()
             obj_l = obj_raw.lower()
             matched_place: str | None = None
-            for phrase, label in SCENE_LOCATION_PHRASES:
-                if phrase in obj_l:
-                    matched_place = label
-                    break
-            if matched_place is None and any(pred_l.startswith(p) or pred_l == p.strip() for p in LOCATION_PREDICATE_PREFIXES):
-                if 2 <= len(obj_raw) <= 60 and obj_l not in char_by_name_lower:
+            explicit_location = str(fr["location_name"] or "").strip()
+            if explicit_location and _looks_like_place_name(explicit_location):
+                matched_place = explicit_location[0].upper() + explicit_location[1:]
+            if matched_place is None:
+                for phrase, label in SCENE_LOCATION_PHRASES:
+                    if phrase in obj_l:
+                        matched_place = label
+                        break
+            if matched_place is None and any(
+                pred_l.startswith(p) or pred_l == p.strip() for p in LOCATION_PREDICATE_PREFIXES
+            ):
+                if obj_l not in char_by_name_lower and _looks_like_place_name(obj_raw):
                     matched_place = obj_raw[0].upper() + obj_raw[1:]
             if matched_place:
                 loc_id = _get_or_create_scene_location(
@@ -416,6 +495,7 @@ def create_arc(conn: sqlite3.Connection, story_id: str, req: StoryArcCreateReque
 
 def list_locations(conn: sqlite3.Connection, story_id: str) -> list[LocationItem]:
     _require_story(conn, story_id)
+    _cleanup_invalid_auto_locations(conn, story_id)
     rows = conn.execute(
         "SELECT id, story_id, name, level, parent_id, map_x, map_y, color, is_manual "
         "FROM locations WHERE story_id = ? ORDER BY level ASC, name ASC",
@@ -1290,6 +1370,7 @@ def get_chapter_tree(
 ) -> ChapterTreeResponse:
     """Trả về cây chương theo hồi/phần truyện (chương chưa xếp hồi vào nhóm riêng)."""
     _require_story(conn, story_id)
+    _sync_explicit_clues_from_facts(conn, story_id)
     arcs = list_arcs(conn, story_id)
 
     clue_rows = conn.execute(
@@ -1318,7 +1399,7 @@ def get_chapter_tree(
         cdata: dict[str, Any] = dict(row)
         cid = str(cdata["id"])
         num = int(cdata["number"])
-        title = str(cdata["title"])
+        title = normalize_chapter_title(num, str(cdata["title"]))
         if search_lower and search_lower not in title.lower() and search_lower not in str(num):
             continue
         all_items.append(

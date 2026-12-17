@@ -13,6 +13,32 @@ import docx
 CHAPTER_HEADER_RE = re.compile(
     r"^\s*(?:#{1,6}\s*)?(?:Chương|CHƯƠNG|Hồi|HỒI)\s+(\d+)(?:\s*[:.\-–—]\s*(.*))?$"
 )
+_CHAPTER_PREFIX_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:Chương|CHƯƠNG|Hồi|HỒI)\s+(\d+)\s*(?:[:.\-–—]\s*)?(.*)$"
+)
+
+
+def chapter_subtitle(number: int, title: str) -> str:
+    """Bỏ mọi tiền tố Chương/Hồi cùng số bị lặp, chỉ giữ phần tên riêng."""
+    subtitle = _strip_markdown_emphasis(title or "")
+    while True:
+        match = _CHAPTER_PREFIX_RE.match(subtitle)
+        if match is None or int(match.group(1)) != int(number):
+            return subtitle
+        rest = _strip_markdown_emphasis(match.group(2) or "")
+        if rest == subtitle:
+            return ""
+        subtitle = rest
+
+
+def normalize_chapter_title(number: int, title: str) -> str:
+    """Chuẩn hóa tiêu đề lưu kho thành đúng một tiền tố Chương N."""
+    subtitle = chapter_subtitle(number, title)
+    return f"Chương {int(number)}: {subtitle}" if subtitle else f"Chương {int(number)}"
+
+
+def format_chapter_title(number: int, title: str) -> str:
+    return normalize_chapter_title(number, title)
 
 
 def _strip_markdown_emphasis(text: str) -> str:
@@ -117,7 +143,12 @@ def parse_chapters_from_texts(file_texts: list[tuple[str, str]]) -> list[ParsedC
             if current_num is None and not any(line.strip() for line in current_lines):
                 return
             num = current_num if current_num is not None else fallback_number
-            title = current_title or f"Chương {num}"
+            raw_title = current_title or f"Chương {num}"
+            title = (
+                normalize_chapter_title(num, raw_title)
+                if current_num is not None or _CHAPTER_PREFIX_RE.match(raw_title)
+                else raw_title
+            )
             body = "\n".join(current_lines).strip()
             paras = split_paragraphs(body)
             raw_chapter = f"{title}\n\n{body}".strip() if body else title
@@ -139,9 +170,7 @@ def parse_chapters_from_texts(file_texts: list[tuple[str, str]]) -> list[ParsedC
                 flush_current()
                 current_num = int(match.group(1))
                 subtitle = _strip_markdown_emphasis(match.group(2) or "")
-                current_title = (
-                    f"Chương {current_num}: {subtitle}" if subtitle else f"Chương {current_num}"
-                )
+                current_title = normalize_chapter_title(current_num, subtitle)
                 current_lines = []
             else:
                 current_lines.append(line)

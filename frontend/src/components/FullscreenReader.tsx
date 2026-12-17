@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import type { ChapterDetailResponse, CharacterSummary } from '../api/stories'
+import { formatChapterTitle, type ChapterDetailResponse, type CharacterSummary } from '../api/stories'
 import { LinkedParagraphText } from './LinkedParagraphText'
 
 interface FullscreenReaderProps {
@@ -215,12 +215,12 @@ export function FullscreenReader({
   }
 
   return (
-    <div className="fs-reader-overlay" role="dialog" aria-modal="true" aria-label={`Đọc ${chapter.title}`}>
+    <div className="fs-reader-overlay" role="dialog" aria-modal="true" aria-label={`Đọc ${formatChapterTitle(chapter.number, chapter.title)}`}>
       <header className="fs-reader-toolbar">
         <div className="fs-reader-title">
           <span className="fs-story-name">{storyTitle}</span>
           <strong>
-            Chương {chapter.number}: {chapter.title}
+            {formatChapterTitle(chapter.number, chapter.title)}
           </strong>
         </div>
 
@@ -285,7 +285,7 @@ export function FullscreenReader({
           onMouseUp={inspectSelection}
           onKeyUp={inspectSelection}
         >
-          <h1 className="fs-chapter-heading">{chapter.title}</h1>
+          <h1 className="fs-chapter-heading">{formatChapterTitle(chapter.number, chapter.title)}</h1>
           {chapter.paragraphs.length === 0 ? (
             <p className="muted-text">Chương này chưa có đoạn văn nào.</p>
           ) : (

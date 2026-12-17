@@ -104,9 +104,13 @@ const CONTRADICTION_RULE_LABELS: Record<string, string> = {
 }
 
 const FACT_TIER_LABELS: Record<string, string> = {
-  core: 'Cốt lõi',
-  milestone: 'Mốc',
-  detail: 'Chi tiết chương',
+  core: 'Quan trọng · Cốt lõi',
+  milestone: 'Quan trọng · Mốc',
+  detail: 'Thường · Chi tiết chương',
+}
+const WATCH_STATUS_LABELS: Record<string, string> = {
+  watching: 'Đáng chú ý · chờ dấu hiệu sau',
+  promoted: 'Đã nối dấu hiệu sau',
 }
 const FRONT_CLUE_LIMIT = 20
 
@@ -821,6 +825,21 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 Đã ghim
               </span>
             )}
+            {fact.is_clue && (
+              <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                Manh mối
+              </span>
+            )}
+            {fact.watch_status && WATCH_STATUS_LABELS[fact.watch_status] && (
+              <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                {WATCH_STATUS_LABELS[fact.watch_status]}
+              </span>
+            )}
+            {(fact.linked_fact_ids?.length ?? 0) > 0 && (
+              <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
+                Đã nối {fact.linked_fact_ids?.length} dữ kiện
+              </span>
+            )}
             {includeChapterLabel ? ` · Chương ${fact.chapter_number}` : ''}
             {fact.paragraph_position !== null ? `, đoạn ${fact.paragraph_position}` : ''}
           </span>
@@ -1525,7 +1544,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 <strong className="stat-value">
                   {overview ? overview.pending_clue_count : '—'}
                 </strong>
-                <span className="stat-hint">Manh mối đã gieo chưa trả</span>
+                <span className="stat-hint">Gồm đang treo, quá hạn và tạm gác lại</span>
               </article>
             </div>
             )}
@@ -2040,7 +2059,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       {clue.status === 'pending' && clue.resolution_suggestion && (
                         <div className="clue-suggestion-box">
                           <strong>
-                            Đề xuất đã trả ở Chương {clue.resolution_suggestion.chapter_number}:
+                            Đề xuất chưa xác nhận — có thể đã trả ở Chương {clue.resolution_suggestion.chapter_number}:
                           </strong>{' '}
                           <span>{clue.resolution_suggestion.reason}</span>
                           <div className="clue-quote" style={{ marginTop: '0.2rem' }}>

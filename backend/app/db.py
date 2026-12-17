@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -85,6 +86,8 @@ CREATE TABLE IF NOT EXISTS clues (
     due_chapter INTEGER,
     postpone_reason TEXT NOT NULL DEFAULT '',
     thread_id TEXT NOT NULL DEFAULT '',
+    source_fact_id TEXT,
+    is_explicit INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -113,6 +116,12 @@ CREATE TABLE IF NOT EXISTS facts (
     certainty TEXT NOT NULL DEFAULT 'confirmed',
     review_status TEXT NOT NULL DEFAULT 'approved',
     fact_tier TEXT NOT NULL DEFAULT 'core',
+    importance_level TEXT NOT NULL DEFAULT 'important',
+    is_clue INTEGER NOT NULL DEFAULT 0,
+    clue_content TEXT NOT NULL DEFAULT '',
+    clue_thread_id TEXT NOT NULL DEFAULT '',
+    watch_status TEXT NOT NULL DEFAULT 'none',
+    location_name TEXT NOT NULL DEFAULT '',
     is_tier_pinned INTEGER NOT NULL DEFAULT 0,
     evidence_type TEXT NOT NULL DEFAULT 'narrator',
     review_note TEXT NOT NULL DEFAULT '',
@@ -125,6 +134,19 @@ CREATE TABLE IF NOT EXISTS facts (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
     FOREIGN KEY (evidence_id) REFERENCES evidences(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS fact_links (
+    id TEXT PRIMARY KEY,
+    story_id TEXT NOT NULL,
+    fact_id TEXT NOT NULL,
+    linked_fact_id TEXT NOT NULL,
+    link_reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(story_id, fact_id, linked_fact_id),
+    FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+    FOREIGN KEY (fact_id) REFERENCES facts(id) ON DELETE CASCADE,
+    FOREIGN KEY (linked_fact_id) REFERENCES facts(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS character_knowledge (
@@ -589,6 +611,8 @@ def _ensure_clue_columns(conn: sqlite3.Connection) -> None:
         ("postpone_reason", "ALTER TABLE clues ADD COLUMN postpone_reason TEXT NOT NULL DEFAULT ''"),
         ("thread_id", "ALTER TABLE clues ADD COLUMN thread_id TEXT NOT NULL DEFAULT ''"),
         ("created_at", "ALTER TABLE clues ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"),
+        ("source_fact_id", "ALTER TABLE clues ADD COLUMN source_fact_id TEXT"),
+        ("is_explicit", "ALTER TABLE clues ADD COLUMN is_explicit INTEGER NOT NULL DEFAULT 1"),
     )
     for col, sql in migrations:
         if col not in existing:
@@ -610,6 +634,12 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
         ("character_knowledge_note", "ALTER TABLE facts ADD COLUMN character_knowledge_note TEXT NOT NULL DEFAULT ''"),
         ("reader_seen_note", "ALTER TABLE facts ADD COLUMN reader_seen_note TEXT NOT NULL DEFAULT ''"),
         ("reader_seen_chapter", "ALTER TABLE facts ADD COLUMN reader_seen_chapter INTEGER"),
+        ("importance_level", "ALTER TABLE facts ADD COLUMN importance_level TEXT NOT NULL DEFAULT 'important'"),
+        ("is_clue", "ALTER TABLE facts ADD COLUMN is_clue INTEGER NOT NULL DEFAULT 0"),
+        ("clue_content", "ALTER TABLE facts ADD COLUMN clue_content TEXT NOT NULL DEFAULT ''"),
+        ("clue_thread_id", "ALTER TABLE facts ADD COLUMN clue_thread_id TEXT NOT NULL DEFAULT ''"),
+        ("watch_status", "ALTER TABLE facts ADD COLUMN watch_status TEXT NOT NULL DEFAULT 'none'"),
+        ("location_name", "ALTER TABLE facts ADD COLUMN location_name TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:
         if col not in existing:
@@ -683,6 +713,111 @@ def _ensure_timeline_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE character_locations ADD COLUMN is_manual INTEGER NOT NULL DEFAULT 0")
 
 
+_CHAPTER_TITLE_PREFIX_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:Chương|CHƯƠNG|Hồi|HỒI)\s+(\d+)\s*(?:[:.\-–—]\s*)?(.*)$"
+)
+_TIME_LOCATION_RE = re.compile(
+    r"^(?:ngày|tháng|năm|tuần|giờ|phút|buổi|sáng|trưa|chiều|tối|đêm)(?:\s+\d+)?(?:\s+(?:sau|trước|hôm\s+sau|hôm\s+trước))?$"
+    r"|^\d+\s*(?:ngày|tháng|năm|tuần|giờ|phút)(?:\s+(?:sau|trước))?$",
+    re.IGNORECASE,
+)
+
+
+def _is_invalid_auto_location_name(name: str) -> bool:
+    clean = " ".join((name or "").strip().split())
+    lower = clean.lower()
+    if not clean or _TIME_LOCATION_RE.match(lower):
+        return True
+    if any(mark in clean for mark in (",", ";", "!", "?")):
+        return True
+    words = lower.split()
+    if len(clean) > 60 or len(words) > 6:
+        return True
+    sentence_markers = {"muốn", "mệt", "ý", "định", "cảm", "thấy", "vì", "nên", "nhưng", "đang", "sẽ"}
+    return len(words) >= 5 and bool(sentence_markers.intersection(words))
+
+
+def _migrate_issue_153(conn: sqlite3.Connection) -> None:
+    """Dọn dữ liệu đã nạp: tiêu đề lặp, manh mối tự sinh, địa điểm tự sinh sai.
+
+    Chỉ xóa manh mối mang dấu vết bộ tự đồng bộ cũ (không câu gốc, không tuyến,
+    không hạn/gác lại) và trùng nội dung + đoạn bằng chứng của một dữ kiện.
+    Manh mối tác giả/Muse tạo thủ công luôn có câu gốc nên được giữ nguyên.
+    Địa điểm tác giả tự tạo/chỉnh (is_manual=1) cũng được giữ nguyên.
+    """
+    with conn:
+        for row in conn.execute("SELECT id, number, title FROM chapters").fetchall():
+            number = int(row["number"])
+            title = str(row["title"] or "").strip()
+            subtitle = title
+            while True:
+                match = _CHAPTER_TITLE_PREFIX_RE.match(subtitle)
+                if match is None or int(match.group(1)) != number:
+                    break
+                subtitle = (match.group(2) or "").strip()
+            # Chỉ chuẩn hóa khi tiêu đề vốn đã có tiền tố chương cùng số;
+            # tiêu đề riêng không tiền tố (vd tên file) giữ nguyên.
+            if _CHAPTER_TITLE_PREFIX_RE.match(title):
+                normalized = f"Chương {number}: {subtitle}" if subtitle else f"Chương {number}"
+                if normalized != title:
+                    conn.execute("UPDATE chapters SET title = ? WHERE id = ?", (normalized, row["id"]))
+
+        conn.execute(
+            """
+            UPDATE facts
+            SET importance_level = CASE
+                WHEN COALESCE(fact_tier, 'core') = 'detail' THEN 'normal'
+                ELSE 'important'
+            END
+            WHERE COALESCE(importance_level, '') IN ('', 'auto')
+               OR importance_level != CASE
+                    WHEN COALESCE(fact_tier, 'core') = 'detail' THEN 'normal'
+                    ELSE 'important'
+                  END
+            """
+        )
+        conn.execute(
+            "UPDATE facts SET watch_status = 'none' WHERE COALESCE(watch_status, '') IN ('', 'auto')"
+        )
+
+        conn.execute(
+            """
+            DELETE FROM clues
+            WHERE source_fact_id IS NULL
+              AND COALESCE(quote_text, '') = ''
+              AND COALESCE(thread_id, '') = ''
+              AND due_chapter IS NULL
+              AND COALESCE(postpone_reason, '') = ''
+              AND paragraph_id IS NOT NULL
+              AND EXISTS (
+                  SELECT 1
+                  FROM facts f
+                  JOIN evidences e ON e.id = f.evidence_id
+                  WHERE f.story_id = clues.story_id
+                    AND e.paragraph_id = clues.paragraph_id
+                    AND LOWER(TRIM(clues.content)) IN (
+                        LOWER(TRIM(COALESCE(f.world_truth, ''))),
+                        LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name))
+                    )
+              )
+            """
+        )
+
+        invalid_location_ids = [
+            str(row["id"])
+            for row in conn.execute(
+                "SELECT id, name FROM locations WHERE COALESCE(is_manual, 0) = 0"
+            ).fetchall()
+            if _is_invalid_auto_location_name(str(row["name"] or ""))
+        ]
+        for location_id in invalid_location_ids:
+            conn.execute("DELETE FROM character_locations WHERE location_id = ?", (location_id,))
+            conn.execute(
+                "UPDATE locations SET parent_id = NULL WHERE parent_id = ?", (location_id,)
+            )
+            conn.execute("DELETE FROM locations WHERE id = ?", (location_id,))
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -695,5 +830,6 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_vector_columns(conn)
         _ensure_gateway_and_network_columns(conn)
         _ensure_timeline_columns(conn)
+        _migrate_issue_153(conn)
     finally:
         conn.close()

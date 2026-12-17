@@ -1,98 +1,205 @@
-# Smart Story Bible
+# Sổ Truyện Thông Minh
 
-Sổ truyện thông minh cho tiểu thuyết dài kỳ tiếng Việt: nhập truyện đã viết,
-tách chương, rút dữ kiện kèm bằng chứng, theo dõi nhân vật, tri thức của
-nhân vật và manh mối chưa được trả.
+Sổ Truyện Thông Minh giúp tác giả nhớ lại truyện dài của mình mà không phải
+đọc lại hàng trăm chương mỗi lần viết tiếp.
 
-## Đọc trước khi làm
+Ứng dụng lưu chương truyện, nhân vật, quan hệ, địa điểm, dữ kiện quan trọng
+và manh mối chưa được trả. Mỗi dữ kiện đều gắn với chương, đoạn và câu gốc,
+để tác giả bấm vào là kiểm chứng được ngay, thay vì phải tin một bản tóm tắt
+không rõ lấy từ đâu.
 
-1. `SRS.md` — ý tưởng, kiến trúc và yêu cầu dự án.
-2. `AGENTS.md` — luật quản lý việc, kiểm tra và tiết kiệm token.
-3. `ISSUES.md` — danh sách thẻ việc theo giai đoạn.
-4. `KICKOFF.md` — lệnh giao việc đầu tiên cho agent viết code.
+Ứng dụng phù hợp nhất khi:
 
-## Chạy trên máy (Giai đoạn 1)
+- Truyện đã dài và có nhiều nhân vật, bí mật hoặc tuyến truyện đan nhau.
+- Tác giả cần biết một nhân vật đang ở đâu, biết điều gì, từ chương nào.
+- Tác giả muốn theo dõi chi tiết đã gieo nhưng chưa trả, tránh quên hoặc trả
+  trùng.
+- Tác giả muốn kho truyện nằm trên máy của mình, không đưa nguyên văn truyện
+  lên GitHub.
 
-1. **Máy chủ backend (FastAPI + SQLite):**
+## Kho truyện nằm ở đâu?
 
-   ```bash
-   cd backend && ../.venv/bin/uvicorn app.main:app --reload --port 8000
-   ```
+Kho truyện nằm trên máy nhà của tác giả, trong thư mục `private-data/`.
+Giao diện web chỉ là nơi mở và xem kho đó.
 
-2. **Giao diện web (React + Vite):**
+Điều này có nghĩa là:
 
-   ```bash
-   cd frontend && npm install && npm run dev
-   ```
+- Máy nhà đang bật và ứng dụng đang chạy thì mới đọc được kho truyện.
+- Tắt máy nhà thì giao diện vẫn có thể mở, nhưng không đọc được truyện.
+- Nguyên văn truyện, kho dữ liệu, bản sao lưu và mật khẩu không được đưa lên
+  GitHub.
+- GitHub chỉ chứa mã nguồn của ứng dụng và tài liệu hướng dẫn.
 
-Mở `http://localhost:5173` trên trình duyệt. Khi kho đang trống, bấm **"Nạp 2 truyện mẫu để xem thử"** để kiểm tra chuyển đổi truyện trên bộ chọn đầu trang.
+## Chạy ứng dụng trên máy
 
-## Kiểm tra harness và tiếp tục PR
+### Chuẩn bị lần đầu
 
-- Quy trình thiết lập và chấm điểm harness: [setup.md](setup.md).
-- Lệnh kiểm tra chung trên máy (tài liệu, luật, kỹ năng, `.gitignore`, mẫu PR):
+Cần có Python và Node.js trên máy. Tại thư mục gốc của dự án, chạy:
 
-  ```bash
-  python3 scripts/check_harness.py
-  ```
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+cd frontend && npm install && cd ..
+```
 
-- Mẫu bàn giao PR: [.github/pull_request_template.md](.github/pull_request_template.md).
-  Khi đổi phiên hoặc nhận bàn giao, cập nhật mục `## Bàn giao` với commit đã
-  kiểm tra, vòng sửa và liên kết kết quả đã loại dữ liệu riêng tư; sau đó gọi
-  kỹ năng `resume-pr` (ví dụ: *"Dùng resume-pr tiếp tục PR #19"*).
+### Mở ứng dụng để dùng tại máy
 
-### Quy trình (Workflows) và Kỹ năng (Skills)
+Mở hai cửa sổ dòng lệnh.
 
-| Việc | Workflow | Skill bắt buộc | Skill khi cần |
-|---|---|---|---|
-| Làm thẻ tính năng (Code) | [code-issue.md](.agents/workflows/code-issue.md) | `tdd-pytest`, `fastapi-sqlite` / `react-vite-ui` | `resume-pr`, `systematic-debugging`, `pr-qc-review` |
-| Kiểm tra PR (QC) | [verify-pr.md](.agents/workflows/verify-pr.md) | `pr-qc-review` | `resume-pr` |
-| Sửa lỗi / phản hồi QC | [fix-bug.md](.agents/workflows/fix-bug.md) | `systematic-debugging`, `tdd-pytest` | `resume-pr`, `fastapi-sqlite` / `react-vite-ui` |
-| Cập nhật SRS & thẻ | [spec-sync.md](.agents/workflows/spec-sync.md) | Luật [story-docs.md](.agents/rules/story-docs.md) | `pr-qc-review` |
+Cửa sổ thứ nhất chạy phần kho truyện:
 
-## Bản đồ mã nguồn cho agent (Graphify)
+```bash
+cd backend
+../.venv/bin/uvicorn app.main:app --reload --port 8000
+```
 
-- **Gói & nguồn chính thức:** `graphifyy==0.9.130` (từ `Graphify-Labs/graphify`, khóa trong [backend/requirements-tools.txt](backend/requirements-tools.txt)), tách riêng khỏi `backend/requirements.txt` để không làm nặng runtime ứng dụng.
-- **Chạy cục bộ một lệnh (không cần API key, chỉ quét mã nguồn & tài liệu công khai):**
+Cửa sổ thứ hai chạy giao diện:
 
-  ```bash
-  .venv/bin/python scripts/run_graphify.py
-  ```
+```bash
+cd frontend
+npm run dev
+```
 
-- **Truy vấn nhanh:**
-  - Tìm vị trí hàm/điểm vào: `.venv/bin/graphify def import_chapters --graph graphify-out/graph.json`
-  - Tìm tệp liên quan tính năng: `.venv/bin/graphify query "import chapters" --graph graphify-out/graph.json --budget 400`
-  - Xem quan hệ trích trực tiếp (`EXTRACTED`) hay suy ra (`INFERRED`): `.venv/bin/graphify explain import_chapters --graph graphify-out/graph.json`
-- **Quy ước Git & an toàn dữ liệu:** Thư mục `graphify-out/` nằm trong `.gitignore` để tránh file đồ thị lớn gây xung đột; `.graphifyignore` và `scripts/run_graphify.py` chặn tuyệt đối `private-data/`, `backups/`, `.env` và dữ liệu truyện thật. Không bật phân tích tài liệu/ảnh qua LLM ngoài khi chưa được Waku duyệt.
-- **Khi nào dùng Graphify vs đọc mã gốc:** Dùng Graphify để định vị nhanh điểm vào và dấu vết liên kết chéo file. Trước khi sửa code hoặc kết luận hành vi, agent **vẫn bắt buộc đọc trực tiếp đoạn mã liên quan và chạy `pytest`, `npm run build`, `python3 scripts/check_harness.py`**.
+Sau đó mở `http://localhost:5173` trên trình duyệt.
 
-## Tìm kiếm theo ý nghĩa trên máy (mô hình nhúng cục bộ)
+Khi kho còn trống, có thể bấm **“Nạp 2 truyện mẫu để xem thử”** để xem giao
+diện trước khi nhập truyện thật.
 
-- **Mô hình:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` qua thư viện `fastembed==0.9.1` ([backend/requirements-embeddings.txt](backend/requirements-embeddings.txt)), chạy hoàn toàn trên CPU, không cần khóa API và không gửi văn bản truyện ra ngoài.
-- **Kích thước & giấy phép:** ~220 MB (ONNX 384 chiều), giấy phép `Apache-2.0`, lưu cục bộ trong `private-data/models/` (ngoài kho công khai).
-- **Cài đặt một lần:**
+### Mở kho trên máy nhà để dùng từ xa
 
-  ```bash
-  .venv/bin/python -m pip install -r backend/requirements-embeddings.txt
-  .venv/bin/python scripts/setup_local_embeddings.py
-  ```
+Nếu đã cấu hình đăng nhập và đường hầm bảo mật theo hướng dẫn riêng của máy
+nhà, mỗi lần dùng chỉ cần chạy:
 
-- **Khi chưa cài mô hình:** Ứng dụng vẫn khởi động và dùng mọi tính năng khác bình thường; phần tìm kiếm theo ý nghĩa sẽ hiển thị thông báo tiếng Việt hướng dẫn chạy lệnh cài một lần ở trên.
+```bash
+./scripts/start_home_server.sh
+```
 
-## Mở từ xa an toàn (Đường hầm bảo mật & Vercel)
+Lệnh này bật kho truyện trên máy nhà và đường hầm cố định để giao diện web
+kết nối vào. Nhấn `Ctrl+C` để dừng.
 
-- **Nguyên tắc:** Giao diện tĩnh trên Vercel (`frontend/vercel.json`) chỉ chứa mã giao diện; toàn bộ văn bản truyện, SQLite (`private-data/`) và mật khẩu băm nằm hoàn toàn trên máy tác giả.
-- **1. Chuẩn bị & khởi động một lệnh trên máy tác giả (Tailscale Funnel):**
-  - Xem hướng dẫn chi tiết từng bước bằng tiếng Việt tại [docs/HUONG_DAN_TAILSCALE_VA_MO_MAY_NHA.md](docs/HUONG_DAN_TAILSCALE_VA_MO_MAY_NHA.md).
-  - Sau khi cấu hình `.env` một lần, mỗi lần dùng chỉ cần chạy: `./scripts/start_home_server.sh` (tự bật máy chủ + đường hầm cố định `https://tenmay.tailxxxx.ts.net`, nhấn `Ctrl+C` để dừng sạch).
-- **2. Triển khai giao diện lên Vercel (Waku tự bấm trên Vercel với Root Directory = `frontend`):**
-  - Đặt biến môi trường `VITE_API_BASE_URL` trên Vercel bằng địa chỉ HTTPS của đường hầm.
-  - Khi máy nhà tắt, giao diện vẫn mở và báo rõ **"Kho truyện trên máy nhà đang đóng"** cùng nút thử kết nối lại.
+Chi tiết cấu hình đường hầm nằm trong
+[docs/HUONG_DAN_TAILSCALE_VA_MO_MAY_NHA.md](docs/HUONG_DAN_TAILSCALE_VA_MO_MAY_NHA.md).
 
-## Sao lưu, xuất dữ kiện và khôi phục
+## Nhập truyện
 
-- **Sao lưu định kỳ trên máy tác giả:** Đặt `STORY_BIBLE_BACKUP_INTERVAL_MINUTES=60` khi chạy máy chủ hoặc chạy lệnh `.venv/bin/python scripts/backup_story_bible.py` (lưu vào `backups/`, nằm ngoài kho Git).
-- **Xuất dữ kiện JSON theo truyện:** `GET /api/stories/{story_id}/export-facts` xuất dữ kiện kèm chương, đoạn và câu gốc bằng chứng, cô lập chặt theo `story_id`.
-- **Khôi phục thử vào thư mục riêng (không ghi đè kho đang chạy):** `.venv/bin/python scripts/restore_story_bible.py backups/<thu-muc-sao-luu> <thu-muc-thu-nghiem>`.
+1. Tạo một truyện mới trong ứng dụng.
+2. Vào phần nhập chương.
+3. Kéo thả file truyện vào vùng **“Kéo file vào đây hoặc bấm để chọn”**, hoặc
+   bấm vào vùng đó để chọn file.
+4. Xem trước số chương ứng dụng nhận diện được.
+5. Kiểm tra tên chương và thứ tự chương, rồi xác nhận nhập.
 
-Chủ dự án: Waku. Quản lý và kiểm tra: Muse.
+Ứng dụng nhận file `.md`, `.txt` và `.docx`. Tiêu đề chương nên viết rõ, ví
+dụ:
+
+```markdown
+# Chương 1: Gặp gỡ
+
+Nội dung chương...
+```
+
+Có thể nhập một file chứa nhiều chương hoặc nhiều file, mỗi file một chương.
+Không cần tự sửa truyện thành một khuôn cứng; chỉ cần tiêu đề chương đủ rõ để
+ứng dụng tách đúng.
+
+Lưu ý: chép file vào một thư mục trên máy chưa phải là nhập vào kho. File chỉ
+vào kho khi tác giả nhập qua giao diện và xác nhận.
+
+## Nhập dữ kiện
+
+Dữ kiện là những điều cần nhớ rút ra từ chương truyện, ví dụ nhân vật sống ở
+đâu, ai biết bí mật nào, quan hệ giữa hai người đã đổi ra sao, hoặc một chi
+tiết đã được gieo để sau này trả.
+
+Mỗi dữ kiện cần có câu gốc làm bằng chứng. Ứng dụng kiểm tra câu gốc có thật
+trong chương và đoạn đã ghi hay không; câu không khớp sẽ bị loại và báo rõ.
+
+Hiện tại, cách làm chính là:
+
+1. Tác giả đưa chương mới vào kho một lần.
+2. Muse đọc chương trong kho và rút dữ kiện kèm bằng chứng.
+3. Tác giả xem lại những mục chưa chắc.
+4. Dữ kiện được nạp ngược vào kho để lần sau tra cứu nhanh, không phải đọc
+   lại toàn bộ truyện.
+
+Cũng có thể kéo thả file dữ kiện `.json` vào vùng chọn file tương ứng trong
+ứng dụng. Mọi chỗ chọn file đều hỗ trợ kéo thả hoặc bấm để chọn.
+
+## Dữ kiện thường, dữ kiện quan trọng và manh mối
+
+Không phải dữ kiện nào cũng là manh mối. Ứng dụng tách rõ ba việc khác nhau:
+
+| Loại | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| Dữ kiện thường | Thông tin nền, chủ yếu dùng trong một chương hoặc để hiểu nhân vật | Nhân vật làm thêm buổi tối, quê ở xa, mặc một bộ đồ |
+| Dữ kiện quan trọng | Điều ảnh hưởng tới nhiều chương sau, quan hệ, bí mật hoặc hướng truyện | Hai nhân vật đã ký thỏa thuận, một người biết bí mật của người kia |
+| Manh mối | Câu hỏi đã gieo nhưng chưa có lời giải, cần theo dõi để sau này trả | Vì sao món đồ được bán rẻ bất thường? Hai hình xăm giống nhau có liên hệ gì? |
+
+Chỉ dữ kiện được đánh dấu rõ là manh mối mới vào danh sách manh mối đang treo.
+Ứng dụng không tự biến mọi dữ kiện, mọi bí mật hay mọi câu có chữ “hứa”,
+“nợ”, “bí mật” thành manh mối.
+
+Số **“Manh mối chưa trả”** ở trang tổng quan gồm manh mối đang treo, quá hạn
+và tạm gác lại. Danh sách trong tab Manh mối tách ba nhóm này ra để dễ xem,
+nhưng tổng số vẫn khớp với trang tổng quan.
+
+Đề xuất “có thể đã trả” chỉ là gợi ý để tác giả kiểm tra. Nó chưa được tính
+là đã trả cho tới khi tác giả xác nhận.
+
+### Chi tiết đáng chú ý nhưng chưa rõ có quan trọng không
+
+Có những chi tiết lúc mới xuất hiện chưa đủ căn cứ để gọi là manh mối. Ví dụ
+ở chương 12, một nhân vật lộ hình xăm ở cánh tay. Khi chưa có thêm dấu hiệu,
+chi tiết này được ghi là dữ kiện thường nhưng **đáng chú ý, chờ dấu hiệu
+sau**.
+
+Đến chương 15, một nhân vật khác cũng có hình xăm ở cùng vị trí. Lúc đó hai
+dữ kiện được nối với nhau, cả hai được nâng thành dữ kiện quan trọng, và câu
+hỏi “hai người có liên hệ gì qua hình xăm này?” mới thành manh mối thật.
+
+Nếu chưa có chương 15, ứng dụng không đoán bừa. Chi tiết cứ nằm ở trạng thái
+đáng chú ý để chờ chương sau.
+
+Tác giả vẫn là người quyết định cuối cùng: có thể ghim một dữ kiện lên mức
+quan trọng, hạ xuống mức thường, đánh dấu thành manh mối hoặc bỏ đánh dấu.
+
+## Dòng thời gian và địa điểm
+
+Dòng thời gian cho thấy nhân vật đang ở đâu theo từng chương. Tác giả có thể
+kéo thả địa điểm, kéo nhân vật giữa các địa điểm và sửa lại bằng tay; phần đã
+sửa tay được giữ, không bị lần đồng bộ sau ghi đè lặng lẽ.
+
+Chỉ nơi chốn thật mới thành địa điểm trên bản đồ. Mốc thời gian như “Ngày 5”
+hoặc một câu dữ kiện dài không được xếp thành địa điểm. Nhân vật chưa rõ vị
+trí sẽ nằm ở nhóm **“Chưa rõ ở đâu”**; ứng dụng không đoán vị trí chỉ vì tên
+nhân vật được nhắc tới.
+
+## Sao lưu
+
+Nên sao lưu kho truyện thường xuyên, nhất là trước khi nhập nhiều chương mới
+hoặc sửa dữ liệu lớn. Bản sao lưu nằm ngoài GitHub và nên được giữ ở nơi tác
+giả kiểm soát, giống như giữ bản thảo gốc.
+
+Khi khôi phục thử, ứng dụng giải nén vào thư mục riêng để kiểm tra trước,
+không ghi đè kho đang chạy.
+
+## Nếu không mở được kho
+
+Hãy kiểm tra lần lượt:
+
+1. Máy nhà có đang bật không?
+2. Phần kho truyện trên máy nhà có đang chạy không?
+3. Đường hầm bảo mật có đang bật không?
+4. Có đang mở đúng địa chỉ giao diện và đăng nhập đúng tài khoản không?
+
+Nếu giao diện báo kho trên máy nhà đang đóng, thường là máy nhà đã tắt, ứng
+dụng trên máy nhà chưa chạy, hoặc đường hầm chưa bật.
+
+## Tài liệu cho người phát triển
+
+Phần trên là hướng dẫn cho tác giả và người dùng. Tài liệu kỹ thuật cho người
+phát triển và trợ lý viết code nằm riêng ở:
+
+- [setup.md](setup.md) — cách thiết lập và kiểm tra dự án.
+- [AGENTS.md](AGENTS.md) — luật làm việc, kiểm tra và gộp thay đổi.
+- [SRS.md](SRS.md) — yêu cầu và thiết kế của ứng dụng.

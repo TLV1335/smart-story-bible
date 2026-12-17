@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   fetchChapterSummaryCard,
+  formatChapterTitle,
   type ChapterDetailResponse,
   type ChapterSummaryCardResponse,
 } from '../api/stories'
@@ -58,7 +59,7 @@ export function ChapterSummarySidebar({
         <div>
           <span className="chapter-sub">Tra nhanh chương</span>
           <h2>
-            Chương {chapter.number}: {chapter.title}
+            {formatChapterTitle(chapter.number, chapter.title)}
           </h2>
         </div>
         <button type="button" className="secondary-button compact-button" onClick={onClose} aria-label="Đóng bản rút gọn">

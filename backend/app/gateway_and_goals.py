@@ -10,6 +10,8 @@ import sqlite3
 import uuid
 from typing import Any
 
+from .text_processing import normalize_chapter_title
+
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:10]}"
@@ -316,8 +318,8 @@ def gateway_write_note(
     conn.execute(
         """
         INSERT INTO clues (
-            id, story_id, content, planted_chapter, status, quote_text, created_at
-        ) VALUES (?, ?, ?, ?, 'pending', ?, datetime('now'))
+            id, story_id, content, planted_chapter, status, quote_text, is_explicit, created_at
+        ) VALUES (?, ?, ?, ?, 'pending', ?, 1, datetime('now'))
         """,
         (
             clue_id,
@@ -360,7 +362,10 @@ def gateway_list_chapters(
         """,
         (story_id,),
     ).fetchall()
-    chapters = [dict(r) for r in rows]
+    chapters = [
+        {**dict(r), "title": normalize_chapter_title(int(r["number"]), str(r["title"]))}
+        for r in rows
+    ]
     record_agent_audit(
         conn,
         story_id,
@@ -403,9 +408,13 @@ def gateway_read_chapter(
         "chapter",
         chapter_id,
         "allowed",
-        f"Đọc Chương {chap['number']}: {chap['title']} ({len(paras)} đoạn)",
+        f"Đọc {normalize_chapter_title(int(chap['number']), str(chap['title']))} ({len(paras)} đoạn)",
     )
-    return {**dict(chap), "paragraphs": paras}
+    return {
+        **dict(chap),
+        "title": normalize_chapter_title(int(chap["number"]), str(chap["title"])),
+        "paragraphs": paras,
+    }
 
 
 def gateway_write_facts(

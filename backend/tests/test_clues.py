@@ -153,7 +153,7 @@ def test_create_clue_rejects_mismatched_quote_or_cross_story_paragraph(client_wi
     assert cross_story.status_code == 404
 
 
-def test_secret_fact_surfaces_as_hanging_clue_and_supports_postpone(client_with_stories):
+def test_explicitly_marked_secret_fact_surfaces_as_hanging_clue_and_supports_postpone(client_with_stories):
     test_client = client_with_stories
     imp = test_client.post(
         "/api/stories/truyen-a/facts/import",
@@ -166,6 +166,9 @@ def test_secret_fact_surfaces_as_hanging_clue_and_supports_postpone(client_with_
                     "start_chapter": 1,
                     "scene_context": "main",
                     "certainty": "confirmed",
+                    "importance_level": "important",
+                    "is_clue": True,
+                    "clue_content": "Vì sao hợp đồng lại có giá rẻ bất thường?",
                     "world_truth": "Bí mật lý do giá rẻ của hợp đồng",
                     "character_knowledge_note": "Chưa biết",
                     "reader_seen_note": "Độc giả thấy ở chương 1",

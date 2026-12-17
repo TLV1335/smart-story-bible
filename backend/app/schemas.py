@@ -271,6 +271,8 @@ class ClueItem(BaseModel):
     lifecycle_state: str = "pending"
     thread_id: str = ""
     thread_name: str = ""
+    source_fact_id: str | None = None
+    is_explicit: bool = True
     resolution_suggestion: ClueResolutionSuggestion | None = None
 
 
@@ -330,6 +332,20 @@ class FactImportItem(BaseModel):
     scene_context: str = "main"
     certainty: str = "confirmed"
     fact_tier: str = "auto"
+    # Phân cấp thô do Muse/tác giả phán đoán: normal=thường, important=quan trọng.
+    # Map với tier cũ: normal -> detail; important -> core (milestone vẫn là quan trọng).
+    importance_level: str = "auto"
+    # Chỉ True mới được vào danh sách manh mối; code không tự suy từ từ khóa/bí mật.
+    is_clue: bool = False
+    clue_content: str = ""
+    clue_thread_id: str = ""
+    # none | watching (đáng chú ý, chờ hint) | promoted (đã nối/nâng cấp khi hint xuất hiện)
+    watch_status: str = "none"
+    linked_fact_ids: list[str] = []
+    client_key: str = ""
+    linked_client_keys: list[str] = []
+    link_reason: str = ""
+    location_name: str = ""
     evidence_type: str = "narrator"
     world_truth: str = ""
     character_knowledge_note: str = ""
@@ -384,6 +400,13 @@ class FactItem(BaseModel):
     evidence_status: str
     review_status: str = "approved"
     fact_tier: str = "core"
+    importance_level: str = "important"
+    is_clue: bool = False
+    clue_content: str = ""
+    clue_thread_id: str = ""
+    watch_status: str = "none"
+    linked_fact_ids: list[str] = []
+    location_name: str = ""
     is_tier_pinned: bool = False
     evidence_type: str = "narrator"
     review_note: str = ""
@@ -423,6 +446,19 @@ class FactInlineUpdateRequest(BaseModel):
 
 class FactTierUpdateRequest(BaseModel):
     fact_tier: str
+    pin: bool = True
+
+
+class FactClassificationUpdateRequest(BaseModel):
+    fact_tier: str | None = None
+    importance_level: str | None = None
+    is_clue: bool | None = None
+    clue_content: str | None = None
+    clue_thread_id: str | None = None
+    watch_status: str | None = None
+    linked_fact_ids: list[str] | None = None
+    link_reason: str = ""
+    location_name: str | None = None
     pin: bool = True
 
 
