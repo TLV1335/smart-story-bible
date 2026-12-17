@@ -1537,6 +1537,130 @@ def _infer_knowledge_state(note: str) -> str:
     return "known"
 
 
+def _normalize_clue_key_text(text: str) -> str:
+    return normalize_for_match(text).lower().strip(" .!?…\"'“”‘’")
+
+
+def _dedupe_pending_clues(conn: sqlite3.Connection, story_id: str) -> None:
+    """Gộp manh mối pending trùng nội dung/chương/bằng chứng.
+
+    Hai bản được coi là trùng khi cùng truyện, nội dung đã chuẩn hóa và
+    chương gieo, đồng thời cùng đoạn bằng chứng hoặc cùng câu gốc. Bản có
+    source_fact_id được ưu tiên giữ; metadata thủ công còn thiếu trên bản giữ
+    lại được lấy từ bản trùng trước khi xóa.
+    """
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
+    if not {"source_fact_id", "is_explicit"}.issubset(cols):
+        return
+    rows = [
+        dict(row)
+        for row in conn.execute(
+            """
+            SELECT id, content, planted_chapter, chapter_id, paragraph_id,
+                   paragraph_position, quote_text, due_chapter, postpone_reason,
+                   thread_id, source_fact_id, is_explicit, created_at
+            FROM clues
+            WHERE story_id = ? AND status = 'pending'
+            ORDER BY created_at ASC, id ASC
+            """,
+            (story_id,),
+        ).fetchall()
+    ]
+    parent = list(range(len(rows)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left: int, right: int) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    buckets: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+    for index, row in enumerate(rows):
+        base = (
+            _normalize_clue_key_text(str(row.get("content") or "")),
+            row.get("planted_chapter"),
+            str(row.get("chapter_id") or ""),
+        )
+        if row.get("paragraph_id"):
+            buckets[(*base, "paragraph", str(row["paragraph_id"]))].append(index)
+        quote_key = _normalize_clue_key_text(str(row.get("quote_text") or ""))
+        if quote_key:
+            buckets[(*base, "quote", quote_key)].append(index)
+    for indexes in buckets.values():
+        for index in indexes[1:]:
+            union(indexes[0], index)
+
+    groups: dict[int, list[int]] = defaultdict(list)
+    for index in range(len(rows)):
+        groups[find(index)].append(index)
+
+    def keeper_rank(index: int) -> tuple[int, int, int, str, str]:
+        row = rows[index]
+        metadata = sum(
+            bool(row.get(field))
+            for field in ("due_chapter", "postpone_reason", "thread_id", "quote_text", "paragraph_id")
+        )
+        return (
+            0 if row.get("source_fact_id") else 1,
+            0 if row.get("is_explicit") else 1,
+            -metadata,
+            str(row.get("created_at") or ""),
+            str(row.get("id") or ""),
+        )
+
+    for indexes in groups.values():
+        if len(indexes) < 2:
+            continue
+        keeper_index = min(indexes, key=keeper_rank)
+        keeper = rows[keeper_index]
+        merged = dict(keeper)
+        for index in indexes:
+            if index == keeper_index:
+                continue
+            duplicate = rows[index]
+            for field in (
+                "chapter_id",
+                "paragraph_id",
+                "paragraph_position",
+                "quote_text",
+                "due_chapter",
+                "postpone_reason",
+                "thread_id",
+            ):
+                if not merged.get(field) and duplicate.get(field):
+                    merged[field] = duplicate[field]
+        conn.execute(
+            """
+            UPDATE clues
+            SET chapter_id = ?, paragraph_id = ?, paragraph_position = ?,
+                quote_text = ?, due_chapter = ?, postpone_reason = ?, thread_id = ?
+            WHERE id = ? AND story_id = ?
+            """,
+            (
+                merged.get("chapter_id"),
+                merged.get("paragraph_id"),
+                merged.get("paragraph_position"),
+                str(merged.get("quote_text") or ""),
+                merged.get("due_chapter"),
+                str(merged.get("postpone_reason") or ""),
+                str(merged.get("thread_id") or ""),
+                str(keeper["id"]),
+                story_id,
+            ),
+        )
+        for index in indexes:
+            if index != keeper_index:
+                conn.execute(
+                    "DELETE FROM clues WHERE id = ? AND story_id = ? AND status = 'pending'",
+                    (str(rows[index]["id"]), story_id),
+                )
+
+
 def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
     """Xóa manh mối treo do bộ tự đồng bộ cũ sinh ra.
 
@@ -1560,6 +1684,7 @@ def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
               SELECT 1
               FROM facts f
               JOIN evidences e ON e.id = f.evidence_id
+              JOIN chapters ec ON ec.id = e.chapter_id
               WHERE f.story_id = clues.story_id
                 AND (
                     (clues.paragraph_id IS NOT NULL AND e.paragraph_id = clues.paragraph_id)
@@ -1567,6 +1692,15 @@ def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
                         COALESCE(clues.quote_text, '') != ''
                         AND LOWER(TRIM(clues.quote_text, ' .')) =
                             LOWER(TRIM(COALESCE(e.quote_text, ''), ' .'))
+                    )
+                    OR (
+                        -- Dữ kiện nền (vd tay nghề) không phải manh mối: bản
+                        -- treo sao chép nguyên văn dữ kiện không được đánh dấu
+                        -- manh mối, cùng chương gieo, bị dọn kể cả khi bằng
+                        -- chứng ghi lệch đoạn/câu gốc.
+                        COALESCE(f.is_clue, 0) = 0
+                        AND clues.planted_chapter IS NOT NULL
+                        AND clues.planted_chapter IN (f.start_chapter, ec.number)
                     )
                 )
                 AND LOWER(TRIM(clues.content, ' .')) IN (
@@ -1588,6 +1722,7 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
     if "is_clue" not in fact_cols or "source_fact_id" not in clue_cols:
         return
     with conn:
+        _dedupe_pending_clues(conn, story_id)
         _cleanup_legacy_auto_clues(conn, story_id)
         # Dữ kiện đã bỏ đánh dấu/bị từ chối/xóa: bỏ manh mối treo sinh từ nó.
         # Manh mối đã trả được giữ như lịch sử tác giả đã xác nhận.
@@ -1726,6 +1861,8 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
                 "thread_id": thread_id,
             }
 
+        _dedupe_pending_clues(conn, story_id)
+
 
 # Tên cũ giữ để các nơi gọi cũ không vỡ; hành vi mới chỉ đồng bộ manh mối rõ ràng.
 def _sync_hanging_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> None:
@@ -1779,6 +1916,39 @@ _CLUE_STOPWORDS = frozenset(
         "nếu",
         "sau",
         "trước",
+        "phải",
+        "muốn",
+        "biết",
+        "thật",
+        "việc",
+        "điều",
+        "chuyện",
+        "anh",
+        "em",
+        "chị",
+        "nơi",
+        "chỗ",
+        "lần",
+        "ngày",
+        "hôm",
+        "rồi",
+        "nữa",
+        "vẫn",
+        "chỉ",
+        "rất",
+        "quá",
+        "hơn",
+        "nhất",
+        "vậy",
+        "thế",
+        "sao",
+        "tại",
+        "bởi",
+        "nên",
+        "còn",
+        "cũng",
+        "đã",
+        "sẽ",
     }
 )
 _CLUE_RESOLVE_TERMS = (
@@ -1856,7 +2026,7 @@ def _resolve_clue_thread(
 
 def _load_later_evidence_pool(
     conn: sqlite3.Connection, story_id: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
     fact_rows = conn.execute(
         """
         SELECT c.number AS chapter_number, e.chapter_id, e.paragraph_id,
@@ -1907,7 +2077,74 @@ def _load_later_evidence_pool(
         }
         for r in para_rows
     ]
-    return facts_pool, paras_pool
+    entity_tokens: set[str] = set()
+    for row in conn.execute(
+        "SELECT primary_name AS name FROM entities WHERE story_id = ? "
+        "UNION ALL SELECT alias_name AS name FROM entity_aliases WHERE story_id = ?",
+        (story_id, story_id),
+    ).fetchall():
+        entity_tokens.update(_extract_clue_tokens(str(row["name"])))
+    # Chủ thể dữ kiện thường là tên nhân vật; trùng tên nhân vật không đủ
+    # chứng tỏ bằng chứng sau trả lời manh mối. Không loại đối tượng vì đó
+    # thường là chi tiết đặc trưng của manh mối (vd vòng cổ, ngọc bội).
+    for item in facts_pool:
+        entity_tokens.update(_extract_clue_tokens(str(item.get("subject_name") or "")))
+    return facts_pool, paras_pool, entity_tokens
+
+
+def _distinctive_clue_overlap(
+    clue_tokens: set[str], evidence_tokens: set[str], entity_tokens: set[str]
+) -> tuple[int, float]:
+    distinctive_clue = clue_tokens - entity_tokens
+    if not distinctive_clue:
+        return 0, 0.0
+    overlap = len(distinctive_clue & (evidence_tokens - entity_tokens))
+    return overlap, overlap / len(distinctive_clue)
+
+
+def _is_relevant_resolution_evidence(overlap: int, coverage: float) -> bool:
+    """Chỉ đề xuất khi trùng ít nhất hai từ đặc trưng và đủ bao phủ manh mối."""
+    return overlap >= 3 or (overlap >= 2 and coverage >= 0.25)
+
+
+_INTIMATE_SCENE_TERMS = (
+    "quan hệ",
+    "làm tình",
+    "trên giường",
+    "nụ hôn",
+    "hôn lên",
+    "hôn môi",
+    "ôm chặt",
+    "cơ thể",
+    "thỏa mãn",
+    "ham muốn",
+    "vuốt ve",
+    "cởi áo",
+    "cởi đồ",
+)
+_ANSWER_SIGNAL_TERMS = _CLUE_RESOLVE_TERMS + (
+    "lý do",
+    "hóa ra",
+    "thật ra",
+    "giải thích",
+    "lộ ra",
+    "bí mật là",
+    "nguồn gốc là",
+    "vì vậy",
+    "bởi vì",
+)
+
+
+def _is_intimate_scene_without_answer(lower_text: str) -> bool:
+    """Cảnh quan hệ thuần túy không phải bằng chứng trả manh mối.
+
+    Chỉ cho qua khi đoạn/dữ kiện đồng thời có dấu hiệu giải đáp rõ ràng
+    (thú nhận, phát hiện, lý do, hóa ra...), tức nó thật sự trả lời câu hỏi
+    mở/seed chứ không chỉ nhắc lại nhân vật hay chi tiết trong cảnh.
+    """
+    if not any(term in lower_text for term in _INTIMATE_SCENE_TERMS):
+        return False
+    return not any(term in lower_text for term in _ANSWER_SIGNAL_TERMS)
 
 
 def _suggest_clue_resolution(
@@ -1916,23 +2153,28 @@ def _suggest_clue_resolution(
     status: str,
     facts_pool: list[dict[str, Any]],
     paras_pool: list[dict[str, Any]],
+    entity_tokens: set[str] | None = None,
 ) -> ClueResolutionSuggestion | None:
     if status != "pending" or planted_chapter is None:
         return None
     clue_tokens = _extract_clue_tokens(clue_content)
     if not clue_tokens:
         return None
-    min_overlap = 2 if len(clue_tokens) >= 2 else 1
+    entity_tokens = entity_tokens or set()
 
-    best_fact: tuple[int, dict[str, Any]] | None = None
+    best_fact: tuple[float, dict[str, Any]] | None = None
     for item in facts_pool:
         if int(item["chapter_number"]) <= planted_chapter:
             continue
-        overlap = len(clue_tokens & item["tokens"])
-        has_resolve_signal = any(term in item["lower_text"] for term in _CLUE_RESOLVE_TERMS)
-        if overlap < min_overlap and not (overlap >= 1 and has_resolve_signal):
+        if _is_intimate_scene_without_answer(item["lower_text"]):
             continue
-        score = overlap * 3 + (2 if has_resolve_signal else 0)
+        overlap, coverage = _distinctive_clue_overlap(
+            clue_tokens, item["tokens"], entity_tokens
+        )
+        if not _is_relevant_resolution_evidence(overlap, coverage):
+            continue
+        has_resolve_signal = any(term in item["lower_text"] for term in _CLUE_RESOLVE_TERMS)
+        score = overlap * 3 + coverage + (2 if has_resolve_signal else 0)
         if best_fact is None or score > best_fact[0]:
             best_fact = (score, item)
     if best_fact is not None:
@@ -1946,15 +2188,19 @@ def _suggest_clue_resolution(
             reason=f"Trùng khớp dữ kiện đã duyệt ở Chương {hit['chapter_number']}",
         )
 
-    best_para: tuple[int, dict[str, Any]] | None = None
+    best_para: tuple[float, dict[str, Any]] | None = None
     for para in paras_pool:
         if para["chapter_number"] <= planted_chapter:
             continue
-        overlap = len(clue_tokens & para["tokens"])
-        has_resolve_signal = any(term in para["lower_text"] for term in _CLUE_RESOLVE_TERMS)
-        if overlap < min_overlap and not (overlap >= 1 and has_resolve_signal):
+        if _is_intimate_scene_without_answer(para["lower_text"]):
             continue
-        score = overlap * 2 + (2 if has_resolve_signal else 0)
+        overlap, coverage = _distinctive_clue_overlap(
+            clue_tokens, para["tokens"], entity_tokens
+        )
+        if not _is_relevant_resolution_evidence(overlap, coverage):
+            continue
+        has_resolve_signal = any(term in para["lower_text"] for term in _CLUE_RESOLVE_TERMS)
+        score = overlap * 2 + coverage + (2 if has_resolve_signal else 0)
         if best_para is None or score > best_para[0]:
             best_para = (score, para)
     if best_para is not None:
@@ -2052,7 +2298,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             (story_id,),
         ).fetchall()
     names_by_id, thread_entries = _build_clue_thread_context(conn, story_id)
-    facts_pool, paras_pool = _load_later_evidence_pool(conn, story_id)
+    facts_pool, paras_pool, entity_tokens = _load_later_evidence_pool(conn, story_id)
     result: list[ClueItem] = []
     for row in rows:
         rd = dict(row)
@@ -2070,6 +2316,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             str(rd["status"]),
             facts_pool,
             paras_pool,
+            entity_tokens,
         )
         result.append(
             _row_to_clue(
