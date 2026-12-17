@@ -175,6 +175,7 @@ from app.repositories import (
     upsert_secret_character_state,
     list_clues,
     list_review_queue,
+    process_jsonl_fact_import,
     list_stories,
     resolve_clue,
     resume_chapter_queue,
@@ -249,6 +250,8 @@ from app.schemas import (
     EmbeddingStatusResponse,
     FactImportRequest,
     FactImportResponse,
+    JsonlFactImportRequest,
+    JsonlFactImportResponse,
     FactInlineUpdateRequest,
     FactItem,
     FactKnowledgeLayersUpdateRequest,
@@ -1005,6 +1008,35 @@ async def import_story_facts_file(
             payload.facts,
             only_first_5_chapters or payload.only_first_5_chapters,
             replace_existing or payload.replace_existing,
+        )
+    finally:
+        conn.close()
+
+
+@router.post(
+    "/stories/{story_id}/facts/import-jsonl", response_model=JsonlFactImportResponse
+)
+def import_story_facts_jsonl(
+    story_id: str,
+    payload: JsonlFactImportRequest,
+    request: Request,
+) -> JsonlFactImportResponse:
+    """Nạp dữ kiện JSONL A/B/C/D qua validator cứng + adapter.
+
+    Mặc định dry_run=True: chỉ trả lỗi/cảnh báo/trường mất và bản chuyển
+    đổi, không ghi DB. File có lỗi bị từ chối kể cả khi dry_run=False.
+    """
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return process_jsonl_fact_import(
+            conn,
+            story_id,
+            payload.content,
+            dry_run=payload.dry_run,
+            replace_existing=payload.replace_existing,
+            only_first_5_chapters=payload.only_first_5_chapters,
         )
     finally:
         conn.close()

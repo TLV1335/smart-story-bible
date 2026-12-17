@@ -581,6 +581,24 @@ body {
   font-style: italic;
 }
 
+.missing-quote-warning {
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+[data-theme='dark'] .missing-quote-warning {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
 .chapter-num-input {
   width: 84px;
   padding: 0.5rem 0.6rem;

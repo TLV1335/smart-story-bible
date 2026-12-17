@@ -246,8 +246,11 @@ def test_issue_139_20_chapters_tiers_pin_backlinks_and_clues_batch(tmp_path: Pat
     assert c1["resolution_suggestion"] is not None
     assert c1["resolution_suggestion"]["chapter_number"] == 15
     assert "ngọc bội cổ" in c1["resolution_suggestion"]["quote_text"]
+    # Đây chỉ là gợi ý nhắc lại (mention), không phải link resolve tường minh.
+    assert c1["resolution_suggestion"]["kind"] == "mention"
 
-    # Duyệt hàng loạt xác nhận đã trả dùng chương đề xuất và gác lại
+    # Duyệt hàng loạt không tự dùng chương của gợi ý mention; chỉ link
+    # resolve mới được use_suggested (luật P0 chống duyệt nhầm).
     batch_resolve = client.post(
         f"/api/stories/{story_id}/clues/batch",
         json={"clue_ids": [clue1_id], "action": "resolve", "use_suggested": True},
@@ -256,7 +259,7 @@ def test_issue_139_20_chapters_tiers_pin_backlinks_and_clues_batch(tmp_path: Pat
     assert batch_resolve.json()["updated_count"] == 1
     c1_after = next(c for c in batch_resolve.json()["clues"] if c["id"] == clue1_id)
     assert c1_after["status"] == "resolved"
-    assert c1_after["resolved_chapter"] == 15
+    assert c1_after["resolved_chapter"] != 15
 
     batch_postpone = client.post(
         f"/api/stories/{story_id}/clues/batch",

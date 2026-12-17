@@ -13,6 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from app.db import DEFAULT_DB_PATH
+from app.fact_jsonl import (
+    adapt_jsonl_to_fact_import,
+    fact_generates_clue,
+    tokenize_text,
+    validate_fact_import_item_fields,
+)
 from app.schemas import (
     CharacterBacklinkItem,
     CharacterChapterHit,
@@ -36,6 +42,8 @@ from app.schemas import (
     ForgottenClueItem,
     ForgottenCluesResponse,
     ImportBatchItem,
+    JsonlFactImportResponse,
+    JsonlIssueItem,
     ImportBatchRollbackResponse,
     KnowledgeItem,
     ParagraphItem,
@@ -610,6 +618,12 @@ def get_chapter_detail(
                     WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
                 )
             ) AS linked_fact_ids_csv,
+            COALESCE(f.tang, '') AS tang, COALESCE(f.thao_tac, '') AS thao_tac,
+            COALESCE(f.xac_thuc, '') AS xac_thuc, COALESCE(f.do_tin, '') AS do_tin,
+            COALESCE(f.ly_do, '') AS ly_do, f.truoc, f.sau,
+            COALESCE(f.lien_quan, '[]') AS lien_quan,
+            COALESCE(f.client_key, '') AS client_key, COALESCE(f.nguon, '') AS nguon,
+            f.nguoi_cung_cap, COALESCE(f.chu_the, '[]') AS chu_the,
             f.evidence_type,
             f.review_note, f.reviewed_at, f.world_truth, f.character_knowledge_note,
             f.reader_seen_note, f.reader_seen_chapter,
@@ -1137,6 +1151,51 @@ def _normalize_evidence_type(raw: str) -> str:
     return clean if clean in VALID_EVIDENCE_TYPES else "narrator"
 
 
+def _parse_json_str_list(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(value) for value in raw if str(value).strip()]
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(str(raw))
+    except (TypeError, ValueError):
+        return []
+    if isinstance(parsed, list):
+        return [str(value) for value in parsed if str(value).strip()]
+    return []
+
+
+def _effective_fact_clue_state(item: FactImportItem) -> tuple[bool, str]:
+    """Chuẩn hóa is_clue/watch_status theo tầng A/B/C/D.
+
+    A/B không bao giờ là manh mối; C và D độ tin cao chỉ là manh mối khi có
+    clue_content dạng câu hỏi; D độ tin thấp luôn ở watching. Dữ kiện cũ
+    chưa có tầng giữ cờ is_clue rõ ràng nhưng vẫn cần câu hỏi riêng.
+    """
+    tang = (item.tang or "").strip().upper()
+    generates = fact_generates_clue(
+        tang, item.do_tin, item.clue_content, is_clue=item.is_clue
+    )
+    if tang == "D" and (item.do_tin or "").strip().lower() == "thap":
+        return False, "watching"
+    if tang in {"C", "D"} and not generates:
+        return False, "watching"
+    watch = _normalize_watch_status(item.watch_status)
+    return generates, watch
+
+
+def _effective_review_status(item: FactImportItem) -> str:
+    """review_status tách khỏi xac_thuc/certainty.
+
+    Adapter JSONL ghi approved-as-recorded; đường nạp cũ không khai
+    review_status thì giữ luật cũ theo certainty.
+    """
+    if item.review_status in {"approved", "pending"}:
+        return item.review_status
+    certainty = (item.xac_thuc or item.certainty or "").strip().lower()
+    return "approved" if certainty == "confirmed" else "pending"
+
+
 def _build_name_regex(names: list[str]) -> re.Pattern[str] | None:
     filtered: list[str] = []
     for idx, raw in enumerate(names):
@@ -1545,20 +1604,22 @@ def _dedupe_pending_clues(conn: sqlite3.Connection, story_id: str) -> None:
     """Gộp manh mối pending trùng nội dung/chương/bằng chứng.
 
     Hai bản được coi là trùng khi cùng truyện, nội dung đã chuẩn hóa và
-    chương gieo, đồng thời cùng đoạn bằng chứng hoặc cùng câu gốc. Bản có
-    source_fact_id được ưu tiên giữ; metadata thủ công còn thiếu trên bản giữ
-    lại được lấy từ bản trùng trước khi xóa.
+    chương gieo, đồng thời cùng đoạn bằng chứng hoặc cùng câu gốc. Bản
+    manual được ưu tiên giữ, rồi tới bản có source_fact_id; metadata thủ
+    công còn thiếu trên bản giữ lại được lấy từ bản trùng trước khi xóa.
     """
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
     if not {"source_fact_id", "is_explicit"}.issubset(cols):
         return
+    has_origin = "origin" in cols
     rows = [
         dict(row)
         for row in conn.execute(
-            """
+            f"""
             SELECT id, content, planted_chapter, chapter_id, paragraph_id,
                    paragraph_position, quote_text, due_chapter, postpone_reason,
                    thread_id, source_fact_id, is_explicit, created_at
+                   {", COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key" if has_origin else ""}
             FROM clues
             WHERE story_id = ? AND status = 'pending'
             ORDER BY created_at ASC, id ASC
@@ -1599,13 +1660,14 @@ def _dedupe_pending_clues(conn: sqlite3.Connection, story_id: str) -> None:
     for index in range(len(rows)):
         groups[find(index)].append(index)
 
-    def keeper_rank(index: int) -> tuple[int, int, int, str, str]:
+    def keeper_rank(index: int) -> tuple[int, int, int, int, str, str]:
         row = rows[index]
         metadata = sum(
             bool(row.get(field))
             for field in ("due_chapter", "postpone_reason", "thread_id", "quote_text", "paragraph_id")
         )
         return (
+            0 if str(row.get("origin") or "") == "manual" else 1,
             0 if row.get("source_fact_id") else 1,
             0 if row.get("is_explicit") else 1,
             -metadata,
@@ -1662,87 +1724,67 @@ def _dedupe_pending_clues(conn: sqlite3.Connection, story_id: str) -> None:
 
 
 def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
-    """Xóa manh mối treo do bộ tự đồng bộ cũ sinh ra.
+    """Xóa manh mối pending mồ côi do bộ tự đồng bộ cũ sinh ra.
 
-    Manh mối cũ có thể đã được bổ sung câu gốc và tuyến truyện, nên hai
-    trường đó không còn là dấu hiệu phân biệt với manh mối thủ công. Chỉ xóa
-    khi nội dung khớp nguyên văn (bỏ hoa/thường và dấu chấm cuối) với một dữ
-    kiện hiện tại, đồng thời trùng đoạn bằng chứng hoặc câu gốc của dữ kiện.
-    Nếu dữ kiện đó được đánh dấu manh mối, bước đồng bộ ngay sau sẽ giữ/tạo
-    bản có source_fact_id. Manh mối thủ công có nội dung riêng, manh mối đã
-    trả, có hạn hoặc đang gác lại đều được giữ.
+    Chỉ manh mối ``origin='manual'`` mới được giữ khi không có dữ kiện
+    nguồn. Manh mối legacy_auto (hoặc chưa có origin) không nguồn bị dọn
+    để giữ bất biến pending = C/D đủ điều kiện + manual. Manh mối đã trả
+    được giữ như lịch sử.
     """
+    clue_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
+    if "origin" not in clue_cols:
+        return
     conn.execute(
         """
         DELETE FROM clues
         WHERE story_id = ?
           AND status = 'pending'
           AND source_fact_id IS NULL
-          AND due_chapter IS NULL
-          AND COALESCE(postpone_reason, '') = ''
-          AND EXISTS (
-              SELECT 1
-              FROM facts f
-              JOIN evidences e ON e.id = f.evidence_id
-              JOIN chapters ec ON ec.id = e.chapter_id
-              WHERE f.story_id = clues.story_id
-                AND (
-                    (clues.paragraph_id IS NOT NULL AND e.paragraph_id = clues.paragraph_id)
-                    OR (
-                        COALESCE(clues.quote_text, '') != ''
-                        AND LOWER(TRIM(clues.quote_text, ' .')) =
-                            LOWER(TRIM(COALESCE(e.quote_text, ''), ' .'))
-                    )
-                    OR (
-                        -- Dữ kiện nền (vd tay nghề) không phải manh mối: bản
-                        -- treo sao chép nguyên văn dữ kiện không được đánh dấu
-                        -- manh mối, cùng chương gieo, bị dọn kể cả khi bằng
-                        -- chứng ghi lệch đoạn/câu gốc.
-                        COALESCE(f.is_clue, 0) = 0
-                        AND clues.planted_chapter IS NOT NULL
-                        AND clues.planted_chapter IN (f.start_chapter, ec.number)
-                    )
-                )
-                AND LOWER(TRIM(clues.content, ' .')) IN (
-                    LOWER(TRIM(COALESCE(f.world_truth, ''), ' .')),
-                    LOWER(TRIM(COALESCE(f.clue_content, ''), ' .')),
-                    LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name, ' .'))
-                )
-          )
+          AND COALESCE(origin, '') != 'manual'
         """,
         (story_id,),
     )
 
 
 def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> None:
-    """Chỉ dữ kiện is_clue=1 mới thành manh mối; không suy từ bí mật/từ khóa/3 lớp biết."""
-    # DB cũ có thể chưa qua init_db trong một số test trực tiếp.
+    """Đồng bộ manh mối theo luật tầng A/B/C/D.
+
+    Bất biến sau đồng bộ: pending = manh mối sinh từ dữ kiện C (hoặc D độ
+    tin cao, hoặc dữ kiện cũ is_clue rõ ràng) có clue_content dạng câu hỏi
+    và đã ghi nhận (review_status='approved'), cộng manh mối manual.
+    A/B, D độ tin thấp và dữ kiện thiếu câu hỏi riêng không sinh manh mối;
+    không fallback sang world_truth/su_kien. xac_thuc không chặn sinh manh
+    mối: câu hỏi C unknown vẫn vào hàng chờ.
+    """
     fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
     clue_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
     if "is_clue" not in fact_cols or "source_fact_id" not in clue_cols:
         return
+    has_tang = "tang" in fact_cols
+    has_origin = "origin" in clue_cols
     with conn:
-        _dedupe_pending_clues(conn, story_id)
         _cleanup_legacy_auto_clues(conn, story_id)
-        # Dữ kiện đã bỏ đánh dấu/bị từ chối/xóa: bỏ manh mối treo sinh từ nó.
-        # Manh mối đã trả được giữ như lịch sử tác giả đã xác nhận.
-        conn.execute(
-            """
-            DELETE FROM clues
-            WHERE story_id = ? AND status = 'pending' AND source_fact_id IS NOT NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM facts f
-                  WHERE f.id = clues.source_fact_id AND f.story_id = clues.story_id
-                    AND COALESCE(f.is_clue, 0) = 1 AND f.review_status = 'approved'
-              )
-            """,
-            (story_id,),
-        )
+        if has_origin:
+            # Gán origin/clue_key cho bản ghi tạo trực tiếp chưa qua migration.
+            conn.execute(
+                "UPDATE clues SET origin = 'explicit_fact' WHERE story_id = ? "
+                "AND source_fact_id IS NOT NULL AND COALESCE(origin, '') IN ('', 'legacy_auto')",
+                (story_id,),
+            )
+            conn.execute(
+                "UPDATE clues SET clue_key = 'manual:' || id WHERE story_id = ? "
+                "AND origin = 'manual' AND COALESCE(clue_key, '') = ''",
+                (story_id,),
+            )
         fact_rows = conn.execute(
-            """
+            f"""
             SELECT f.id, f.subject_name, f.predicate, f.object_name, f.start_chapter,
                    f.world_truth, COALESCE(f.clue_content, '') AS clue_content,
                    COALESCE(f.clue_thread_id, '') AS clue_thread_id,
+                   COALESCE(f.is_clue, 0) AS is_clue,
+                   {("COALESCE(f.tang, '') AS tang, COALESCE(f.do_tin, '') AS do_tin, "
+                     "COALESCE(f.client_key, '') AS client_key,") if has_tang else
+                    "'' AS tang, '' AS do_tin, '' AS client_key,"}
                    e.chapter_id, e.paragraph_id, e.quote_text,
                    c.number AS chapter_number, p.position AS paragraph_position
             FROM facts f
@@ -1750,11 +1792,35 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
             JOIN chapters c ON c.id = e.chapter_id
             LEFT JOIN paragraphs p ON p.id = e.paragraph_id
             WHERE f.story_id = ? AND f.review_status = 'approved'
-              AND COALESCE(f.is_clue, 0) = 1
             ORDER BY c.number ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
             """,
             (story_id,),
         ).fetchall()
+        eligible: dict[str, dict[str, Any]] = {}
+        for row in fact_rows:
+            r = dict(row)
+            if fact_generates_clue(
+                str(r.get("tang") or ""),
+                str(r.get("do_tin") or ""),
+                str(r.get("clue_content") or ""),
+                is_clue=bool(r.get("is_clue")),
+            ):
+                eligible[str(r["id"])] = r
+
+        # Manh mối pending sinh từ dữ kiện không còn đủ điều kiện (A/B, D
+        # thấp, thiếu câu hỏi, bị từ chối/xóa) bị bỏ. Đã trả thì giữ lịch sử.
+        pending_source_rows = conn.execute(
+            "SELECT id, source_fact_id FROM clues WHERE story_id = ? "
+            "AND status = 'pending' AND source_fact_id IS NOT NULL",
+            (story_id,),
+        ).fetchall()
+        for row in pending_source_rows:
+            if str(row["source_fact_id"]) not in eligible:
+                conn.execute(
+                    "DELETE FROM clues WHERE id = ? AND story_id = ? AND status = 'pending'",
+                    (str(row["id"]), story_id),
+                )
+
         valid_thread_ids = {
             str(r["id"])
             for r in conn.execute(
@@ -1763,103 +1829,147 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
         } if conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'story_threads'"
         ).fetchone() else set()
-        existing_by_source = {
-            str(r["source_fact_id"]): dict(r)
+        existing_rows = [
+            dict(r)
             for r in conn.execute(
-                "SELECT id, source_fact_id, content, status, thread_id FROM clues "
-                "WHERE story_id = ? AND source_fact_id IS NOT NULL",
+                f"""
+                SELECT id, source_fact_id, content, status, thread_id, planted_chapter,
+                       chapter_id, paragraph_id, quote_text
+                       {", COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key" if has_origin else ""}
+                FROM clues WHERE story_id = ?
+                """,
                 (story_id,),
             ).fetchall()
+        ]
+        existing_by_source = {
+            str(r["source_fact_id"]): r for r in existing_rows if r.get("source_fact_id")
         }
-        # Hai dữ kiện đã nối cùng một câu hỏi manh mối chỉ tạo một manh mối treo.
-        linked_pairs = conn.execute(
-            "SELECT fact_id, linked_fact_id FROM fact_links WHERE story_id = ?",
-            (story_id,),
-        ).fetchall() if conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fact_links'"
-        ).fetchone() else []
-        linked_to: dict[str, set[str]] = defaultdict(set)
-        for pair in linked_pairs:
-            linked_to[str(pair["fact_id"])].add(str(pair["linked_fact_id"]))
-            linked_to[str(pair["linked_fact_id"])].add(str(pair["fact_id"]))
-
-        seen_linked_content: dict[str, str] = {}
-        for row in fact_rows:
-            r = dict(row)
-            fact_id = str(r["id"])
-            content = (
-                str(r.get("clue_content") or "").strip()
-                or str(r.get("world_truth") or "").strip()
-                or f"{r['subject_name']} {r['predicate']} {r['object_name']}".strip()
+        existing_by_clue_key = {
+            str(r.get("clue_key")): r
+            for r in existing_rows
+            if str(r.get("clue_key") or "")
+        }
+        # Manh mối manual trùng nguyên văn câu hỏi + chương + bằng chứng đã
+        # đại diện cho dữ kiện này; không sinh thêm bản explicit trùng.
+        manual_keys = {
+            (
+                _normalize_clue_key_text(str(r.get("content") or "")),
+                r.get("planted_chapter"),
+                str(r.get("paragraph_id") or ""),
+                _normalize_clue_key_text(str(r.get("quote_text") or "")),
             )
+            for r in existing_rows
+            if r.get("status") == "pending" and str(r.get("origin") or "") == "manual"
+        }
+
+        for fact_id, r in eligible.items():
+            content = str(r.get("clue_content") or "").strip()
+            clue_key = str(r.get("client_key") or "").strip() or f"fact:{fact_id}"
             thread_id = str(r.get("clue_thread_id") or "").strip()
             if thread_id not in valid_thread_ids:
                 thread_id = ""
-            content_key = normalize_for_match(content).lower()
-            duplicate_source = next(
-                (
-                    other_id
-                    for other_id in linked_to.get(fact_id, set())
-                    if seen_linked_content.get(other_id) == content_key
-                    and other_id in existing_by_source
-                ),
-                None,
-            )
-            if duplicate_source is not None and fact_id not in existing_by_source:
-                seen_linked_content[fact_id] = content_key
-                continue
-            seen_linked_content[fact_id] = content_key
-            existing = existing_by_source.get(fact_id)
+            existing = existing_by_source.get(fact_id) or existing_by_clue_key.get(clue_key)
             if existing is not None:
                 if str(existing["status"]) == "pending":
-                    conn.execute(
-                        """
-                        UPDATE clues
-                        SET content = ?, planted_chapter = ?, chapter_id = ?, paragraph_id = ?,
-                            paragraph_position = ?, quote_text = ?, thread_id = ?, is_explicit = 1
-                        WHERE id = ? AND story_id = ?
-                        """,
-                        (
-                            content,
-                            int(r["chapter_number"]),
-                            str(r["chapter_id"]),
-                            r["paragraph_id"],
-                            r["paragraph_position"],
-                            str(r["quote_text"] or ""),
-                            thread_id,
-                            str(existing["id"]),
-                            story_id,
-                        ),
-                    )
+                    if has_origin:
+                        conn.execute(
+                            """
+                            UPDATE clues
+                            SET content = ?, planted_chapter = ?, chapter_id = ?, paragraph_id = ?,
+                                paragraph_position = ?, quote_text = ?, thread_id = ?,
+                                is_explicit = 1, origin = 'explicit_fact', clue_key = ?,
+                                source_fact_id = ?
+                            WHERE id = ? AND story_id = ?
+                            """,
+                            (
+                                content,
+                                int(r["chapter_number"]),
+                                str(r["chapter_id"]),
+                                r["paragraph_id"],
+                                r["paragraph_position"],
+                                str(r["quote_text"] or ""),
+                                thread_id,
+                                clue_key,
+                                fact_id,
+                                str(existing["id"]),
+                                story_id,
+                            ),
+                        )
+                    else:
+                        conn.execute(
+                            """
+                            UPDATE clues
+                            SET content = ?, planted_chapter = ?, chapter_id = ?, paragraph_id = ?,
+                                paragraph_position = ?, quote_text = ?, thread_id = ?, is_explicit = 1
+                            WHERE id = ? AND story_id = ?
+                            """,
+                            (
+                                content,
+                                int(r["chapter_number"]),
+                                str(r["chapter_id"]),
+                                r["paragraph_id"],
+                                r["paragraph_position"],
+                                str(r["quote_text"] or ""),
+                                thread_id,
+                                str(existing["id"]),
+                                story_id,
+                            ),
+                        )
+                # Đã trả: giữ lịch sử, không sinh lại pending.
+                continue
+            manual_key = (
+                _normalize_clue_key_text(content),
+                int(r["chapter_number"]),
+                str(r["paragraph_id"] or ""),
+                _normalize_clue_key_text(str(r["quote_text"] or "")),
+            )
+            if manual_key in manual_keys:
                 continue
             clue_id = str(uuid.uuid4())
-            conn.execute(
-                """
-                INSERT INTO clues (
-                    id, story_id, content, planted_chapter, status, chapter_id, paragraph_id,
-                    paragraph_position, quote_text, thread_id, source_fact_id, is_explicit
-                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, 1)
-                """,
-                (
-                    clue_id,
-                    story_id,
-                    content,
-                    int(r["chapter_number"]),
-                    str(r["chapter_id"]),
-                    r["paragraph_id"],
-                    r["paragraph_position"],
-                    str(r["quote_text"] or ""),
-                    thread_id,
-                    fact_id,
-                ),
-            )
-            existing_by_source[fact_id] = {
-                "id": clue_id,
-                "source_fact_id": fact_id,
-                "content": content,
-                "status": "pending",
-                "thread_id": thread_id,
-            }
+            if has_origin:
+                conn.execute(
+                    """
+                    INSERT INTO clues (
+                        id, story_id, content, planted_chapter, status, chapter_id, paragraph_id,
+                        paragraph_position, quote_text, thread_id, source_fact_id, is_explicit,
+                        origin, clue_key
+                    ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, 1, 'explicit_fact', ?)
+                    """,
+                    (
+                        clue_id,
+                        story_id,
+                        content,
+                        int(r["chapter_number"]),
+                        str(r["chapter_id"]),
+                        r["paragraph_id"],
+                        r["paragraph_position"],
+                        str(r["quote_text"] or ""),
+                        thread_id,
+                        fact_id,
+                        clue_key,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO clues (
+                        id, story_id, content, planted_chapter, status, chapter_id, paragraph_id,
+                        paragraph_position, quote_text, thread_id, source_fact_id, is_explicit
+                    ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, 1)
+                    """,
+                    (
+                        clue_id,
+                        story_id,
+                        content,
+                        int(r["chapter_number"]),
+                        str(r["chapter_id"]),
+                        r["paragraph_id"],
+                        r["paragraph_position"],
+                        str(r["quote_text"] or ""),
+                        thread_id,
+                        fact_id,
+                    ),
+                )
 
         _dedupe_pending_clues(conn, story_id)
 
@@ -1951,21 +2061,6 @@ _CLUE_STOPWORDS = frozenset(
         "sẽ",
     }
 )
-_CLUE_RESOLVE_TERMS = (
-    "đã trả",
-    "giải quyết",
-    "lộ",
-    "thú nhận",
-    "phát hiện",
-    "hoàn thành",
-    "trả lại",
-    "đền đáp",
-    "kết thúc",
-    "lật tẩy",
-    "phá giải",
-)
-
-
 def _extract_clue_tokens(text: str) -> set[str]:
     norm = normalize_for_match(text).lower()
     raw_tokens = re.findall(r"[^\W\d_]{2,}", norm, flags=re.UNICODE)
@@ -2027,17 +2122,23 @@ def _resolve_clue_thread(
 def _load_later_evidence_pool(
     conn: sqlite3.Connection, story_id: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
+    fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
+    has_tang = "tang" in fact_cols
     fact_rows = conn.execute(
-        """
+        f"""
         SELECT c.number AS chapter_number, e.chapter_id, e.paragraph_id,
                p.position AS paragraph_position, e.quote_text,
-               f.subject_name, f.predicate, f.object_name, f.world_truth
+               f.id AS fact_id, f.subject_name, f.predicate, f.object_name, f.world_truth
+               {(", COALESCE(f.tang, '') AS tang, COALESCE(f.thao_tac, '') AS thao_tac, "
+                 "COALESCE(f.lien_quan, '[]') AS lien_quan, "
+                 "COALESCE(f.client_key, '') AS client_key, "
+                 "COALESCE(f.chu_the, '[]') AS chu_the") if has_tang else
+                ", '' AS tang, '' AS thao_tac, '[]' AS lien_quan, '' AS client_key, '[]' AS chu_the"}
         FROM facts f
         JOIN evidences e ON e.id = f.evidence_id
         JOIN chapters c ON c.id = e.chapter_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
         WHERE f.story_id = ? AND f.review_status = 'approved'
-          AND COALESCE(f.fact_tier, 'core') != 'detail'
         ORDER BY c.number ASC, COALESCE(p.position, 0) ASC
         """,
         (story_id,),
@@ -2056,12 +2157,8 @@ def _load_later_evidence_pool(
     facts_pool = [
         {
             **dict(r),
-            "tokens": _extract_clue_tokens(
-                f"{r['subject_name']} {r['predicate']} {r['object_name']} {r['world_truth']} {r['quote_text']}"
-            ),
-            "lower_text": normalize_for_match(
-                f"{r['predicate']} {r['world_truth']} {r['quote_text']}"
-            ).lower(),
+            "lien_quan_list": _parse_json_str_list(dict(r).get("lien_quan")),
+            "chu_the_list": _parse_json_str_list(dict(r).get("chu_the")),
         }
         for r in fact_rows
     ]
@@ -2072,8 +2169,6 @@ def _load_later_evidence_pool(
             "paragraph_id": str(r["paragraph_id"]),
             "paragraph_position": int(r["paragraph_position"]),
             "content": str(r["content"]).strip(),
-            "tokens": _extract_clue_tokens(str(r["content"])),
-            "lower_text": normalize_for_match(str(r["content"])).lower(),
         }
         for r in para_rows
     ]
@@ -2083,68 +2178,176 @@ def _load_later_evidence_pool(
         "UNION ALL SELECT alias_name AS name FROM entity_aliases WHERE story_id = ?",
         (story_id, story_id),
     ).fetchall():
-        entity_tokens.update(_extract_clue_tokens(str(row["name"])))
-    # Chủ thể dữ kiện thường là tên nhân vật; trùng tên nhân vật không đủ
-    # chứng tỏ bằng chứng sau trả lời manh mối. Không loại đối tượng vì đó
-    # thường là chi tiết đặc trưng của manh mối (vd vòng cổ, ngọc bội).
+        entity_tokens.update(tokenize_text(str(row["name"])))
+    # Trùng tên nhân vật/chủ thể không chứng tỏ đoạn sau trả lời manh mối.
     for item in facts_pool:
-        entity_tokens.update(_extract_clue_tokens(str(item.get("subject_name") or "")))
+        entity_tokens.update(tokenize_text(str(item.get("subject_name") or "")))
+        for name in item.get("chu_the_list", []):
+            entity_tokens.update(tokenize_text(str(name)))
     return facts_pool, paras_pool, entity_tokens
 
 
-def _distinctive_clue_overlap(
-    clue_tokens: set[str], evidence_tokens: set[str], entity_tokens: set[str]
-) -> tuple[int, float]:
-    distinctive_clue = clue_tokens - entity_tokens
-    if not distinctive_clue:
-        return 0, 0.0
-    overlap = len(distinctive_clue & (evidence_tokens - entity_tokens))
-    return overlap, overlap / len(distinctive_clue)
-
-
-def _is_relevant_resolution_evidence(overlap: int, coverage: float) -> bool:
-    """Chỉ đề xuất khi trùng ít nhất hai từ đặc trưng và đủ bao phủ manh mối."""
-    return overlap >= 3 or (overlap >= 2 and coverage >= 0.25)
-
-
-_INTIMATE_SCENE_TERMS = (
-    "quan hệ",
-    "làm tình",
-    "trên giường",
-    "nụ hôn",
-    "hôn lên",
-    "hôn môi",
-    "ôm chặt",
-    "cơ thể",
-    "thỏa mãn",
-    "ham muốn",
-    "vuốt ve",
-    "cởi áo",
-    "cởi đồ",
+_RESOLUTION_STOPWORDS = _CLUE_STOPWORDS | frozenset(
+    {
+        "vì",
+        "sao",
+        "gì",
+        "nào",
+        "đâu",
+        "ai",
+        "có",
+        "là",
+        "thì",
+        "mà",
+        "ở",
+        "ra",
+        "lên",
+        "xuống",
+        "vào",
+        "đi",
+        "đến",
+        "từ",
+        "theo",
+        "như",
+        "về",
+        "để",
+        "bằng",
+        "hay",
+        "hoặc",
+        "cả",
+        "đều",
+        "cứ",
+        "hãy",
+        "đừng",
+        "chưa",
+        "đó",
+        "ấy",
+        "nó",
+        "họ",
+        "ta",
+        "mình",
+        "tôi",
+        "bạn",
+        "cô",
+        "cậu",
+        "ông",
+        "bà",
+        "mẹ",
+        "cha",
+        "bố",
+    }
 )
-_ANSWER_SIGNAL_TERMS = _CLUE_RESOLVE_TERMS + (
-    "lý do",
+
+# Dấu hiệu giải đáp rõ ràng: đoạn sau phải tự nói nó đang trả lời, không chỉ
+# nhắc lại nhân vật/chi tiết (cảnh quan hệ, vòng cổ xuất hiện lại...).
+_ANSWER_SIGNAL_TERMS = (
     "hóa ra",
+    "hoá ra",
     "thật ra",
-    "giải thích",
-    "lộ ra",
+    "lý do là",
+    "nguyên nhân là",
     "bí mật là",
-    "nguồn gốc là",
-    "vì vậy",
+    "sự thật là",
+    "chính vì",
+    "sở dĩ",
+    "là vì",
     "bởi vì",
+    "thú nhận",
+    "giải thích rằng",
+    "giải thích là",
+    "lộ ra rằng",
+    "phát hiện ra rằng",
+    "phát hiện rằng",
+    "cuối cùng cũng biết",
+    "cuối cùng đã biết",
+    "đã rõ lý do",
+    "rõ lý do",
+    "trả lời rằng",
+    "nói rõ rằng",
+    "cho biết lý do",
+    "hoàn thành minh ước",
+    "minh ước hoàn thành",
+    "trao trả",
+    "đã trả lại",
+    "trả lại cho",
 )
 
 
-def _is_intimate_scene_without_answer(lower_text: str) -> bool:
-    """Cảnh quan hệ thuần túy không phải bằng chứng trả manh mối.
+def _resolution_tokens(text: str) -> list[str]:
+    return [tok for tok in tokenize_text(text) if tok not in _RESOLUTION_STOPWORDS]
 
-    Chỉ cho qua khi đoạn/dữ kiện đồng thời có dấu hiệu giải đáp rõ ràng
-    (thú nhận, phát hiện, lý do, hóa ra...), tức nó thật sự trả lời câu hỏi
-    mở/seed chứ không chỉ nhắc lại nhân vật hay chi tiết trong cảnh.
+
+def _distinctive_bigrams(tokens: list[str], entity_tokens: set[str]) -> set[tuple[str, str]]:
+    return {
+        (tokens[i], tokens[i + 1])
+        for i in range(len(tokens) - 1)
+        if tokens[i] not in entity_tokens and tokens[i + 1] not in entity_tokens
+    }
+
+
+def _mention_suggestion_score(
+    clue_content: str, quote_text: str, entity_tokens: set[str]
+) -> tuple[int, float, list[str], list[tuple[str, str]]] | None:
+    """Chấm một quote hiển thị theo luật nhắc lại chặt.
+
+    Chỉ xét chính quote sẽ hiển thị (không xét world_truth/object ẩn):
+    bắt buộc dấu hiệu giải đáp rõ, ít nhất một bigram đặc trưng của manh
+    mối xuất hiện nguyên cụm trong quote, overlap >= 3 token đặc trưng và
+    coverage >= 0.5.
     """
-    if not any(term in lower_text for term in _INTIMATE_SCENE_TERMS):
-        return False
-    return not any(term in lower_text for term in _ANSWER_SIGNAL_TERMS)
+    clue_tokens = _resolution_tokens(clue_content)
+    distinctive = [tok for tok in clue_tokens if tok not in entity_tokens]
+    distinctive_set = set(distinctive)
+    if len(distinctive_set) < 3:
+        return None
+    quote_lower = normalize_for_match(quote_text).lower()
+    if not any(term in quote_lower for term in _ANSWER_SIGNAL_TERMS):
+        return None
+    quote_tokens = _resolution_tokens(quote_text)
+    quote_token_set = set(quote_tokens) - entity_tokens
+    matched = sorted(distinctive_set & quote_token_set)
+    overlap = len(matched)
+    coverage = overlap / len(distinctive_set) if distinctive_set else 0.0
+    if overlap < 3 or coverage < 0.5:
+        return None
+    clue_bigrams = _distinctive_bigrams(clue_tokens, entity_tokens)
+    quote_bigrams = {
+        (quote_tokens[i], quote_tokens[i + 1]) for i in range(len(quote_tokens) - 1)
+    }
+    matched_bigrams = sorted(clue_bigrams & quote_bigrams)
+    if not matched_bigrams:
+        return None
+    return overlap, coverage, matched, matched_bigrams
+
+
+def _excerpt_around_match(content: str, clue_content: str, limit: int = 220) -> str:
+    """Cắt đoạn hiển thị quanh dấu hiệu giải đáp để quote chứa phần đã khớp."""
+    if len(content) <= limit:
+        return content
+    lower = normalize_for_match(content).lower()
+    anchor = -1
+    for term in _ANSWER_SIGNAL_TERMS:
+        pos = lower.find(term)
+        if pos >= 0:
+            anchor = pos
+            break
+    if anchor < 0:
+        for tok in _resolution_tokens(clue_content):
+            pos = lower.find(tok)
+            if pos >= 0:
+                anchor = pos
+                break
+    if anchor < 0:
+        return f"{content[: limit - 3]}..."
+    start = max(0, anchor - 60)
+    end = min(len(content), start + limit)
+    start = max(0, end - limit)
+    excerpt = content[start:end].strip()
+    if start > 0:
+        excerpt = f"...{excerpt}"
+    if end < len(content):
+        excerpt = f"{excerpt}..."
+    return excerpt
 
 
 def _suggest_clue_resolution(
@@ -2154,68 +2357,110 @@ def _suggest_clue_resolution(
     facts_pool: list[dict[str, Any]],
     paras_pool: list[dict[str, Any]],
     entity_tokens: set[str] | None = None,
+    clue_refs: set[str] | None = None,
+    planted_paragraph_position: int | None = None,
 ) -> ClueResolutionSuggestion | None:
+    """Hai nhãn đề xuất trả, không lẫn nhau.
+
+    1. ``resolve_link``: dữ kiện ``thao_tac=resolve`` có ``lien_quan`` trỏ
+       tới manh mối này (clue id/clue_key/source fact/client_key). Đây là
+       nhãn duy nhất được duyệt hàng loạt bằng use_suggested.
+    2. ``mention``: đoạn/dữ kiện sau nhắc lại kèm dấu hiệu giải đáp rõ,
+       bigram đặc trưng trong chính quote hiển thị, coverage >= 0.5 và
+       overlap >= 3. Chỉ gợi ý cho tác giả xem.
+    """
     if status != "pending" or planted_chapter is None:
         return None
-    clue_tokens = _extract_clue_tokens(clue_content)
-    if not clue_tokens:
-        return None
     entity_tokens = entity_tokens or set()
+    refs = {ref for ref in (clue_refs or set()) if ref}
 
-    best_fact: tuple[float, dict[str, Any]] | None = None
-    for item in facts_pool:
-        if int(item["chapter_number"]) <= planted_chapter:
-            continue
-        if _is_intimate_scene_without_answer(item["lower_text"]):
-            continue
-        overlap, coverage = _distinctive_clue_overlap(
-            clue_tokens, item["tokens"], entity_tokens
+    def is_after(chapter_number: int, paragraph_position: Any) -> bool:
+        if chapter_number > planted_chapter:
+            return True
+        if chapter_number < planted_chapter:
+            return False
+        if planted_paragraph_position is None or paragraph_position is None:
+            return False
+        return int(paragraph_position) > planted_paragraph_position
+
+    # 1) Link resolve tường minh.
+    resolve_candidates = [
+        item
+        for item in facts_pool
+        if str(item.get("thao_tac") or "").lower() == "resolve"
+        and refs
+        and refs.intersection(str(ref) for ref in item.get("lien_quan_list", []))
+        and is_after(int(item["chapter_number"]), item.get("paragraph_position"))
+    ]
+    if resolve_candidates:
+        hit = min(
+            resolve_candidates,
+            key=lambda item: (
+                int(item["chapter_number"]),
+                int(item.get("paragraph_position") or 0),
+            ),
         )
-        if not _is_relevant_resolution_evidence(overlap, coverage):
-            continue
-        has_resolve_signal = any(term in item["lower_text"] for term in _CLUE_RESOLVE_TERMS)
-        score = overlap * 3 + coverage + (2 if has_resolve_signal else 0)
-        if best_fact is None or score > best_fact[0]:
-            best_fact = (score, item)
-    if best_fact is not None:
-        hit = best_fact[1]
         return ClueResolutionSuggestion(
             chapter_number=int(hit["chapter_number"]),
             chapter_id=str(hit["chapter_id"]),
             paragraph_id=hit["paragraph_id"],
             paragraph_position=hit["paragraph_position"],
             quote_text=str(hit["quote_text"]),
-            reason=f"Trùng khớp dữ kiện đã duyệt ở Chương {hit['chapter_number']}",
+            reason=(
+                f"Có dữ kiện giải đáp (link resolve) ở Chương {hit['chapter_number']}: "
+                "dữ kiện resolve trỏ thẳng tới manh mối này."
+            ),
+            kind="resolve_link",
+            matched_tokens=[],
+            coverage=1.0,
+            overlap=0,
         )
 
-    best_para: tuple[float, dict[str, Any]] | None = None
+    # 2) Nhắc lại kèm dấu hiệu giải đáp, chỉ xét quote sẽ hiển thị.
+    best: tuple[tuple[float, int], dict[str, Any], str, tuple[int, float, list[str], list[tuple[str, str]]]] | None = None
+    for item in facts_pool:
+        if int(item["chapter_number"]) <= planted_chapter:
+            continue
+        quote_text = str(item.get("quote_text") or "")
+        scored = _mention_suggestion_score(clue_content, quote_text, entity_tokens)
+        if scored is None:
+            continue
+        overlap, coverage, _, _ = scored
+        rank = (coverage, overlap)
+        if best is None or rank > best[0]:
+            best = (rank, item, quote_text, scored)
     for para in paras_pool:
         if para["chapter_number"] <= planted_chapter:
             continue
-        if _is_intimate_scene_without_answer(para["lower_text"]):
+        excerpt = _excerpt_around_match(str(para["content"]), clue_content)
+        scored = _mention_suggestion_score(clue_content, excerpt, entity_tokens)
+        if scored is None:
             continue
-        overlap, coverage = _distinctive_clue_overlap(
-            clue_tokens, para["tokens"], entity_tokens
-        )
-        if not _is_relevant_resolution_evidence(overlap, coverage):
-            continue
-        has_resolve_signal = any(term in para["lower_text"] for term in _CLUE_RESOLVE_TERMS)
-        score = overlap * 2 + coverage + (2 if has_resolve_signal else 0)
-        if best_para is None or score > best_para[0]:
-            best_para = (score, para)
-    if best_para is not None:
-        para_hit = best_para[1]
-        raw_content = para_hit["content"]
-        excerpt = raw_content if len(raw_content) <= 220 else f"{raw_content[:217]}..."
-        return ClueResolutionSuggestion(
-            chapter_number=para_hit["chapter_number"],
-            chapter_id=para_hit["chapter_id"],
-            paragraph_id=para_hit["paragraph_id"],
-            paragraph_position=para_hit["paragraph_position"],
-            quote_text=excerpt,
-            reason=f"Đoạn ở Chương {para_hit['chapter_number']} nhắc lại manh mối này",
-        )
-    return None
+        overlap, coverage, _, _ = scored
+        # Ưu tiên dữ kiện đã duyệt hơn đoạn thô khi điểm bằng nhau.
+        rank = (coverage, overlap)
+        if best is None or rank > best[0]:
+            best = (rank, para, excerpt, scored)
+    if best is None:
+        return None
+    _, hit, quote_text, (overlap, coverage, matched, matched_bigrams) = best
+    bigram_text = ", ".join(f"{a} {b}" for a, b in matched_bigrams[:3])
+    return ClueResolutionSuggestion(
+        chapter_number=int(hit["chapter_number"]),
+        chapter_id=str(hit["chapter_id"]),
+        paragraph_id=hit["paragraph_id"],
+        paragraph_position=hit["paragraph_position"],
+        quote_text=quote_text,
+        reason=(
+            f"Đoạn sau nhắc lại và có dấu hiệu giải đáp ở Chương {hit['chapter_number']} "
+            f"(cụm trùng: {bigram_text}; bao phủ {coverage:.0%}, trùng {overlap} từ đặc trưng). "
+            "Chỉ là gợi ý, cần tác giả xác nhận."
+        ),
+        kind="mention",
+        matched_tokens=matched,
+        coverage=round(coverage, 3),
+        overlap=overlap,
+    )
 
 
 def _row_to_clue(
@@ -2257,6 +2502,8 @@ def _row_to_clue(
         thread_name=thread_name,
         source_fact_id=str(data["source_fact_id"]) if data.get("source_fact_id") else None,
         is_explicit=bool(data.get("is_explicit", 1)),
+        origin=str(data.get("origin") or ""),
+        clue_key=str(data.get("clue_key") or ""),
         resolution_suggestion=resolution_suggestion,
     )
 
@@ -2275,7 +2522,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                    chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
+                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
             FROM clues
             WHERE story_id = ? AND status = ?
             ORDER BY COALESCE(planted_chapter, 0) ASC, created_at ASC, id ASC
@@ -2287,7 +2534,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                    chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
+                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
             FROM clues
             WHERE story_id = ?
             ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
@@ -2310,6 +2557,12 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             names_by_id,
             thread_entries,
         )
+        clue_refs = {
+            str(rd.get("id") or ""),
+            str(rd.get("clue_key") or ""),
+            str(rd.get("source_fact_id") or ""),
+            str(rd.get("source_client_key") or ""),
+        }
         suggestion = _suggest_clue_resolution(
             str(rd["content"]),
             planted,
@@ -2317,6 +2570,10 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             facts_pool,
             paras_pool,
             entity_tokens,
+            clue_refs=clue_refs,
+            planted_paragraph_position=(
+                int(rd["paragraph_position"]) if rd.get("paragraph_position") is not None else None
+            ),
         )
         result.append(
             _row_to_clue(
@@ -2376,9 +2633,10 @@ def create_clue(
             """
             INSERT INTO clues (
                 id, story_id, content, planted_chapter, status,
-                chapter_id, paragraph_id, paragraph_position, quote_text, thread_id, is_explicit
+                chapter_id, paragraph_id, paragraph_position, quote_text, thread_id, is_explicit,
+                origin, clue_key
             )
-            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 1)
+            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 1, 'manual', ?)
             """,
             (
                 clue_id,
@@ -2390,13 +2648,14 @@ def create_clue(
                 int(row["paragraph_position"]),
                 clean_quote,
                 clean_thread_id,
+                f"manual:{clue_id}",
             ),
         )
     created = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
+               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
         FROM clues
         WHERE id = ?
         """,
@@ -2439,7 +2698,7 @@ def resolve_clue(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
+               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
         FROM clues
         WHERE id = ?
         """,
@@ -2458,7 +2717,7 @@ def batch_update_clues(
     resolved_chapter: int | None = None,
     due_chapter: int | None = None,
     postpone_reason: str = "",
-    use_suggested: bool = True,
+    use_suggested: bool = False,
 ) -> ClueBatchActionResponse:
     unique_ids = list(dict.fromkeys(cid.strip() for cid in clue_ids if cid.strip()))
     if not unique_ids:
@@ -2480,7 +2739,14 @@ def batch_update_clues(
         for clue in target_clues:
             if action == "resolve":
                 res_ch = resolved_chapter
-                if res_ch is None and use_suggested and clue.resolution_suggestion is not None:
+                if (
+                    res_ch is None
+                    and use_suggested
+                    and clue.resolution_suggestion is not None
+                    and clue.resolution_suggestion.kind == "resolve_link"
+                ):
+                    # Chỉ link resolve tường minh mới được duyệt hàng loạt;
+                    # gợi ý nhắc lại (mention) không tự thành chương trả.
                     res_ch = clue.resolution_suggestion.chapter_number
                 if res_ch is None:
                     res_ch = clue.planted_chapter or fallback_chap
@@ -2541,7 +2807,9 @@ def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenClu
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter,
                postpone_reason, COALESCE(thread_id, '') AS thread_id, source_fact_id,
-               COALESCE(is_explicit, 1) AS is_explicit
+               COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin,
+               COALESCE(clue_key, '') AS clue_key,
+               COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
         FROM clues
         WHERE story_id = ? AND status = 'pending' AND planted_chapter IS NOT NULL
         ORDER BY planted_chapter ASC, id ASC
@@ -2572,6 +2840,8 @@ def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenClu
                     thread_id=str(data.get("thread_id") or ""),
                     source_fact_id=str(data["source_fact_id"]) if data.get("source_fact_id") else None,
                     is_explicit=bool(data.get("is_explicit", 1)),
+                    origin=str(data.get("origin") or ""),
+                    clue_key=str(data.get("clue_key") or ""),
                     chapters_elapsed=elapsed,
                     current_chapter=current_chapter,
                 )
@@ -2644,6 +2914,12 @@ _FACT_BASE_SELECT = """
                     WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
                 )
             ) AS linked_fact_ids_csv,
+            COALESCE(f.tang, '') AS tang, COALESCE(f.thao_tac, '') AS thao_tac,
+            COALESCE(f.xac_thuc, '') AS xac_thuc, COALESCE(f.do_tin, '') AS do_tin,
+            COALESCE(f.ly_do, '') AS ly_do, f.truoc, f.sau,
+            COALESCE(f.lien_quan, '[]') AS lien_quan,
+            COALESCE(f.client_key, '') AS client_key, COALESCE(f.nguon, '') AS nguon,
+            f.nguoi_cung_cap, COALESCE(f.chu_the, '[]') AS chu_the,
             f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
@@ -2709,6 +2985,18 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         has_foreshadowing_gap=_compute_foreshadowing_gap(
             world_truth, char_note, reader_note, start_chap, int(reader_chap) if reader_chap is not None else None
         ),
+        tang=str(data.get("tang") or ""),
+        thao_tac=str(data.get("thao_tac") or ""),
+        xac_thuc=str(data.get("xac_thuc") or ""),
+        do_tin=str(data.get("do_tin") or ""),
+        ly_do=str(data.get("ly_do") or ""),
+        truoc=str(data["truoc"]) if data.get("truoc") else None,
+        sau=str(data["sau"]) if data.get("sau") else None,
+        lien_quan=_parse_json_str_list(data.get("lien_quan")),
+        client_key=str(data.get("client_key") or ""),
+        nguon=str(data.get("nguon") or ""),
+        nguoi_cung_cap=str(data["nguoi_cung_cap"]) if data.get("nguoi_cung_cap") else None,
+        chu_the=_parse_json_str_list(data.get("chu_the")),
     )
 
 
@@ -2800,16 +3088,17 @@ def _apply_import_classification(
     fact_id: str,
     item: FactImportItem,
     resolved_linked_ids: list[str],
-) -> tuple[str, str, str]:
+) -> tuple[str, str, str, bool]:
     has_links = bool(resolved_linked_ids)
+    effective_is_clue, effective_watch = _effective_fact_clue_state(item)
     fact_tier, importance = _resolve_fact_classification(
         item.fact_tier,
         item.importance_level,
-        is_clue=item.is_clue,
+        is_clue=effective_is_clue,
         has_links=has_links,
     )
-    watch_status = _normalize_watch_status(item.watch_status)
-    if has_links:
+    watch_status = effective_watch
+    if has_links and watch_status == "none":
         watch_status = "promoted"
     current = conn.execute(
         "SELECT fact_tier, importance_level, COALESCE(is_tier_pinned, 0) AS pinned "
@@ -2821,7 +3110,7 @@ def _apply_import_classification(
         # Chỉ tín hiệu mới rất rõ (đánh dấu manh mối hoặc nối hint) mới nâng
         # dữ kiện thường đã ghim lên quan trọng.
         pinned_tier = str(current["fact_tier"] or "core")
-        if pinned_tier == "detail" and (item.is_clue or has_links):
+        if pinned_tier == "detail" and (effective_is_clue or has_links):
             fact_tier, importance = "core", "important"
         else:
             fact_tier = pinned_tier
@@ -2830,24 +3119,41 @@ def _apply_import_classification(
         """
         UPDATE facts
         SET fact_tier = ?, importance_level = ?, is_clue = ?, clue_content = ?,
-            clue_thread_id = ?, watch_status = ?, location_name = ?
+            clue_thread_id = ?, watch_status = ?, location_name = ?,
+            tang = ?, thao_tac = ?, xac_thuc = ?, do_tin = ?, ly_do = ?,
+            truoc = ?, sau = ?, lien_quan = ?, client_key = ?, nguon = ?,
+            nguoi_cung_cap = ?, chu_the = ?, certainty = ?, review_status = ?
         WHERE id = ? AND story_id = ?
         """,
         (
             fact_tier,
             importance,
-            1 if item.is_clue else 0,
+            1 if effective_is_clue else 0,
             item.clue_content.strip(),
             item.clue_thread_id.strip(),
             watch_status,
             item.location_name.strip(),
+            (item.tang or "").strip().upper(),
+            (item.thao_tac or "").strip().lower(),
+            (item.xac_thuc or "").strip().lower(),
+            (item.do_tin or "").strip().lower(),
+            (item.ly_do or "").strip(),
+            (item.truoc or "").strip() or None,
+            (item.sau or "").strip() or None,
+            json.dumps([ref.strip() for ref in item.lien_quan if ref.strip()], ensure_ascii=False),
+            item.client_key.strip(),
+            (item.nguon or "").strip().lower(),
+            (item.nguoi_cung_cap or "").strip() or None,
+            json.dumps([name.strip() for name in item.chu_the if name.strip()], ensure_ascii=False),
+            (item.xac_thuc or item.certainty or "").strip().lower(),
+            _effective_review_status(item),
             fact_id,
             story_id,
         ),
     )
     if resolved_linked_ids:
         _link_facts(conn, story_id, fact_id, resolved_linked_ids, item.link_reason)
-    return fact_tier, importance, watch_status
+    return fact_tier, importance, watch_status, effective_is_clue
 
 
 
@@ -2866,6 +3172,11 @@ def import_facts(
     removed_compound_entities = 0
 
     validated: list[tuple[FactImportItem, dict[str, Any], int, int, str]] = []
+    batch_client_keys_all = [other.client_key.strip() for other in items if other.client_key.strip()]
+    duplicate_client_keys = {
+        key for key in batch_client_keys_all if batch_client_keys_all.count(key) > 1
+    }
+    seen_client_keys: set[str] = set()
     for idx, item in enumerate(items, start=1):
         chap_num = item.evidence.chapter_number
         para_pos = item.evidence.paragraph_position
@@ -2929,6 +3240,23 @@ def import_facts(
                 )
             )
             continue
+        field_errors = validate_fact_import_item_fields(item)
+        if item.client_key.strip() in duplicate_client_keys:
+            if item.client_key.strip() in seen_client_keys:
+                field_errors.append(
+                    f"client_key '{item.client_key.strip()}' bị trùng trong cùng lô nạp."
+                )
+            seen_client_keys.add(item.client_key.strip())
+        if field_errors:
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason=" ".join(field_errors),
+                )
+            )
+            continue
         try:
             _normalize_watch_status(item.watch_status)
         except ValueError as exc:
@@ -2971,6 +3299,43 @@ def import_facts(
                 )
             )
             continue
+        missing_lien_quan: list[str] = []
+        for ref in item.lien_quan:
+            clean_ref = ref.strip()
+            if not clean_ref or clean_ref in batch_client_keys:
+                continue
+            fact_ref = conn.execute(
+                "SELECT COALESCE(is_tier_pinned, 0) AS pinned FROM facts "
+                "WHERE story_id = ? AND (id = ? OR client_key = ?) LIMIT 1",
+                (story_id, clean_ref, clean_ref),
+            ).fetchone()
+            clue_ref = conn.execute(
+                "SELECT COALESCE(origin, '') AS origin FROM clues "
+                "WHERE story_id = ? AND (id = ? OR clue_key = ?) LIMIT 1",
+                (story_id, clean_ref, clean_ref),
+            ).fetchone()
+            if fact_ref is None and clue_ref is None:
+                missing_lien_quan.append(clean_ref)
+            elif replace_existing:
+                survives = (
+                    (fact_ref is not None and bool(fact_ref["pinned"]))
+                    or (clue_ref is not None and str(clue_ref["origin"]) == "manual")
+                )
+                if not survives:
+                    missing_lien_quan.append(clean_ref)
+        if missing_lien_quan:
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason=(
+                        "lien_quan trỏ tới dữ kiện/manh mối không tồn tại "
+                        f"(hoặc sẽ bị thay khi replace): {', '.join(missing_lien_quan)}."
+                    ),
+                )
+            )
+            continue
         validated.append((item, para_data, chap_num, para_pos, quote_raw))
 
     if replace_existing and not validated:
@@ -2986,17 +3351,28 @@ def import_facts(
             rejected=rejected,
         )
 
-    seen_batch_keys: dict[tuple[str, str, str, str, str, str], str] = {}
+    seen_batch_keys: dict[tuple[str, str, str, str, str, str, str], str] = {}
     client_key_to_fact_id: dict[str, str] = {}
     pending_classifications: list[tuple[str, FactImportItem]] = []
     with conn:
         if replace_existing and validated:
-            replaced_count = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM facts WHERE story_id = ? AND COALESCE(is_tier_pinned, 0) = 0",
+            replaced_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM facts WHERE story_id = ? AND COALESCE(is_tier_pinned, 0) = 0",
                     (story_id,),
-                ).fetchone()[0]
-            )
+                ).fetchall()
+            ]
+            replaced_count = len(replaced_ids)
+            if replaced_ids:
+                placeholders = ", ".join("?" for _ in replaced_ids)
+                # Xóa manh mối của dữ kiện bị thay cùng transaction; manh mối
+                # manual không nguồn được giữ.
+                conn.execute(
+                    f"DELETE FROM clues WHERE story_id = ? AND source_fact_id IN ({placeholders})",
+                    (story_id, *replaced_ids),
+                )
+            _cleanup_legacy_auto_clues(conn, story_id)
             conn.execute(
                 "DELETE FROM facts WHERE story_id = ? AND COALESCE(is_tier_pinned, 0) = 0",
                 (story_id,),
@@ -3032,6 +3408,7 @@ def import_facts(
                 str(para_data["chapter_id"]),
                 str(para_data["paragraph_id"]),
                 quote_raw.lower(),
+                (item.tang or "").strip().upper(),
             )
             if batch_key in seen_batch_keys:
                 skipped_count += 1
@@ -3053,6 +3430,7 @@ def import_facts(
                   AND e.chapter_id = ?
                   AND e.paragraph_id = ?
                   AND e.quote_text = ?
+                  AND COALESCE(f.tang, '') = ?
                 LIMIT 1
                 """,
                 (
@@ -3063,6 +3441,7 @@ def import_facts(
                     para_data["chapter_id"],
                     para_data["paragraph_id"],
                     quote_raw,
+                    (item.tang or "").strip().upper(),
                 ),
             ).fetchone()
             if duplicate is not None:
@@ -3079,7 +3458,9 @@ def import_facts(
             ev_id = str(uuid.uuid4())
             fact_id = str(uuid.uuid4())
             start_chap = item.start_chapter if item.start_chapter is not None else chap_num
-            review_status = "approved" if item.certainty == "confirmed" else "pending"
+            review_status = _effective_review_status(item)
+            certainty = (item.xac_thuc or item.certainty or "").strip().lower()
+            effective_is_clue, effective_watch = _effective_fact_clue_state(item)
             has_links = bool(
                 [value for value in item.linked_fact_ids if value.strip()]
                 or [value for value in item.linked_client_keys if value.strip()]
@@ -3087,10 +3468,12 @@ def import_facts(
             fact_tier, importance_level = _resolve_fact_classification(
                 item.fact_tier,
                 item.importance_level,
-                is_clue=item.is_clue,
+                is_clue=effective_is_clue,
                 has_links=has_links,
             )
-            watch_status = "promoted" if has_links else _normalize_watch_status(item.watch_status)
+            watch_status = (
+                "promoted" if has_links and effective_watch == "none" else effective_watch
+            )
             evidence_type = _normalize_evidence_type(item.evidence_type)
             conn.execute(
                 """
@@ -3107,9 +3490,11 @@ def import_facts(
                     fact_tier, importance_level, is_clue, clue_content, clue_thread_id,
                     watch_status, location_name, evidence_type,
                     world_truth, character_knowledge_note, reader_seen_note, reader_seen_chapter,
+                    tang, thao_tac, xac_thuc, do_tin, ly_do, truoc, sau, lien_quan,
+                    client_key, nguon, nguoi_cung_cap, chu_the,
                     evidence_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fact_id,
@@ -3120,11 +3505,11 @@ def import_facts(
                     start_chap,
                     item.end_chapter,
                     item.scene_context,
-                    item.certainty,
+                    certainty,
                     review_status,
                     fact_tier,
                     importance_level,
-                    1 if item.is_clue else 0,
+                    1 if effective_is_clue else 0,
                     item.clue_content.strip(),
                     item.clue_thread_id.strip(),
                     watch_status,
@@ -3134,6 +3519,24 @@ def import_facts(
                     item.character_knowledge_note.strip(),
                     item.reader_seen_note.strip(),
                     item.reader_seen_chapter,
+                    (item.tang or "").strip().upper(),
+                    (item.thao_tac or "").strip().lower(),
+                    (item.xac_thuc or "").strip().lower(),
+                    (item.do_tin or "").strip().lower(),
+                    (item.ly_do or "").strip(),
+                    (item.truoc or "").strip() or None,
+                    (item.sau or "").strip() or None,
+                    json.dumps(
+                        [ref.strip() for ref in item.lien_quan if ref.strip()],
+                        ensure_ascii=False,
+                    ),
+                    item.client_key.strip(),
+                    (item.nguon or "").strip().lower(),
+                    (item.nguoi_cung_cap or "").strip() or None,
+                    json.dumps(
+                        [name.strip() for name in item.chu_the if name.strip()],
+                        ensure_ascii=False,
+                    ),
                     ev_id,
                 ),
             )
@@ -3146,7 +3549,7 @@ def import_facts(
                     start_chapter=start_chap,
                     end_chapter=item.end_chapter,
                     scene_context=item.scene_context,
-                    certainty=item.certainty,
+                    certainty=certainty,
                     chapter_id=para_data["chapter_id"],
                     chapter_number=chap_num,
                     paragraph_id=para_data["paragraph_id"],
@@ -3156,7 +3559,7 @@ def import_facts(
                     review_status=review_status,
                     fact_tier=fact_tier,
                     importance_level=importance_level,
-                    is_clue=item.is_clue,
+                    is_clue=effective_is_clue,
                     clue_content=item.clue_content.strip(),
                     clue_thread_id=item.clue_thread_id.strip(),
                     watch_status=watch_status,
@@ -3176,6 +3579,18 @@ def import_facts(
                         start_chap,
                         item.reader_seen_chapter,
                     ),
+                    tang=(item.tang or "").strip().upper(),
+                    thao_tac=(item.thao_tac or "").strip().lower(),
+                    xac_thuc=(item.xac_thuc or "").strip().lower(),
+                    do_tin=(item.do_tin or "").strip().lower(),
+                    ly_do=(item.ly_do or "").strip(),
+                    truoc=(item.truoc or "").strip() or None,
+                    sau=(item.sau or "").strip() or None,
+                    lien_quan=[ref.strip() for ref in item.lien_quan if ref.strip()],
+                    client_key=item.client_key.strip(),
+                    nguon=(item.nguon or "").strip().lower(),
+                    nguoi_cung_cap=(item.nguoi_cung_cap or "").strip() or None,
+                    chu_the=[name.strip() for name in item.chu_the if name.strip()],
                 )
             )
             seen_batch_keys[batch_key] = fact_id
@@ -3210,14 +3625,14 @@ def import_facts(
                 for key in item.linked_client_keys
                 if key.strip() in client_key_to_fact_id
             )
-            fact_tier, importance_level, watch_status = _apply_import_classification(
+            fact_tier, importance_level, watch_status, effective_is_clue = _apply_import_classification(
                 conn, story_id, fact_id, item, resolved_linked_ids
             )
             if fact_id in accepted_by_id:
                 accepted_fact = accepted_by_id[fact_id]
                 accepted_fact.fact_tier = fact_tier
                 accepted_fact.importance_level = importance_level
-                accepted_fact.is_clue = item.is_clue
+                accepted_fact.is_clue = effective_is_clue
                 accepted_fact.clue_content = item.clue_content.strip()
                 accepted_fact.clue_thread_id = item.clue_thread_id.strip()
                 accepted_fact.watch_status = watch_status
@@ -3267,6 +3682,106 @@ def import_facts(
         accepted=accepted,
         rejected=rejected,
     )
+
+
+def process_jsonl_fact_import(
+    conn: sqlite3.Connection,
+    story_id: str,
+    content: str,
+    *,
+    dry_run: bool = True,
+    replace_existing: bool = False,
+    only_first_5_chapters: bool = False,
+) -> JsonlFactImportResponse:
+    """Validator + adapter JSONL A/B/C/D, dry-run mặc định.
+
+    Dry-run trả lỗi/cảnh báo/trường bị mất và bản ``FactImportRequest`` đã
+    chuyển đổi mà không ghi DB. Chỉ khi không còn lỗi và ``dry_run=False``
+    mới gọi ``import_facts``.
+    """
+    paragraphs = [
+        {
+            "chapter_number": int(row["chapter_number"]),
+            "paragraph_position": int(row["paragraph_position"]),
+            "content": str(row["content"]),
+        }
+        for row in conn.execute(
+            """
+            SELECT c.number AS chapter_number, p.position AS paragraph_position, p.content
+            FROM paragraphs p JOIN chapters c ON c.id = p.chapter_id
+            WHERE p.story_id = ? AND c.story_id = ?
+            ORDER BY c.number ASC, p.position ASC
+            """,
+            (story_id, story_id),
+        ).fetchall()
+    ]
+    known_fact_ids: dict[str, str] = {}
+    for row in conn.execute(
+        "SELECT id, COALESCE(client_key, '') AS client_key FROM facts WHERE story_id = ?",
+        (story_id,),
+    ).fetchall():
+        known_fact_ids[str(row["id"])] = str(row["id"])
+        if str(row["client_key"]).strip():
+            known_fact_ids.setdefault(str(row["client_key"]).strip(), str(row["id"]))
+    known_ids: set[str] = set(known_fact_ids)
+    for row in conn.execute(
+        "SELECT id, COALESCE(clue_key, '') AS clue_key FROM clues WHERE story_id = ?",
+        (story_id,),
+    ).fetchall():
+        known_ids.add(str(row["id"]))
+        if str(row["clue_key"]).strip():
+            known_ids.add(str(row["clue_key"]).strip())
+
+    adapted = adapt_jsonl_to_fact_import(
+        content,
+        known_ids=known_ids,
+        known_fact_ids=known_fact_ids,
+        paragraphs=paragraphs,
+        replace_existing=replace_existing,
+        only_first_5_chapters=only_first_5_chapters,
+    )
+    errors = [JsonlIssueItem(**issue.to_dict()) for issue in adapted.errors]
+    warnings = [JsonlIssueItem(**issue.to_dict()) for issue in adapted.warnings]
+    if replace_existing and adapted.request is not None:
+        batch_keys = {fact.client_key for fact in adapted.request.facts if fact.client_key}
+        for fact in adapted.request.facts:
+            external_refs = [ref for ref in fact.lien_quan if ref not in batch_keys]
+            if external_refs:
+                warnings.append(
+                    JsonlIssueItem(
+                        line=0,
+                        client_key=fact.client_key,
+                        field="lien_quan",
+                        severity="warning",
+                        message=(
+                            "Replace sẽ thay dữ kiện cũ; lien_quan trỏ ra ngoài file "
+                            f"({', '.join(external_refs)}) chỉ còn đúng nếu đích là dữ kiện "
+                            "đã ghim hoặc manh mối manual."
+                        ),
+                    )
+                )
+    response = JsonlFactImportResponse(
+        story_id=story_id,
+        ok=adapted.ok,
+        dry_run=dry_run,
+        fact_count=len(adapted.request.facts) if adapted.request else 0,
+        errors=errors,
+        warnings=warnings,
+        lost_fields=adapted.lost_fields,
+        request=adapted.request,
+        import_result=None,
+    )
+    if dry_run or not adapted.ok or adapted.request is None:
+        return response
+    response.import_result = import_facts(
+        conn,
+        story_id,
+        adapted.request.facts,
+        only_first_5_chapters=only_first_5_chapters,
+        replace_existing=replace_existing,
+    )
+    response.ok = response.import_result.rejected_count == 0
+    return response
 
 
 def list_review_queue(
@@ -3432,7 +3947,8 @@ def update_fact_classification(
     existing = conn.execute(
         """
         SELECT fact_tier, importance_level, is_clue, clue_content, clue_thread_id,
-               watch_status, location_name
+               watch_status, location_name, COALESCE(tang, '') AS tang,
+               COALESCE(do_tin, '') AS do_tin
         FROM facts WHERE id = ? AND story_id = ?
         """,
         (fact_id, story_id),
@@ -3440,7 +3956,19 @@ def update_fact_classification(
     if existing is None:
         return None
     current = dict(existing)
-    next_is_clue = bool(current.get("is_clue")) if is_clue is None else bool(is_clue)
+    next_clue_content = (
+        clue_content.strip()
+        if clue_content is not None
+        else str(current.get("clue_content") or "")
+    )
+    requested_is_clue = bool(current.get("is_clue")) if is_clue is None else bool(is_clue)
+    # A/B không thành manh mối qua đường sửa phân cấp; C/D vẫn cần câu hỏi.
+    next_is_clue = fact_generates_clue(
+        str(current.get("tang") or ""),
+        str(current.get("do_tin") or ""),
+        next_clue_content,
+        is_clue=requested_is_clue,
+    )
     next_linked_ids = linked_fact_ids or []
     next_tier, next_importance = _resolve_fact_classification(
         fact_tier if fact_tier is not None else str(current.get("fact_tier") or "core"),
@@ -3453,7 +3981,9 @@ def update_fact_classification(
     next_watch = _normalize_watch_status(
         watch_status if watch_status is not None else str(current.get("watch_status") or "none")
     )
-    if next_linked_ids:
+    if str(current.get("tang") or "").upper() == "D" and str(current.get("do_tin") or "").lower() == "thap":
+        next_watch = "watching"
+    elif next_linked_ids and next_watch == "none":
         next_watch = "promoted"
     next_thread_id = (
         clue_thread_id.strip()
@@ -3479,9 +4009,7 @@ def update_fact_classification(
                 next_tier,
                 next_importance,
                 1 if next_is_clue else 0,
-                clue_content.strip()
-                if clue_content is not None
-                else str(current.get("clue_content") or ""),
+                next_clue_content,
                 next_thread_id,
                 next_watch,
                 location_name.strip()
@@ -3586,6 +4114,12 @@ def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[Fac
                     WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
                 )
             ) AS linked_fact_ids_csv,
+            COALESCE(f.tang, '') AS tang, COALESCE(f.thao_tac, '') AS thao_tac,
+            COALESCE(f.xac_thuc, '') AS xac_thuc, COALESCE(f.do_tin, '') AS do_tin,
+            COALESCE(f.ly_do, '') AS ly_do, f.truoc, f.sau,
+            COALESCE(f.lien_quan, '[]') AS lien_quan,
+            COALESCE(f.client_key, '') AS client_key, COALESCE(f.nguon, '') AS nguon,
+            f.nguoi_cung_cap, COALESCE(f.chu_the, '[]') AS chu_the,
             f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
@@ -3890,8 +4424,9 @@ def seed_demo_stories(conn: sqlite3.Connection) -> list[StorySummary]:
                 )
             for clue_id, content, status in clues:
                 conn.execute(
-                    "INSERT OR IGNORE INTO clues (id, story_id, content, status) VALUES (?, ?, ?, ?)",
-                    (clue_id, story_id, content, status),
+                    "INSERT OR IGNORE INTO clues (id, story_id, content, status, origin, clue_key) "
+                    "VALUES (?, ?, ?, ?, 'manual', ?)",
+                    (clue_id, story_id, content, status, f"manual:{clue_id}"),
                 )
 
     from .timeline import seed_demo_timeline

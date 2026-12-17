@@ -52,12 +52,12 @@ def _seed_two_stories(db_path: Path) -> None:
                 ("e1-loc", "truyen-1", "location", "Thành Nam"),
             )
             conn.execute(
-                "INSERT INTO clues (id, story_id, content, status) VALUES (?, ?, ?, ?)",
-                ("cl1-1", "truyen-1", "Mảnh ngọc vỡ ở chương 1", "pending"),
+                "INSERT INTO clues (id, story_id, content, status, origin, clue_key) VALUES (?, ?, ?, ?, ?, ?)",
+                ("cl1-1", "truyen-1", "Mảnh ngọc vỡ ở chương 1", "pending", "manual", "manual:cl1-1"),
             )
             conn.execute(
-                "INSERT INTO clues (id, story_id, content, status) VALUES (?, ?, ?, ?)",
-                ("cl1-2", "truyen-1", "Bức thư mật đã giải", "resolved"),
+                "INSERT INTO clues (id, story_id, content, status, origin, clue_key) VALUES (?, ?, ?, ?, ?, ?)",
+                ("cl1-2", "truyen-1", "Bức thư mật đã giải", "resolved", "manual", "manual:cl1-2"),
             )
 
             # Truyện 2: 1 chương, 4 nhân vật, 3 manh mối đang chờ
@@ -72,8 +72,8 @@ def _seed_two_stories(db_path: Path) -> None:
                 )
             for idx in range(1, 4):
                 conn.execute(
-                    "INSERT INTO clues (id, story_id, content, status) VALUES (?, ?, ?, ?)",
-                    (f"cl2-{idx}", "truyen-2", f"Manh mối {idx}", "pending"),
+                    "INSERT INTO clues (id, story_id, content, status, origin, clue_key) VALUES (?, ?, ?, ?, ?, ?)",
+                    (f"cl2-{idx}", "truyen-2", f"Manh mối {idx}", "pending", "manual", f"manual:cl2-{idx}"),
                 )
     finally:
         conn.close()

@@ -106,7 +106,9 @@ def _capture_snapshot_dict(conn: sqlite3.Connection, story_id: str) -> dict[str,
                    scene_context, certainty, review_status, fact_tier, importance_level,
                    is_clue, clue_content, clue_thread_id, watch_status, location_name,
                    is_tier_pinned, evidence_type, world_truth, character_knowledge_note,
-                   reader_seen_note, reader_seen_chapter, evidence_id
+                   reader_seen_note, reader_seen_chapter, tang, thao_tac, xac_thuc,
+                   do_tin, ly_do, truoc, sau, lien_quan, client_key, nguon,
+                   nguoi_cung_cap, chu_the, evidence_id
             FROM facts WHERE story_id = ?
             """,
             (story_id,),
@@ -118,7 +120,7 @@ def _capture_snapshot_dict(conn: sqlite3.Connection, story_id: str) -> dict[str,
             """
             SELECT id, content, planted_chapter, resolved_chapter, status, chapter_id,
                    paragraph_id, paragraph_position, quote_text, thread_id, due_chapter,
-                   postpone_reason, source_fact_id, is_explicit
+                   postpone_reason, source_fact_id, is_explicit, origin, clue_key
             FROM clues WHERE story_id = ?
             """,
             (story_id,),
@@ -227,8 +229,8 @@ def rollback_story_snapshot(
                 INSERT INTO clues (
                     id, story_id, content, planted_chapter, resolved_chapter, status,
                     chapter_id, paragraph_id, paragraph_position, quote_text, thread_id,
-                    due_chapter, postpone_reason, source_fact_id, is_explicit
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    due_chapter, postpone_reason, source_fact_id, is_explicit, origin, clue_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cl["id"],
@@ -246,6 +248,8 @@ def rollback_story_snapshot(
                     cl.get("postpone_reason", ""),
                     cl.get("source_fact_id"),
                     int(cl.get("is_explicit", 1)),
+                    str(cl.get("origin") or ("explicit_fact" if cl.get("source_fact_id") else "manual")),
+                    str(cl.get("clue_key") or ""),
                 ),
             )
         conn.execute("DELETE FROM facts WHERE story_id = ?", (story_id,))
@@ -257,8 +261,10 @@ def rollback_story_snapshot(
                     end_chapter, scene_context, certainty, review_status, fact_tier,
                     importance_level, is_clue, clue_content, clue_thread_id, watch_status,
                     location_name, is_tier_pinned, evidence_type, world_truth,
-                    character_knowledge_note, reader_seen_note, reader_seen_chapter, evidence_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    character_knowledge_note, reader_seen_note, reader_seen_chapter,
+                    tang, thao_tac, xac_thuc, do_tin, ly_do, truoc, sau, lien_quan,
+                    client_key, nguon, nguoi_cung_cap, chu_the, evidence_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     f["id"],
@@ -284,6 +290,18 @@ def rollback_story_snapshot(
                     f.get("character_knowledge_note", ""),
                     f.get("reader_seen_note", ""),
                     f.get("reader_seen_chapter"),
+                    str(f.get("tang") or ""),
+                    str(f.get("thao_tac") or ""),
+                    str(f.get("xac_thuc") or ""),
+                    str(f.get("do_tin") or ""),
+                    str(f.get("ly_do") or ""),
+                    f.get("truoc"),
+                    f.get("sau"),
+                    str(f.get("lien_quan") or "[]"),
+                    str(f.get("client_key") or ""),
+                    str(f.get("nguon") or ""),
+                    f.get("nguoi_cung_cap"),
+                    str(f.get("chu_the") or "[]"),
                     f["evidence_id"],
                 ),
             )

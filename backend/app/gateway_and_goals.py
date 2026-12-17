@@ -318,8 +318,9 @@ def gateway_write_note(
     conn.execute(
         """
         INSERT INTO clues (
-            id, story_id, content, planted_chapter, status, quote_text, is_explicit, created_at
-        ) VALUES (?, ?, ?, ?, 'pending', ?, 1, datetime('now'))
+            id, story_id, content, planted_chapter, status, quote_text, is_explicit,
+            origin, clue_key, created_at
+        ) VALUES (?, ?, ?, ?, 'pending', ?, 1, 'manual', ?, datetime('now'))
         """,
         (
             clue_id,
@@ -327,6 +328,7 @@ def gateway_write_note(
             f"{title.strip()}: {note_text.strip()}",
             max(1, int(planted_chapter)),
             f"[Agent: {token_record['agent_name']}] {note_text.strip()}",
+            f"manual:{clue_id}",
         ),
     )
     conn.commit()
