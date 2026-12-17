@@ -27,7 +27,7 @@ from app.contradictions import (
     list_contradictions,
     run_contradiction_checks,
 )
-from app.backup import create_backup, export_story_facts_json
+from app.backup import create_backup, export_story_facts_json, restore_uploaded_backup_to_isolated_dir
 from app.consistency_p1b import (
     add_story_timeline_event,
     check_story_timeline_events,
@@ -212,6 +212,7 @@ from app.schemas import (
     TimelineQueryRequest,
     TimelineCharacterPlacementRequest,
     TimelineResponse,
+    BackupRestoreFileResponse,
     CandidateCreateRequest,
     CandidateResolveRequest,
     ChapterDetailResponse,
@@ -1221,6 +1222,23 @@ def export_story_facts(story_id: str, request: Request) -> dict[str, object]:
 def run_manual_backup(request: Request) -> dict[str, str]:
     backup_dir = create_backup(request.app.state.db_path)
     return {"backup_dir": str(backup_dir)}
+
+
+@router.post("/backup/restore-file", response_model=BackupRestoreFileResponse)
+async def restore_backup_file(
+    request: Request,
+    file: UploadFile = File(...),
+) -> BackupRestoreFileResponse:
+    content = await file.read()
+    try:
+        result = restore_uploaded_backup_to_isolated_dir(
+            file.filename or "backup.zip",
+            content,
+            active_db_path=request.app.state.db_path,
+        )
+        return BackupRestoreFileResponse(**result)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/backup/dropbox/status", response_model=DropboxStatusResponse)

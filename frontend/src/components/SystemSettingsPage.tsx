@@ -3,10 +3,13 @@ import {
   changePassword,
   fetchSystemSettings,
   moveStoragePath,
+  restoreBackupFile,
   saveSystemSettings,
+  type BackupRestoreFileResponse,
   type StorySummary,
   type SystemSettingsResponse,
 } from '../api/stories'
+import { FileDropzone, inspectBackupFile, type DropzoneFileEntry } from './FileDropzone'
 
 interface SystemSettingsPageProps {
   stories?: StorySummary[]
@@ -62,6 +65,29 @@ export function SystemSettingsPage({
   const [serverPort, setServerPort] = useState(8000)
   const [tunnelUrl, setTunnelUrl] = useState('')
   const [autostartEnabled, setAutostartEnabled] = useState(false)
+
+  // Khôi phục thử từ tệp sao lưu cục bộ
+  const [backupEntries, setBackupEntries] = useState<DropzoneFileEntry[]>([])
+  const [backupRestoreResult, setBackupRestoreResult] = useState<BackupRestoreFileResponse | null>(null)
+
+  async function handleRestoreBackupFile() {
+    const file = backupEntries[0]?.file
+    if (!file) return
+    setBusy('restore-file')
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await restoreBackupFile(file)
+      setBackupRestoreResult(res)
+      setNotice(
+        `Đã kiểm tra & giải nén "${res.filename}" vào thư mục riêng (${res.story_count} truyện, ${res.chapter_count} chương). Kho đang chạy vẫn giữ nguyên.`,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không khôi phục được tệp sao lưu.')
+    } finally {
+      setBusy(null)
+    }
+  }
 
   // Nhóm Sao lưu
   const [localBackupMinutes, setLocalBackupMinutes] = useState(0)
@@ -481,6 +507,54 @@ export function SystemSettingsPage({
           </button>
         </div>
       </form>
+
+      {/* Khôi phục thử từ tệp sao lưu */}
+      <section className="panel-card">
+        <h3>Khôi phục thử từ tệp sao lưu</h3>
+        <p className="panel-desc" style={{ marginTop: 0 }}>
+          Kéo thả tệp <code>.zip</code>, <code>.sqlite3</code> hoặc <code>.db</code> vào đây để kiểm tra và giải nén vào thư mục thử nghiệm riêng. Kho đang chạy tuyệt đối không bị ghi đè.
+        </p>
+        <div className="upload-controls">
+          <FileDropzone
+            ariaLabel="Chọn tệp sao lưu để khôi phục thử"
+            accept=".zip,.sqlite3,.db"
+            allowedExtensions={['.zip', '.sqlite3', '.db']}
+            maxBytes={100 * 1024 * 1024}
+            multiple={false}
+            helperText="Chỉ nhận 1 tệp sao lưu (.zip, .sqlite3, .db) · tối đa 100 MB"
+            items={backupEntries}
+            onItemsChange={(next) => {
+              setBackupEntries(next)
+              setBackupRestoreResult(null)
+            }}
+            inspectFile={inspectBackupFile}
+            disabled={busy !== null}
+          />
+          <div>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={backupEntries.length === 0 || busy !== null}
+              onClick={() => void handleRestoreBackupFile()}
+            >
+              {busy === 'restore-file' ? 'Đang kiểm tra & giải nén...' : 'Khôi phục thử từ tệp sao lưu'}
+            </button>
+          </div>
+        </div>
+        {backupRestoreResult && (
+          <div className="report-box" style={{ marginTop: '0.75rem' }}>
+            <p style={{ margin: '0 0 0.3rem' }}>
+              <strong>Kết quả kiểm tra bản sao lưu:</strong> {backupRestoreResult.story_count} truyện ·{' '}
+              {backupRestoreResult.chapter_count} chương
+              {backupRestoreResult.facts_files.length > 0 &&
+                ` · ${backupRestoreResult.facts_files.length} tệp dữ kiện`}
+            </p>
+            <p className="muted-text" style={{ margin: 0, wordBreak: 'break-all' }}>
+              Thư mục thử nghiệm: <code>{backupRestoreResult.restored_dir}</code>
+            </p>
+          </div>
+        )}
+      </section>
 
       {/* 5. Giao diện & 6. Dòng thời gian */}
       <section className="panel-card">

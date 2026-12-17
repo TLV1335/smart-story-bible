@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
   type DragEvent,
   type FormEvent,
   type MouseEvent,
@@ -30,6 +29,7 @@ import {
   type TimelineResponse,
 } from '../api/stories'
 import { TimelineLocationEditor } from './TimelineLocationEditor'
+import { FileDropzone, inspectImageFile, type DropzoneFileEntry } from './FileDropzone'
 
 const LEVEL_LABELS: Record<string, string> = {
   realm: 'Vùng đất',
@@ -221,6 +221,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   // Chỉnh hồ sơ nhân vật tại mốc
   const [editCharFaction, setEditCharFaction] = useState('')
   const [editCharStatus, setEditCharStatus] = useState('alive')
+  const [avatarEntries, setAvatarEntries] = useState<DropzoneFileEntry[]>([])
 
   const stageViewportRef = useRef<HTMLDivElement | null>(null)
   const mapCanvasRef = useRef<HTMLDivElement | null>(null)
@@ -634,19 +635,24 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     }
   }
 
-  async function handleAvatarUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
+  useEffect(() => {
+    setAvatarEntries([])
+  }, [selectedChar?.character_id])
+
+  async function handleAvatarUpload() {
+    const file = avatarEntries[0]?.file
     if (!file || !selectedChar) return
     setBusy(true)
     setErr(null)
     try {
       await uploadCharacterAvatar(storyId, selectedChar.character_id, file)
+      setAvatarEntries([])
       await loadTimeline()
+      setNotice(`Đã cập nhật ảnh 2D cho ${selectedChar.primary_name}.`)
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Không tải lên được ảnh nhân vật.')
     } finally {
       setBusy(false)
-      e.target.value = ''
     }
   }
 
@@ -1198,10 +1204,32 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
               </form>
 
               <div className="profile-section">
-                <label className="upload-avatar-label">
-                  Tải ảnh 2D từ máy (lưu cục bộ):
-                  <input type="file" accept=".png,.jpg,.jpeg,.webp" onChange={handleAvatarUpload} disabled={busy} />
-                </label>
+                <div className="upload-avatar-label">
+                  <span>Tải ảnh 2D từ máy (lưu cục bộ):</span>
+                  <FileDropzone
+                    ariaLabel={`Chọn ảnh 2D cho ${selectedChar.primary_name}`}
+                    accept=".png,.jpg,.jpeg,.webp"
+                    allowedExtensions={['.png', '.jpg', '.jpeg', '.webp']}
+                    maxBytes={2 * 1024 * 1024}
+                    multiple={false}
+                    compact
+                    helperText="Chỉ nhận 1 ảnh .png, .jpg, .jpeg, .webp · tối đa 2 MB"
+                    items={avatarEntries}
+                    onItemsChange={setAvatarEntries}
+                    inspectFile={inspectImageFile}
+                    disabled={busy}
+                  />
+                  {avatarEntries.length > 0 && (
+                    <button
+                      type="button"
+                      className="primary-button compact-button"
+                      disabled={busy}
+                      onClick={() => void handleAvatarUpload()}
+                    >
+                      {busy ? 'Đang tải lên...' : 'Lưu ảnh nhân vật'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {selectedChar.quote_text && (

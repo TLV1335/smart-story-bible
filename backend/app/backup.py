@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import shutil
 import sqlite3
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+MAX_UPLOADED_BACKUP_BYTES = 100 * 1024 * 1024
+SQLITE_MAGIC_HEADER = b"SQLite format 3\x00"
+
+
+def _resolve_default_backup_root(db_path: Path) -> Path:
+    parent_dir = db_path.parent
+    grandparent = db_path.parents[1] if len(db_path.parents) > 1 else parent_dir
+    if grandparent == Path("/") or parent_dir == Path("/tmp") or not os.access(grandparent, os.W_OK):
+        return (parent_dir / "backups").resolve()
+    return (grandparent / "backups").resolve()
 
 
 def create_backup(
@@ -20,7 +34,7 @@ def create_backup(
     if not src_db.is_file():
         raise FileNotFoundError("Không tìm thấy tệp cơ sở dữ liệu nguồn để sao lưu.")
 
-    root = Path(backup_root).resolve() if backup_root else src_db.parents[1] / "backups"
+    root = Path(backup_root).resolve() if backup_root else _resolve_default_backup_root(src_db)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     dest_dir = root / f"backup-{stamp}"
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -155,4 +169,110 @@ def export_story_facts_json(conn: sqlite3.Connection, story_id: str) -> dict[str
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "facts_count": len(facts_out),
         "facts": facts_out,
+    }
+
+
+def _inspect_sqlite_counts(db_file: Path) -> tuple[int, int]:
+    """Kiểm tra tính toàn vẹn của tệp SQLite sao lưu và đếm số truyện, số chương."""
+    try:
+        conn = sqlite3.connect(f"file:{db_file.resolve()}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise ValueError("Không mở được tệp cơ sở dữ liệu SQLite.") from exc
+    try:
+        check_row = conn.execute("PRAGMA quick_check").fetchone()
+        if not check_row or str(check_row[0]).lower() != "ok":
+            raise ValueError("Tệp SQLite bị hỏng hoặc không vượt qua kiểm tra toàn vẹn.")
+        tables = {
+            str(r[0])
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        story_count = (
+            int(conn.execute("SELECT COUNT(*) FROM stories").fetchone()[0])
+            if "stories" in tables
+            else 0
+        )
+        chapter_count = (
+            int(conn.execute("SELECT COUNT(*) FROM chapters").fetchone()[0])
+            if "chapters" in tables
+            else 0
+        )
+        return story_count, chapter_count
+    except sqlite3.DatabaseError as exc:
+        raise ValueError("Tệp sao lưu không phải cơ sở dữ liệu SQLite hợp lệ.") from exc
+    finally:
+        conn.close()
+
+
+def restore_uploaded_backup_to_isolated_dir(
+    filename: str,
+    content: bytes,
+    active_db_path: Path | str,
+) -> dict[str, Any]:
+    """Kiểm tra và giải nén tệp sao lưu tải lên vào thư mục thử nghiệm riêng, không ghi đè kho đang chạy."""
+    clean_name = Path(filename or "backup.zip").name
+    ext = Path(clean_name).suffix.lower()
+    if ext not in {".zip", ".sqlite3", ".db"}:
+        raise ValueError("Định dạng sao lưu không hợp lệ. Chỉ nhận .zip, .sqlite3 hoặc .db.")
+    if not content:
+        raise ValueError("Tệp sao lưu rỗng (0 byte).")
+    if len(content) > MAX_UPLOADED_BACKUP_BYTES:
+        raise ValueError("Tệp sao lưu vượt quá giới hạn 100 MB.")
+
+    active_resolved = Path(active_db_path).resolve()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    dest_dir = (_resolve_default_backup_root(active_resolved) / f"restored-upload-{stamp}").resolve()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    facts_files: list[str] = []
+    restored_db_path: Path | None = None
+    story_count = 0
+    chapter_count = 0
+
+    try:
+        if ext in {".sqlite3", ".db"}:
+            if not content.startswith(SQLITE_MAGIC_HEADER):
+                raise ValueError("Tệp không có chữ ký SQLite hợp lệ.")
+            target_db = (dest_dir / "story_bible.sqlite3").resolve()
+            if target_db == active_resolved:
+                raise ValueError("Không được khôi phục đè lên cơ sở dữ liệu đang sử dụng.")
+            target_db.write_bytes(content)
+            story_count, chapter_count = _inspect_sqlite_counts(target_db)
+            restored_db_path = target_db
+        else:
+            try:
+                zf = zipfile.ZipFile(io.BytesIO(content))
+            except zipfile.BadZipFile as exc:
+                raise ValueError("Tệp nén .zip bị hỏng hoặc không hợp lệ.") from exc
+            with zf:
+                members = [info for info in zf.infolist() if not info.is_dir()]
+                if not members:
+                    raise ValueError("Gói sao lưu .zip không chứa tệp nào.")
+                for info in members:
+                    member_path = Path(info.filename)
+                    if member_path.is_absolute() or ".." in member_path.parts:
+                        raise ValueError("Gói sao lưu .zip chứa đường dẫn không an toàn.")
+                    target = (dest_dir / member_path).resolve()
+                    if not target.is_relative_to(dest_dir) or target == active_resolved:
+                        raise ValueError("Đường dẫn giải nén vượt ngoài thư mục thử nghiệm cho phép.")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    if member_path.suffix.lower() in {".sqlite3", ".db"} and restored_db_path is None:
+                        restored_db_path = target
+                    elif member_path.suffix.lower() == ".json" and "facts" in member_path.parts:
+                        facts_files.append(member_path.name)
+            if restored_db_path is not None:
+                story_count, chapter_count = _inspect_sqlite_counts(restored_db_path)
+    except Exception:
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        raise
+
+    return {
+        "restored_dir": str(dest_dir),
+        "db_path": str(restored_db_path) if restored_db_path else "",
+        "filename": clean_name,
+        "size_bytes": len(content),
+        "story_count": story_count,
+        "chapter_count": chapter_count,
+        "facts_files": facts_files,
     }
