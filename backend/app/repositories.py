@@ -1538,26 +1538,41 @@ def _infer_knowledge_state(note: str) -> str:
 
 
 def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
-    """Xóa manh mối do bộ tự đồng bộ cũ sinh ra, giữ manh mối thủ công có câu gốc."""
+    """Xóa manh mối treo do bộ tự đồng bộ cũ sinh ra.
+
+    Manh mối cũ có thể đã được bổ sung câu gốc và tuyến truyện, nên hai
+    trường đó không còn là dấu hiệu phân biệt với manh mối thủ công. Chỉ xóa
+    khi nội dung khớp nguyên văn (bỏ hoa/thường và dấu chấm cuối) với một dữ
+    kiện hiện tại, đồng thời trùng đoạn bằng chứng hoặc câu gốc của dữ kiện.
+    Nếu dữ kiện đó được đánh dấu manh mối, bước đồng bộ ngay sau sẽ giữ/tạo
+    bản có source_fact_id. Manh mối thủ công có nội dung riêng, manh mối đã
+    trả, có hạn hoặc đang gác lại đều được giữ.
+    """
     conn.execute(
         """
         DELETE FROM clues
         WHERE story_id = ?
+          AND status = 'pending'
           AND source_fact_id IS NULL
-          AND COALESCE(quote_text, '') = ''
-          AND COALESCE(thread_id, '') = ''
           AND due_chapter IS NULL
           AND COALESCE(postpone_reason, '') = ''
-          AND paragraph_id IS NOT NULL
           AND EXISTS (
               SELECT 1
               FROM facts f
               JOIN evidences e ON e.id = f.evidence_id
               WHERE f.story_id = clues.story_id
-                AND e.paragraph_id = clues.paragraph_id
-                AND LOWER(TRIM(clues.content)) IN (
-                    LOWER(TRIM(COALESCE(f.world_truth, ''))),
-                    LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name))
+                AND (
+                    (clues.paragraph_id IS NOT NULL AND e.paragraph_id = clues.paragraph_id)
+                    OR (
+                        COALESCE(clues.quote_text, '') != ''
+                        AND LOWER(TRIM(clues.quote_text, ' .')) =
+                            LOWER(TRIM(COALESCE(e.quote_text, ''), ' .'))
+                    )
+                )
+                AND LOWER(TRIM(clues.content, ' .')) IN (
+                    LOWER(TRIM(COALESCE(f.world_truth, ''), ' .')),
+                    LOWER(TRIM(COALESCE(f.clue_content, ''), ' .')),
+                    LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name, ' .'))
                 )
           )
         """,
