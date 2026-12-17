@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS clues (
     thread_id TEXT NOT NULL DEFAULT '',
     source_fact_id TEXT,
     is_explicit INTEGER NOT NULL DEFAULT 1,
+    origin TEXT NOT NULL DEFAULT '',
+    clue_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE
 );
@@ -130,6 +132,18 @@ CREATE TABLE IF NOT EXISTS facts (
     character_knowledge_note TEXT NOT NULL DEFAULT '',
     reader_seen_note TEXT NOT NULL DEFAULT '',
     reader_seen_chapter INTEGER,
+    tang TEXT NOT NULL DEFAULT '',
+    thao_tac TEXT NOT NULL DEFAULT '',
+    xac_thuc TEXT NOT NULL DEFAULT '',
+    do_tin TEXT NOT NULL DEFAULT '',
+    ly_do TEXT NOT NULL DEFAULT '',
+    truoc TEXT,
+    sau TEXT,
+    lien_quan TEXT NOT NULL DEFAULT '[]',
+    client_key TEXT NOT NULL DEFAULT '',
+    nguon TEXT NOT NULL DEFAULT '',
+    nguoi_cung_cap TEXT,
+    chu_the TEXT NOT NULL DEFAULT '[]',
     evidence_id TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
@@ -613,6 +627,8 @@ def _ensure_clue_columns(conn: sqlite3.Connection) -> None:
         ("created_at", "ALTER TABLE clues ADD COLUMN created_at TEXT NOT NULL DEFAULT ''"),
         ("source_fact_id", "ALTER TABLE clues ADD COLUMN source_fact_id TEXT"),
         ("is_explicit", "ALTER TABLE clues ADD COLUMN is_explicit INTEGER NOT NULL DEFAULT 1"),
+        ("origin", "ALTER TABLE clues ADD COLUMN origin TEXT NOT NULL DEFAULT ''"),
+        ("clue_key", "ALTER TABLE clues ADD COLUMN clue_key TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:
         if col not in existing:
@@ -640,6 +656,18 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
         ("clue_thread_id", "ALTER TABLE facts ADD COLUMN clue_thread_id TEXT NOT NULL DEFAULT ''"),
         ("watch_status", "ALTER TABLE facts ADD COLUMN watch_status TEXT NOT NULL DEFAULT 'none'"),
         ("location_name", "ALTER TABLE facts ADD COLUMN location_name TEXT NOT NULL DEFAULT ''"),
+        ("tang", "ALTER TABLE facts ADD COLUMN tang TEXT NOT NULL DEFAULT ''"),
+        ("thao_tac", "ALTER TABLE facts ADD COLUMN thao_tac TEXT NOT NULL DEFAULT ''"),
+        ("xac_thuc", "ALTER TABLE facts ADD COLUMN xac_thuc TEXT NOT NULL DEFAULT ''"),
+        ("do_tin", "ALTER TABLE facts ADD COLUMN do_tin TEXT NOT NULL DEFAULT ''"),
+        ("ly_do", "ALTER TABLE facts ADD COLUMN ly_do TEXT NOT NULL DEFAULT ''"),
+        ("truoc", "ALTER TABLE facts ADD COLUMN truoc TEXT"),
+        ("sau", "ALTER TABLE facts ADD COLUMN sau TEXT"),
+        ("lien_quan", "ALTER TABLE facts ADD COLUMN lien_quan TEXT NOT NULL DEFAULT '[]'"),
+        ("client_key", "ALTER TABLE facts ADD COLUMN client_key TEXT NOT NULL DEFAULT ''"),
+        ("nguon", "ALTER TABLE facts ADD COLUMN nguon TEXT NOT NULL DEFAULT ''"),
+        ("nguoi_cung_cap", "ALTER TABLE facts ADD COLUMN nguoi_cung_cap TEXT"),
+        ("chu_the", "ALTER TABLE facts ADD COLUMN chu_the TEXT NOT NULL DEFAULT '[]'"),
     )
     for col, sql in migrations:
         if col not in existing:
@@ -824,6 +852,111 @@ def _migrate_issue_153(conn: sqlite3.Connection) -> None:
             conn.execute("DELETE FROM locations WHERE id = ?", (location_id,))
 
 
+def _backfill_clue_origin_and_indexes(conn: sqlite3.Connection) -> None:
+    """Gán origin/clue_key cho manh mối cũ và tạo khóa duy nhất cho pending.
+
+    Manh mối có source_fact_id là explicit_fact. Manh mối không nguồn mà nội
+    dung sao chép nguyên văn một dữ kiện hiện tại (kèm trùng đoạn/câu gốc)
+    là legacy_auto; còn lại coi là manual để không xóa nhầm manh mối tác giả
+    tự tạo trước khi có cột origin. Sau bước này, đồng bộ manh mối giữ bất
+    biến pending = dữ kiện C/D đủ điều kiện + manual.
+    """
+    clue_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
+    fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
+    if not {"origin", "clue_key", "source_fact_id"}.issubset(clue_cols):
+        return
+    with conn:
+        conn.execute(
+            "UPDATE clues SET origin = 'explicit_fact' "
+            "WHERE source_fact_id IS NOT NULL AND COALESCE(origin, '') IN ('', 'legacy_auto')"
+        )
+        if "client_key" in fact_cols:
+            conn.execute(
+                """
+                UPDATE clues
+                SET clue_key = COALESCE(
+                    NULLIF((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), ''),
+                    'fact:' || clues.source_fact_id
+                )
+                WHERE source_fact_id IS NOT NULL AND COALESCE(clue_key, '') = ''
+                """
+            )
+        conn.execute(
+            """
+            UPDATE clues SET origin = 'legacy_auto'
+            WHERE source_fact_id IS NULL AND COALESCE(origin, '') = ''
+              AND EXISTS (
+                  SELECT 1 FROM facts f JOIN evidences e ON e.id = f.evidence_id
+                  WHERE f.story_id = clues.story_id
+                    AND (
+                        (clues.paragraph_id IS NOT NULL AND e.paragraph_id = clues.paragraph_id)
+                        OR (
+                            COALESCE(clues.quote_text, '') != ''
+                            AND LOWER(TRIM(clues.quote_text, ' .')) =
+                                LOWER(TRIM(COALESCE(e.quote_text, ''), ' .'))
+                        )
+                    )
+                    AND LOWER(TRIM(clues.content, ' .')) IN (
+                        LOWER(TRIM(COALESCE(f.world_truth, ''), ' .')),
+                        LOWER(TRIM(COALESCE(f.clue_content, ''), ' .')),
+                        LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name, ' .'))
+                    )
+              )
+            """
+        )
+        conn.execute(
+            "UPDATE clues SET origin = 'manual' "
+            "WHERE source_fact_id IS NULL AND COALESCE(origin, '') = ''"
+        )
+        conn.execute(
+            "UPDATE clues SET clue_key = 'manual:' || id "
+            "WHERE origin = 'manual' AND COALESCE(clue_key, '') = ''"
+        )
+        # Khử trùng pending trước khi tạo unique index: giữ bản sớm nhất,
+        # ưu tiên bản có hạn/gác lại/tuyến để không mất metadata tác giả.
+        for key_column, condition in (
+            ("source_fact_id", "source_fact_id IS NOT NULL"),
+            ("clue_key", "COALESCE(clue_key, '') != ''"),
+        ):
+            duplicate_groups = conn.execute(
+                f"""
+                SELECT story_id, {key_column} AS dup_key, COUNT(*) AS cnt
+                FROM clues
+                WHERE status = 'pending' AND {condition}
+                GROUP BY story_id, {key_column}
+                HAVING cnt > 1
+                """
+            ).fetchall()
+            for group in duplicate_groups:
+                rows = conn.execute(
+                    f"""
+                    SELECT id FROM clues
+                    WHERE story_id = ? AND status = 'pending' AND {key_column} = ?
+                    ORDER BY (due_chapter IS NOT NULL) DESC,
+                             (COALESCE(postpone_reason, '') != '') DESC,
+                             (COALESCE(thread_id, '') != '') DESC,
+                             created_at ASC, id ASC
+                    """,
+                    (group["story_id"], group["dup_key"]),
+                ).fetchall()
+                for extra in rows[1:]:
+                    conn.execute("DELETE FROM clues WHERE id = ?", (extra["id"],))
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_clues_pending_source_fact
+            ON clues(story_id, source_fact_id)
+            WHERE status = 'pending' AND source_fact_id IS NOT NULL
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_clues_pending_clue_key
+            ON clues(story_id, clue_key)
+            WHERE status = 'pending' AND COALESCE(clue_key, '') != ''
+            """
+        )
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_connection(db_path)
     try:
@@ -836,6 +969,7 @@ def init_db(db_path: Path | str | None = None) -> None:
         _ensure_vector_columns(conn)
         _ensure_gateway_and_network_columns(conn)
         _ensure_timeline_columns(conn)
+        _backfill_clue_origin_and_indexes(conn)
         _migrate_issue_153(conn)
     finally:
         conn.close()

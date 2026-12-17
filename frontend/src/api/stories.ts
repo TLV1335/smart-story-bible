@@ -187,7 +187,15 @@ export interface FactItem {
   quote_text: string
   evidence_status: string
   review_status: 'pending' | 'approved' | 'rejected' | string
-  fact_tier?: 'core' | 'milestone' | 'detail' | string
+  fact_tier?: 'core' | 'milestone' | 'detail' | string | null
+  // Trường tầng A/B/C/D do backend bổ sung dần; thiếu thì giao diện hiện trung tính, không tự suy.
+  tang?: 'A' | 'B' | 'C' | 'D' | string | null
+  thao_tac?: string | null
+  xac_thuc?: string | null
+  do_tin?: string | null
+  ly_do?: string | null
+  origin?: 'manual' | 'explicit_fact' | 'legacy_auto' | string | null
+  clue_key?: string | null
   importance_level?: 'normal' | 'important' | string
   is_clue?: boolean
   clue_content?: string
@@ -407,6 +415,14 @@ export interface ClueItem {
   thread_name?: string
   source_fact_id?: string | null
   is_explicit?: boolean
+  // Trường tầng A/B/C/D do backend bổ sung dần; thiếu thì giao diện hiện trung tính, không tự suy.
+  tang?: 'A' | 'B' | 'C' | 'D' | string | null
+  thao_tac?: string | null
+  xac_thuc?: string | null
+  do_tin?: string | null
+  ly_do?: string | null
+  origin?: 'manual' | 'explicit_fact' | 'legacy_auto' | string | null
+  clue_key?: string | null
   resolution_suggestion?: ClueResolutionSuggestion | null
 }
 

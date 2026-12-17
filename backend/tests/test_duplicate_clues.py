@@ -60,7 +60,7 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
             "object": "Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng",
             "world_truth": "Linh phải báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng.",
             "is_clue": True,
-            "clue_content": "Linh phải báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng.",
+            "clue_content": "Linh có báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng không?",
             "evidence": {
                 "chapter_number": 2,
                 "paragraph_position": 1,
@@ -111,7 +111,7 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
                 (
                     "duplicate-report-clue",
                     story_id,
-                    "Linh phải báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng.",
+                    "Linh có báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng không?",
                     details[2]["id"],
                     details[2]["paragraphs"][0]["id"],
                     "Linh phải báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng.",
@@ -146,8 +146,8 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
                 """
                 INSERT INTO clues (
                     id, story_id, content, planted_chapter, status, chapter_id,
-                    paragraph_id, paragraph_position, quote_text, thread_id
-                ) VALUES (?, ?, ?, 1, 'pending', ?, ?, 1, ?, '')
+                    paragraph_id, paragraph_position, quote_text, thread_id, origin, clue_key
+                ) VALUES (?, ?, ?, 1, 'pending', ?, ?, 1, ?, '', 'manual', 'manual:skill-origin-clue')
                 """,
                 (
                     "skill-origin-clue",
@@ -162,8 +162,8 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
                 """
                 INSERT INTO clues (
                     id, story_id, content, planted_chapter, status, chapter_id,
-                    paragraph_id, paragraph_position, quote_text, thread_id
-                ) VALUES (?, ?, ?, 2, 'pending', ?, ?, 3, ?, '')
+                    paragraph_id, paragraph_position, quote_text, thread_id, origin, clue_key
+                ) VALUES (?, ?, ?, 2, 'pending', ?, ?, 3, ?, '', 'manual', 'manual:watch-clue')
                 """,
                 (
                     "watch-clue",
@@ -185,7 +185,7 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
         clue
         for clue in pending
         if clue["content"]
-        == "Linh phải báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng."
+        == "Linh có báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng không?"
     ]
     assert len(report_clues) == 1
     assert report_clues[0]["source_fact_id"]
@@ -194,7 +194,7 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
     # Shared character names alone must not attach the necklace evidence or
     # the intimate scene to unrelated clues.
     assert by_content[
-        "Linh phải báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng."
+        "Linh có báo Hoàng Anh nếu muốn làm thêm ở nơi đàng hoàng không?"
     ]["resolution_suggestion"] is None
     assert by_content["Linh đeo đồng hồ dây da do mẹ tặng."]["resolution_suggestion"] is None
     assert (
@@ -204,7 +204,7 @@ def test_duplicate_clues_deduped_and_unrelated_evidence_not_suggested(tmp_path: 
         is None
     )
 
+    # Vòng cổ chỉ xuất hiện lại ở chương 4, không có dấu hiệu giải đáp:
+    # nhắc lại chi tiết không phải bằng chứng trả manh mối (luật P0).
     necklace = by_content["Vòng cổ kim loại có khóa nhỏ có ý nghĩa gì?"]
-    assert necklace["resolution_suggestion"] is not None
-    assert necklace["resolution_suggestion"]["chapter_number"] == 4
-    assert "vòng cổ kim loại" in necklace["resolution_suggestion"]["quote_text"]
+    assert necklace["resolution_suggestion"] is None

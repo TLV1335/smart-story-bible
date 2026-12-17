@@ -80,6 +80,7 @@ def _query_pending_clues(conn: sqlite3.Connection, story_id: str) -> list[QaCita
         SELECT id, content, planted_chapter, chapter_id, paragraph_id, paragraph_position, quote_text
         FROM clues
         WHERE story_id = ? AND status = 'pending'
+          AND COALESCE(origin, '') IN ('manual', 'explicit_fact')
         ORDER BY COALESCE(planted_chapter, 0) ASC, id ASC
         """,
         (story_id,),

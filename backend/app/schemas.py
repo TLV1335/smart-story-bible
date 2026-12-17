@@ -253,6 +253,13 @@ class ClueResolutionSuggestion(BaseModel):
     paragraph_position: int | None = None
     quote_text: str
     reason: str
+    # resolve_link = có dữ kiện thao_tac=resolve trỏ tới manh mối này (được
+    # duyệt hàng loạt); mention = đoạn sau nhắc lại kèm dấu hiệu giải đáp
+    # (chỉ gợi ý cho tác giả xem, không tự duyệt hàng loạt).
+    kind: str = "mention"
+    matched_tokens: list[str] = []
+    coverage: float = 0.0
+    overlap: int = 0
 
 
 class ClueItem(BaseModel):
@@ -273,6 +280,10 @@ class ClueItem(BaseModel):
     thread_name: str = ""
     source_fact_id: str | None = None
     is_explicit: bool = True
+    # manual = tác giả/agent tạo tay; explicit_fact = sinh từ dữ kiện C/D;
+    # legacy_auto = manh mối tự sinh cũ không rõ nguồn.
+    origin: str = ""
+    clue_key: str = ""
     resolution_suggestion: ClueResolutionSuggestion | None = None
 
 
@@ -287,7 +298,7 @@ class ClueBatchActionRequest(BaseModel):
     resolved_chapter: int | None = None
     due_chapter: int | None = None
     postpone_reason: str = ""
-    use_suggested: bool = True
+    use_suggested: bool = False
 
 
 class ClueBatchActionResponse(BaseModel):
@@ -331,6 +342,9 @@ class FactImportItem(BaseModel):
     end_chapter: int | None = None
     scene_context: str = "main"
     certainty: str = "confirmed"
+    # "" = suy theo certainty như cũ; "approved" = đã ghi nhận đúng như trích
+    # xuất (approved-as-recorded), tách khỏi xac_thuc/certainty.
+    review_status: str = ""
     fact_tier: str = "auto"
     # Phân cấp thô do Muse/tác giả phán đoán: normal=thường, important=quan trọng.
     # Map với tier cũ: normal -> detail; important -> core (milestone vẫn là quan trọng).
@@ -352,6 +366,18 @@ class FactImportItem(BaseModel):
     reader_seen_note: str = ""
     reader_seen_chapter: int | None = None
     evidence: FactEvidenceInput
+    # Trường bốn tầng A/B/C/D (JSONL). Rỗng với dữ kiện nạp theo định dạng cũ.
+    tang: str = ""
+    thao_tac: str = ""
+    xac_thuc: str = ""
+    do_tin: str = ""
+    ly_do: str = ""
+    truoc: str | None = None
+    sau: str | None = None
+    lien_quan: list[str] = []
+    nguon: str = ""
+    nguoi_cung_cap: str | None = None
+    chu_the: list[str] = []
 
 
 class FactImportRequest(BaseModel):
@@ -417,6 +443,18 @@ class FactItem(BaseModel):
     reader_seen_chapter: int | None = None
     has_foreshadowing_gap: bool = False
     character_states: list[CharacterSecretStateItem] = []
+    tang: str = ""
+    thao_tac: str = ""
+    xac_thuc: str = ""
+    do_tin: str = ""
+    ly_do: str = ""
+    truoc: str | None = None
+    sau: str | None = None
+    lien_quan: list[str] = []
+    client_key: str = ""
+    nguon: str = ""
+    nguoi_cung_cap: str | None = None
+    chu_the: list[str] = []
 
 
 class FactKnowledgeLayersUpdateRequest(BaseModel):
@@ -587,6 +625,33 @@ class FactImportResponse(BaseModel):
     removed_compound_entities: int = 0
     accepted: list[FactItem]
     rejected: list[RejectedFactItem]
+
+
+class JsonlFactImportRequest(BaseModel):
+    content: str
+    dry_run: bool = True
+    replace_existing: bool = False
+    only_first_5_chapters: bool = False
+
+
+class JsonlIssueItem(BaseModel):
+    line: int
+    client_key: str = ""
+    field: str = ""
+    severity: str
+    message: str
+
+
+class JsonlFactImportResponse(BaseModel):
+    story_id: str
+    ok: bool
+    dry_run: bool
+    fact_count: int = 0
+    errors: list[JsonlIssueItem] = []
+    warnings: list[JsonlIssueItem] = []
+    lost_fields: list[str] = []
+    request: FactImportRequest | None = None
+    import_result: FactImportResponse | None = None
 
 
 class NetworkNodeItem(BaseModel):

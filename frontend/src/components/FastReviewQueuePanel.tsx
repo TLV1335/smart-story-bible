@@ -253,22 +253,32 @@ export function FastReviewQueuePanel({
                       ? ' · Chi tiết chương'
                       : fact.fact_tier === 'milestone'
                         ? ' · Mốc'
-                        : ' · Cốt lõi'}
+                        : fact.fact_tier === 'core'
+                          ? ' · Cốt lõi'
+                          : ' · Chưa rõ mức'}
                     {fact.is_tier_pinned ? ' (Đã ghim)' : ''}
                     {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
                   </span>
-                  <span className="clue-quote">“{fact.quote_text}”</span>
+                  {fact.quote_text?.trim() ? (
+                    <span className="clue-quote">“{fact.quote_text}”</span>
+                  ) : (
+                    <span className="missing-quote-warning" role="alert">
+                      ⚠ Thiếu câu gốc — dữ kiện này chưa có bằng chứng để đối chiếu.
+                    </span>
+                  )}
                 </div>
 
                 <div className="button-group" style={{ flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={busyAction !== null || localBusy}
-                    onClick={() => onOpenChapter(fact.chapter_id, fact.paragraph_id)}
-                  >
-                    Xem câu gốc
-                  </button>
+                  {fact.quote_text?.trim() && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={busyAction !== null || localBusy}
+                      onClick={() => onOpenChapter(fact.chapter_id, fact.paragraph_id)}
+                    >
+                      Xem câu gốc
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="secondary-button"
