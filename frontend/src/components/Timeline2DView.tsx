@@ -215,7 +215,6 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   const [panX, setPanX] = useState(() => initialSaved?.panX ?? 0)
   const [panY, setPanY] = useState(() => initialSaved?.panY ?? 0)
 
-  const [draggingLocPos, setDraggingLocPos] = useState<{ id: string; x: number; y: number } | null>(null)
   const [draggedCharId, setDraggedCharId] = useState<string | null>(null)
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null)
 
@@ -248,14 +247,21 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   const locDragRef = useRef<{
     id: string
     name: string
+    element: HTMLElement
+    canvasWidth: number
+    canvasHeight: number
     startX: number
     startY: number
+    pointerX: number
+    pointerY: number
     origX: number
     origY: number
     currentX: number
     currentY: number
     moved: boolean
+    rafId: number | null
   } | null>(null)
+  const dropTargetRef = useRef<string | null>(null)
 
   const applyCanvasTransform = useCallback(
     (v: { panX: number; panY: number; zoomScale: number; rotateDeg: number; tiltDeg: number }, mode3d: boolean) => {
@@ -472,6 +478,24 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     [timeline],
   )
 
+  const parentLocationIds = useMemo(
+    () =>
+      new Set(
+        (timeline?.locations ?? [])
+          .map((loc) => loc.parent_id)
+          .filter((parentId): parentId is string => Boolean(parentId)),
+      ),
+    [timeline],
+  )
+
+  const visibleLocations = useMemo(
+    () =>
+      (timeline?.locations ?? []).filter((loc) =>
+        focusedParentLocId ? loc.parent_id === focusedParentLocId : true,
+      ),
+    [timeline, focusedParentLocId],
+  )
+
   async function handleMapClick(e: MouseEvent<HTMLButtonElement>) {
     if (!editingLocId) return
     const rect = e.currentTarget.getBoundingClientRect()
@@ -577,7 +601,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     } finally {
       setBusy(false)
       setDraggedCharId(null)
-      setDropTargetKey(null)
+      setDropTarget(null)
     }
   }
 
@@ -657,59 +681,115 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     }
   }
 
+  function paintLocationDragFrame(d = locDragRef.current) {
+    if (!d) return
+    if (d.rafId !== null) cancelAnimationFrame(d.rafId)
+    d.rafId = null
+    const dx = d.pointerX - d.startX
+    const dy = d.pointerY - d.startY
+    const zoom = Math.max(0.1, viewRef.current.zoomScale)
+
+    // Chỉ đổi transform của thẻ đang kéo trong khung hình này; không cập nhật
+    // state React nên toàn bộ Timeline không phải vẽ lại theo từng lần di chuột.
+    const angle = (viewRef.current.rotateDeg * Math.PI) / 180
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
+    const tiltScale = is3DRef.current
+      ? Math.max(0.35, Math.cos((viewRef.current.tiltDeg * Math.PI) / 180))
+      : 1
+    const localDx = (cos * dx + sin * dy) / zoom
+    const localDy = (-sin * dx + cos * dy) / (zoom * tiltScale)
+    d.currentX = clampCoord(d.origX + (localDx / d.canvasWidth) * 100)
+    d.currentY = clampCoord(d.origY + (localDy / d.canvasHeight) * 100)
+    d.element.style.transform =
+      `translate3d(-50%, -50%, 0) translate3d(${localDx}px, ${localDy}px, 0)`
+  }
+
+  function scheduleLocationDragFrame() {
+    const d = locDragRef.current
+    if (!d || d.rafId !== null) return
+    d.rafId = requestAnimationFrame(() => paintLocationDragFrame())
+  }
+
+  function clearLocationDragVisual(d: NonNullable<typeof locDragRef.current>) {
+    if (d.rafId !== null) cancelAnimationFrame(d.rafId)
+    d.rafId = null
+    d.element.classList.remove('dragging-loc')
+    d.element.style.transform = ''
+  }
+
   function handleLocationPointerDown(e: PointerEvent<HTMLButtonElement>, loc: LocationItem) {
     if (editingLocId || e.button !== 0 || busy) return
+    const canvas = mapCanvasRef.current
+    const element = e.currentTarget.closest<HTMLElement>('.map-location-zone')
+    if (!canvas || !element) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     locDragRef.current = {
       id: loc.id,
       name: loc.name,
+      element,
+      canvasWidth: Math.max(1, canvas.offsetWidth),
+      canvasHeight: Math.max(1, canvas.offsetHeight),
       startX: e.clientX,
       startY: e.clientY,
+      pointerX: e.clientX,
+      pointerY: e.clientY,
       origX: loc.map_x,
       origY: loc.map_y,
       currentX: loc.map_x,
       currentY: loc.map_y,
       moved: false,
+      rafId: null,
     }
   }
 
   function handleLocationPointerMove(e: PointerEvent<HTMLButtonElement>) {
     const d = locDragRef.current
-    const canvas = mapCanvasRef.current
-    if (!d || !canvas) return
-    const dx = e.clientX - d.startX
-    const dy = e.clientY - d.startY
-    if (!d.moved && Math.hypot(dx, dy) < 5) return
-    d.moved = true
-    const width = Math.max(1, canvas.offsetWidth * viewRef.current.zoomScale)
-    const height = Math.max(1, canvas.offsetHeight * viewRef.current.zoomScale)
-    const nextX = clampCoord(d.origX + (dx / width) * 100)
-    const nextY = clampCoord(d.origY + (dy / height) * 100)
-    d.currentX = nextX
-    d.currentY = nextY
-    setDraggingLocPos({ id: d.id, x: nextX, y: nextY })
+    if (!d) return
+    d.pointerX = e.clientX
+    d.pointerY = e.clientY
+    if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 5) return
+    if (!d.moved) {
+      d.moved = true
+      d.element.classList.add('dragging-loc')
+      mapCanvasRef.current?.classList.add('interacting')
+    }
+    scheduleLocationDragFrame()
+  }
+
+  function handleLocationPointerCancel(e: PointerEvent<HTMLButtonElement>) {
+    const d = locDragRef.current
+    locDragRef.current = null
+    mapCanvasRef.current?.classList.remove('interacting')
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    if (d) clearLocationDragVisual(d)
   }
 
   async function handleLocationPointerUp(e: PointerEvent<HTMLButtonElement>, locId: string) {
     const d = locDragRef.current
     locDragRef.current = null
+    mapCanvasRef.current?.classList.remove('interacting')
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    if (!d) {
-      setDraggingLocPos(null)
-      return
-    }
+    if (!d) return
+    d.pointerX = e.clientX
+    d.pointerY = e.clientY
+    if (d.moved) paintLocationDragFrame(d)
+    clearLocationDragVisual(d)
     if (!d.moved) {
-      setDraggingLocPos(null)
       setSelectedLocId((prev) => (prev === locId ? null : locId))
       return
     }
     if (Math.abs(d.currentX - d.origX) < 0.3 && Math.abs(d.currentY - d.origY) < 0.3) {
-      setDraggingLocPos(null)
       return
     }
+    // Giữ thẻ ở vị trí đích trong lúc lưu để không bị giật về chỗ cũ.
+    d.element.style.left = `${d.currentX}%`
+    d.element.style.top = `${d.currentY}%`
     setBusy(true)
     setErr(null)
     try {
@@ -717,27 +797,38 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
       await loadTimeline()
       setNotice(`Đã lưu vị trí mới của "${d.name}".`)
     } catch (error) {
+      d.element.style.left = `${d.origX}%`
+      d.element.style.top = `${d.origY}%`
       setErr(error instanceof Error ? error.message : 'Không lưu được vị trí địa điểm.')
     } finally {
-      setDraggingLocPos(null)
       setBusy(false)
     }
+  }
+
+  function setDropTarget(key: string | null) {
+    if (dropTargetRef.current === key) return
+    dropTargetRef.current = key
+    setDropTargetKey(key)
   }
 
   function handleZoneDragOver(e: DragEvent<HTMLElement>, key: string) {
     if (!draggedCharId && !e.dataTransfer.types.includes('text/plain')) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
-    if (dropTargetKey !== key) {
-      setDropTargetKey(key)
-    }
+    setDropTarget(key)
+  }
+
+  function handleZoneDragLeave(e: DragEvent<HTMLElement>, key: string) {
+    const next = e.relatedTarget
+    if (next instanceof Node && e.currentTarget.contains(next)) return
+    if (dropTargetRef.current === key) setDropTarget(null)
   }
 
   function handleZoneDrop(e: DragEvent<HTMLElement>, targetLocationId: string | null) {
     e.preventDefault()
     e.stopPropagation()
     const charId = e.dataTransfer.getData('text/plain') || draggedCharId
-    setDropTargetKey(null)
+    setDropTarget(null)
     if (charId) {
       void handleMoveCharacterToLocation(charId, targetLocationId)
     }
@@ -782,9 +873,14 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     }
   }
 
-  function handleStagePointerUp(e: PointerEvent<HTMLDivElement>) {
+  function finishStagePointer(e: PointerEvent<HTMLDivElement>) {
     if (!dragRef.current) return
     dragRef.current = null
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = null
+    }
+    applyCanvasTransform(viewRef.current, is3DRef.current)
     mapCanvasRef.current?.classList.remove('interacting')
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
@@ -1283,7 +1379,8 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             aria-label="Bản đồ dòng thời gian"
             onPointerDown={handleStagePointerDown}
             onPointerMove={handleStagePointerMove}
-            onPointerUp={handleStagePointerUp}
+            onPointerUp={finishStagePointer}
+            onPointerCancel={finishStagePointer}
           >
             <div
               ref={mapCanvasRef}
@@ -1328,27 +1425,18 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                 })}
               </svg>
 
-              {timeline.locations
-                .filter((loc) =>
-                  focusedParentLocId ? loc.parent_id === focusedParentLocId : true,
-                )
-                .map((loc) => {
+              {visibleLocations.map((loc) => {
                 const charsHere = charsByLocation.get(loc.id) ?? []
-                const hasChildren = timeline.locations.some((child) => child.parent_id === loc.id)
-                const isDraggingThis = draggingLocPos?.id === loc.id
-                const displayX = isDraggingThis ? draggingLocPos.x : loc.map_x
-                const displayY = isDraggingThis ? draggingLocPos.y : loc.map_y
+                const hasChildren = parentLocationIds.has(loc.id)
                 const isDropTarget = dropTargetKey === loc.id
                 return (
                   <div
                     key={loc.id}
                     data-location-id={loc.id}
-                    className={`map-location-zone${selectedLocId === loc.id ? ' selected' : ''}${isDraggingThis ? ' dragging-loc' : ''}${isDropTarget ? ' drop-target-active' : ''}`}
-                    style={{ left: `${displayX}%`, top: `${displayY}%`, borderColor: loc.color }}
+                    className={`map-location-zone${selectedLocId === loc.id ? ' selected' : ''}${isDropTarget ? ' drop-target-active' : ''}`}
+                    style={{ left: `${loc.map_x}%`, top: `${loc.map_y}%`, borderColor: loc.color }}
                     onDragOver={(e) => handleZoneDragOver(e, loc.id)}
-                    onDragLeave={() => {
-                      if (dropTargetKey === loc.id) setDropTargetKey(null)
-                    }}
+                    onDragLeave={(e) => handleZoneDragLeave(e, loc.id)}
                     onDrop={(e) => handleZoneDrop(e, loc.id)}
                   >
                     <div className="zone-header-row">
@@ -1359,6 +1447,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                         onPointerDown={(e) => handleLocationPointerDown(e, loc)}
                         onPointerMove={handleLocationPointerMove}
                         onPointerUp={(e) => void handleLocationPointerUp(e, loc.id)}
+                        onPointerCancel={handleLocationPointerCancel}
                       >
                         <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
                         <strong>{loc.name}</strong>
@@ -1410,7 +1499,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                           }}
                           onDragEnd={() => {
                             setDraggedCharId(null)
-                            setDropTargetKey(null)
+                            setDropTarget(null)
                           }}
                           onClick={(ev) => {
                             ev.stopPropagation()
@@ -1460,9 +1549,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             className={`unknown-zone${dropTargetKey === '__unknown__' ? ' drop-target-active' : ''}`}
             data-drop-zone="unknown"
             onDragOver={(e) => handleZoneDragOver(e, '__unknown__')}
-            onDragLeave={() => {
-              if (dropTargetKey === '__unknown__') setDropTargetKey(null)
-            }}
+            onDragLeave={(e) => handleZoneDragLeave(e, '__unknown__')}
             onDrop={(e) => handleZoneDrop(e, null)}
           >
             <h3>Chưa rõ ở đâu ({unknownChars.length})</h3>
@@ -1486,7 +1573,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                     }}
                     onDragEnd={() => {
                       setDraggedCharId(null)
-                      setDropTargetKey(null)
+                      setDropTarget(null)
                     }}
                     onClick={() => setSelectedChar(c)}
                     title={`${c.primary_name} — kéo vào một địa điểm để gán vị trí ở Chương ${timeline.selected_chapter}`}
