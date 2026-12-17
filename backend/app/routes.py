@@ -130,11 +130,14 @@ from app.timeline import (
     create_arc,
     create_character_location,
     create_location,
+    delete_location,
     get_chapter_tree,
     get_character_avatar_path,
     get_timeline,
     review_character_location,
     save_character_avatar,
+    set_character_placement,
+    undo_timeline_action,
     update_character_profile,
     update_location,
 )
@@ -207,6 +210,7 @@ from app.schemas import (
     StoryArcCreateRequest,
     StoryArcItem,
     TimelineQueryRequest,
+    TimelineCharacterPlacementRequest,
     TimelineResponse,
     CandidateCreateRequest,
     CandidateResolveRequest,
@@ -1823,6 +1827,55 @@ def edit_story_location(
         return update_location(conn, story_id, location_id, payload)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.delete("/stories/{story_id}/locations/{location_id}", response_model=TimelineResponse)
+def remove_story_location(
+    story_id: str,
+    location_id: str,
+    request: Request,
+    chapter: int | None = Query(default=None),
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        delete_location(conn, story_id, location_id)
+        return get_timeline(conn, story_id, chapter=chapter)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/timeline/character-placement", response_model=TimelineResponse)
+def put_timeline_character_placement(
+    story_id: str,
+    payload: TimelineCharacterPlacementRequest,
+    request: Request,
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return set_character_placement(conn, story_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/stories/{story_id}/timeline/undo", response_model=TimelineResponse)
+def post_timeline_undo(
+    story_id: str,
+    request: Request,
+    chapter: int | None = Query(default=None),
+) -> TimelineResponse:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        return undo_timeline_action(conn, story_id, chapter=chapter)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

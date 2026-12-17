@@ -1,11 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent, type PointerEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react'
 import {
   createCharacterLocation,
   createLocation,
+  deleteLocation,
   fetchChapterDetail,
   fetchTimeline,
   resolveAssetUrl,
   reviewCharacterLocation,
+  setCharacterPlacement,
+  undoTimeline,
+  updateCharacterProfile,
   updateLocation,
   uploadCharacterAvatar,
   type ChapterSummaryItem,
@@ -14,6 +29,7 @@ import {
   type TimelineCharacterItem,
   type TimelineResponse,
 } from '../api/stories'
+import { TimelineLocationEditor } from './TimelineLocationEditor'
 
 const LEVEL_LABELS: Record<string, string> = {
   realm: 'Vùng đất',
@@ -29,6 +45,7 @@ const LIFE_STATUS_LABELS: Record<string, string> = {
 }
 
 const AVATAR_COLORS = ['#1d4ed8', '#0f766e', '#7c3aed', '#b45309', '#be123c', '#0369a1']
+const SAFE_STORY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/)
@@ -51,6 +68,10 @@ function supports3DStage(): boolean {
   return CSS.supports('transform', 'perspective(600px) rotateX(20deg)')
 }
 
+function clampCoord(val: number): number {
+  return Math.max(4, Math.min(96, Number(val.toFixed(1))))
+}
+
 interface Timeline2DViewProps {
   storyId: string
   chapters: ChapterSummaryItem[]
@@ -63,6 +84,7 @@ interface SavedTimelineState {
   zoomScale: number
   rotateDeg: number
   tiltDeg: number
+  is3D: boolean
   chapterInput?: number
   arcIdInput?: string
   factionFilter: string
@@ -73,28 +95,113 @@ interface SavedTimelineState {
 
 const savedTimelineByStory = new Map<string, SavedTimelineState>()
 
+function sanitizeBoundedNumber(raw: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.round(Math.max(min, Math.min(max, n)) * 100) / 100
+}
+
+function sanitizeOptionalChapter(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return undefined
+  return Math.max(1, Math.min(100000, Math.round(n)))
+}
+
+function sanitizeSafeId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const cleaned = raw.replaceAll(/[^A-Za-z0-9_-]/g, '').slice(0, 80)
+  return cleaned || undefined
+}
+
+function sanitizeStatusFilter(raw: unknown): string {
+  switch (raw) {
+    case 'alive':
+      return 'alive'
+    case 'missing':
+      return 'missing'
+    case 'dead':
+      return 'dead'
+    default:
+      return ''
+  }
+}
+
+function readPersistedTimelineState(storyId: string): SavedTimelineState | undefined {
+  const inMem = savedTimelineByStory.get(storyId)
+  if (inMem) return inMem
+  const cleanStoryId = sanitizeSafeId(storyId)
+  if (!cleanStoryId || !SAFE_STORY_ID_RE.test(cleanStoryId)) return undefined
+  try {
+    const raw = localStorage.getItem(`ssb:timelineState:${cleanStoryId}`)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as Partial<SavedTimelineState>
+    return {
+      panX: sanitizeBoundedNumber(parsed.panX, -2000, 2000, 0),
+      panY: sanitizeBoundedNumber(parsed.panY, -2000, 2000, 0),
+      zoomScale: sanitizeBoundedNumber(parsed.zoomScale, 0.4, 3.0, 1),
+      rotateDeg: sanitizeBoundedNumber(parsed.rotateDeg, -180, 180, 0),
+      tiltDeg: sanitizeBoundedNumber(parsed.tiltDeg, 0, 80, 28),
+      is3D: typeof parsed.is3D === 'boolean' ? parsed.is3D === true : supports3DStage() === true,
+      chapterInput: sanitizeOptionalChapter(parsed.chapterInput),
+      arcIdInput: undefined,
+      factionFilter: '',
+      statusFilter: sanitizeStatusFilter(parsed.statusFilter),
+      searchText: '',
+      scrollY: 0,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function persistTimelineState(storyId: string, state: SavedTimelineState): void {
+  savedTimelineByStory.set(storyId, state)
+  const cleanStoryId = sanitizeSafeId(storyId)
+  if (!cleanStoryId || !SAFE_STORY_ID_RE.test(cleanStoryId)) return
+  const safePayload = {
+    panX: sanitizeBoundedNumber(state.panX, -2000, 2000, 0),
+    panY: sanitizeBoundedNumber(state.panY, -2000, 2000, 0),
+    zoomScale: sanitizeBoundedNumber(state.zoomScale, 0.4, 3.0, 1),
+    rotateDeg: sanitizeBoundedNumber(state.rotateDeg, -180, 180, 0),
+    tiltDeg: sanitizeBoundedNumber(state.tiltDeg, 0, 80, 28),
+    is3D: state.is3D === true,
+    chapterInput: sanitizeOptionalChapter(state.chapterInput),
+    statusFilter: sanitizeStatusFilter(state.statusFilter),
+  }
+  try {
+    localStorage.setItem(`ssb:timelineState:${cleanStoryId}`, JSON.stringify(safePayload))
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn lưu trữ
+  }
+}
+
 export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline2DViewProps) {
-  const initialSaved = savedTimelineByStory.get(storyId)
+  const initialSaved = readPersistedTimelineState(storyId)
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null)
-  const [chapterInput, setChapterInput] = useState<number | undefined>(() => initialSaved?.chapterInput)
+  const [chapterInput, setChapterInput] = useState<number | undefined>(() =>
+    milestoneChapter ?? initialSaved?.chapterInput,
+  )
 
   useEffect(() => {
-    if (milestoneChapter !== undefined) {
-      setChapterInput(milestoneChapter ?? undefined)
+    if (milestoneChapter !== undefined && milestoneChapter !== null) {
+      setChapterInput(milestoneChapter)
     }
   }, [milestoneChapter])
+
   const [arcIdInput, setArcIdInput] = useState<string | undefined>(() => initialSaved?.arcIdInput)
   const [factionFilter, setFactionFilter] = useState(() => initialSaved?.factionFilter ?? '')
   const [statusFilter, setStatusFilter] = useState(() => initialSaved?.statusFilter ?? '')
   const [searchText, setSearchText] = useState(() => initialSaved?.searchText ?? '')
   const [selectedChar, setSelectedChar] = useState<TimelineCharacterItem | null>(null)
   const [selectedLocId, setSelectedLocId] = useState<string | null>(null)
+  const [editingLocModalId, setEditingLocModalId] = useState<string | null>(null)
   const [focusedParentLocId, setFocusedParentLocId] = useState<string | null>(null)
   const [editingLocId, setEditingLocId] = useState<string | null>(null)
   const [showAddLocation, setShowAddLocation] = useState(false)
   const [showAddMove, setShowAddMove] = useState(false)
   const [showArcSummary, setShowArcSummary] = useState(false)
-  const [is3D, setIs3D] = useState<boolean>(() => supports3DStage())
+  const [is3D, setIs3D] = useState<boolean>(() => initialSaved?.is3D ?? supports3DStage())
   const [animateMoves, setAnimateMoves] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       return !window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -106,6 +213,15 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   const [zoomScale, setZoomScale] = useState(() => initialSaved?.zoomScale ?? 1)
   const [panX, setPanX] = useState(() => initialSaved?.panX ?? 0)
   const [panY, setPanY] = useState(() => initialSaved?.panY ?? 0)
+
+  const [draggingLocPos, setDraggingLocPos] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [draggedCharId, setDraggedCharId] = useState<string | null>(null)
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null)
+
+  // Chỉnh hồ sơ nhân vật tại mốc
+  const [editCharFaction, setEditCharFaction] = useState('')
+  const [editCharStatus, setEditCharStatus] = useState('alive')
+
   const stageViewportRef = useRef<HTMLDivElement | null>(null)
   const mapCanvasRef = useRef<HTMLDivElement | null>(null)
   const rafIdRef = useRef<number | null>(null)
@@ -127,6 +243,17 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     baseTilt: number
     ctrl: boolean
   } | null>(null)
+  const locDragRef = useRef<{
+    id: string
+    name: string
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+    currentX: number
+    currentY: number
+    moved: boolean
+  } | null>(null)
 
   const applyCanvasTransform = useCallback(
     (v: { panX: number; panY: number; zoomScale: number; rotateDeg: number; tiltDeg: number }, mode3d: boolean) => {
@@ -145,6 +272,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   const [newLocParent, setNewLocParent] = useState('')
   const [newLocX, setNewLocX] = useState('50')
   const [newLocY, setNewLocY] = useState('50')
+  const [newLocColor, setNewLocColor] = useState('#38bdf8')
 
   // Form thêm vị trí nhân vật kèm bằng chứng
   const [moveCharId, setMoveCharId] = useState('')
@@ -158,6 +286,20 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const syncSelectedFromResponse = useCallback(
+    (data: TimelineResponse) => {
+      setTimeline(data)
+      setSelectedChar((prev) => {
+        if (!prev) return null
+        return data.characters.find((c) => c.character_id === prev.character_id) ?? null
+      })
+      setSelectedLocId((prev) => (prev && data.locations.some((l) => l.id === prev) ? prev : null))
+      setEditingLocModalId((prev) => (prev && data.locations.some((l) => l.id === prev) ? prev : null))
+    },
+    [],
+  )
 
   const loadTimeline = useCallback(async () => {
     if (!storyId) return
@@ -170,24 +312,21 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
         status: statusFilter,
         q: searchText,
       })
-      setTimeline(data)
-      if (selectedChar) {
-        const refreshed = data.characters.find((c) => c.character_id === selectedChar.character_id)
-        setSelectedChar(refreshed ?? null)
-      }
+      syncSelectedFromResponse(data)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Không tải được dòng thời gian.')
     }
-  }, [storyId, chapterInput, arcIdInput, factionFilter, statusFilter, searchText, selectedChar])
+  }, [storyId, chapterInput, arcIdInput, factionFilter, statusFilter, searchText, syncSelectedFromResponse])
 
   useEffect(() => {
-    const saved = savedTimelineByStory.get(storyId)
+    const saved = readPersistedTimelineState(storyId)
     if (saved) {
-      setChapterInput(saved.chapterInput)
+      setChapterInput(milestoneChapter ?? saved.chapterInput)
       setArcIdInput(saved.arcIdInput)
       setFactionFilter(saved.factionFilter)
       setStatusFilter(saved.statusFilter)
       setSearchText(saved.searchText)
+      setIs3D(saved.is3D)
       setPanX(saved.panX)
       setPanY(saved.panY)
       setZoomScale(saved.zoomScale)
@@ -201,13 +340,10 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
         tiltDeg: saved.tiltDeg,
       }
       window.requestAnimationFrame(() => {
-        applyCanvasTransform(viewRef.current, is3DRef.current)
-        if (saved.scrollY > 0) {
-          window.scrollTo({ top: saved.scrollY })
-        }
+        applyCanvasTransform(viewRef.current, saved.is3D)
       })
     } else {
-      setChapterInput(undefined)
+      setChapterInput(milestoneChapter ?? undefined)
       setArcIdInput(undefined)
       setFactionFilter('')
       setStatusFilter('')
@@ -220,37 +356,28 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
       viewRef.current = { panX: 0, panY: 0, zoomScale: 1, rotateDeg: 0, tiltDeg: 28 }
     }
     setSelectedChar(null)
-  }, [storyId, applyCanvasTransform])
+    setSelectedLocId(null)
+    setEditingLocModalId(null)
+  }, [storyId, applyCanvasTransform, milestoneChapter])
 
   useEffect(() => {
     if (!storyId) return
     const prev = savedTimelineByStory.get(storyId)
-    savedTimelineByStory.set(storyId, {
+    persistTimelineState(storyId, {
       panX,
       panY,
       zoomScale,
       rotateDeg,
       tiltDeg,
+      is3D,
       chapterInput,
       arcIdInput,
       factionFilter,
       statusFilter,
       searchText,
-      scrollY: prev?.scrollY ?? window.scrollY,
+      scrollY: prev?.scrollY ?? 0,
     })
-  }, [storyId, panX, panY, zoomScale, rotateDeg, tiltDeg, chapterInput, arcIdInput, factionFilter, statusFilter, searchText])
-
-  useEffect(() => {
-    if (!storyId) return
-    const onScroll = () => {
-      const prev = savedTimelineByStory.get(storyId)
-      if (prev) {
-        prev.scrollY = window.scrollY
-      }
-    }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [storyId])
+  }, [storyId, panX, panY, zoomScale, rotateDeg, tiltDeg, is3D, chapterInput, arcIdInput, factionFilter, statusFilter, searchText])
 
   useEffect(() => {
     if (timeline) {
@@ -261,6 +388,13 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   useEffect(() => {
     void loadTimeline()
   }, [storyId, chapterInput, arcIdInput, factionFilter, statusFilter, searchText])
+
+  useEffect(() => {
+    if (selectedChar) {
+      setEditCharFaction(selectedChar.faction)
+      setEditCharStatus(selectedChar.life_status || 'alive')
+    }
+  }, [selectedChar])
 
   useEffect(() => {
     if (!storyId || !moveChapterId) {
@@ -274,6 +408,42 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
       })
       .catch(() => setMoveParagraphs([]))
   }, [storyId, moveChapterId])
+
+  const handleUndo = useCallback(async () => {
+    if (!storyId || busy || !timeline?.can_undo) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const prevLabel = timeline.last_undo_label
+      const updated = await undoTimeline(storyId, chapterInput ?? timeline.selected_chapter)
+      syncSelectedFromResponse(updated)
+      setNotice(prevLabel ? `Đã hoàn tác: ${prevLabel}` : 'Đã hoàn tác thao tác gần nhất.')
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không hoàn tác được thao tác.')
+    } finally {
+      setBusy(false)
+    }
+  }, [storyId, busy, timeline, chapterInput, syncSelectedFromResponse])
+
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const active = document.activeElement
+        if (
+          active &&
+          (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')
+        ) {
+          return
+        }
+        if (timeline?.can_undo && !busy) {
+          e.preventDefault()
+          void handleUndo()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleUndo, timeline?.can_undo, busy])
 
   const locationById = useMemo(() => {
     const map = new Map<string, LocationItem>()
@@ -303,13 +473,15 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
   async function handleMapClick(e: MouseEvent<HTMLButtonElement>) {
     if (!editingLocId) return
     const rect = e.currentTarget.getBoundingClientRect()
-    const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100))
-    const y = Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100))
+    const x = clampCoord(((e.clientX - rect.left) / rect.width) * 100)
+    const y = clampCoord(((e.clientY - rect.top) / rect.height) * 100)
     setBusy(true)
+    setErr(null)
     try {
-      await updateLocation(storyId, editingLocId, { map_x: Number(x.toFixed(1)), map_y: Number(y.toFixed(1)) })
+      await updateLocation(storyId, editingLocId, { map_x: x, map_y: y })
       setEditingLocId(null)
       await loadTimeline()
+      setNotice('Đã lưu tọa độ mới cho địa điểm.')
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Không cập nhật được tọa độ.')
     } finally {
@@ -329,12 +501,98 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
         parent_id: newLocParent || null,
         map_x: Number(newLocX) || 50,
         map_y: Number(newLocY) || 50,
+        color: newLocColor || '#38bdf8',
       })
+      setNotice(`Đã thêm địa điểm "${newLocName.trim()}".`)
       setNewLocName('')
       setShowAddLocation(false)
       await loadTimeline()
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Không thêm được địa điểm.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSaveLocationEdit(
+    locationId: string,
+    payload: {
+      name: string
+      level: string
+      parent_id: string | null
+      map_x: number
+      map_y: number
+      color: string
+    },
+  ) {
+    setBusy(true)
+    setErr(null)
+    try {
+      await updateLocation(storyId, locationId, payload)
+      setEditingLocModalId(null)
+      await loadTimeline()
+      setNotice(`Đã cập nhật địa điểm "${payload.name}".`)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không lưu được địa điểm.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleDeleteLocation(locationId: string) {
+    if (!timeline) return
+    const targetName = locationById.get(locationId)?.name ?? 'địa điểm'
+    setBusy(true)
+    setErr(null)
+    try {
+      const updated = await deleteLocation(storyId, locationId, chapterInput ?? timeline.selected_chapter)
+      syncSelectedFromResponse(updated)
+      setEditingLocModalId(null)
+      setNotice(`Đã xóa "${targetName}". Bấm Hoàn tác nếu cần khôi phục.`)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không xóa được địa điểm.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleMoveCharacterToLocation(characterId: string, locationId: string | null) {
+    if (!timeline || busy) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const updated = await setCharacterPlacement(storyId, {
+        character_id: characterId,
+        chapter_number: timeline.selected_chapter,
+        location_id: locationId,
+      })
+      syncSelectedFromResponse(updated)
+      const chName = updated.characters.find((c) => c.character_id === characterId)?.primary_name ?? 'nhân vật'
+      const locName = locationId ? locationById.get(locationId)?.name ?? 'địa điểm' : 'Chưa rõ ở đâu'
+      setNotice(`Đã chuyển ${chName} tới "${locName}" ở Chương ${timeline.selected_chapter}.`)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không cập nhật được vị trí nhân vật.')
+    } finally {
+      setBusy(false)
+      setDraggedCharId(null)
+      setDropTargetKey(null)
+    }
+  }
+
+  async function handleSaveCharacterProfile(e: FormEvent) {
+    e.preventDefault()
+    if (!selectedChar || busy) return
+    setBusy(true)
+    setErr(null)
+    try {
+      await updateCharacterProfile(storyId, selectedChar.character_id, {
+        faction: editCharFaction.trim(),
+        life_status: editCharStatus,
+      })
+      await loadTimeline()
+      setNotice(`Đã cập nhật hồ sơ ${selectedChar.primary_name}.`)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không lưu được hồ sơ nhân vật.')
     } finally {
       setBusy(false)
     }
@@ -358,6 +616,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
       setMoveQuote('')
       setShowAddMove(false)
       await loadTimeline()
+      setNotice('Đã ghi mốc vị trí kèm bằng chứng.')
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Không lưu được mốc vị trí.')
     } finally {
@@ -391,10 +650,96 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     }
   }
 
+  function handleLocationPointerDown(e: PointerEvent<HTMLButtonElement>, loc: LocationItem) {
+    if (editingLocId || e.button !== 0 || busy) return
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    locDragRef.current = {
+      id: loc.id,
+      name: loc.name,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: loc.map_x,
+      origY: loc.map_y,
+      currentX: loc.map_x,
+      currentY: loc.map_y,
+      moved: false,
+    }
+  }
+
+  function handleLocationPointerMove(e: PointerEvent<HTMLButtonElement>) {
+    const d = locDragRef.current
+    const canvas = mapCanvasRef.current
+    if (!d || !canvas) return
+    const dx = e.clientX - d.startX
+    const dy = e.clientY - d.startY
+    if (!d.moved && Math.hypot(dx, dy) < 5) return
+    d.moved = true
+    const width = Math.max(1, canvas.offsetWidth * viewRef.current.zoomScale)
+    const height = Math.max(1, canvas.offsetHeight * viewRef.current.zoomScale)
+    const nextX = clampCoord(d.origX + (dx / width) * 100)
+    const nextY = clampCoord(d.origY + (dy / height) * 100)
+    d.currentX = nextX
+    d.currentY = nextY
+    setDraggingLocPos({ id: d.id, x: nextX, y: nextY })
+  }
+
+  async function handleLocationPointerUp(e: PointerEvent<HTMLButtonElement>, locId: string) {
+    const d = locDragRef.current
+    locDragRef.current = null
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    if (!d) {
+      setDraggingLocPos(null)
+      return
+    }
+    if (!d.moved) {
+      setDraggingLocPos(null)
+      setSelectedLocId((prev) => (prev === locId ? null : locId))
+      return
+    }
+    if (Math.abs(d.currentX - d.origX) < 0.3 && Math.abs(d.currentY - d.origY) < 0.3) {
+      setDraggingLocPos(null)
+      return
+    }
+    setBusy(true)
+    setErr(null)
+    try {
+      await updateLocation(storyId, d.id, { map_x: d.currentX, map_y: d.currentY })
+      await loadTimeline()
+      setNotice(`Đã lưu vị trí mới của "${d.name}".`)
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : 'Không lưu được vị trí địa điểm.')
+    } finally {
+      setDraggingLocPos(null)
+      setBusy(false)
+    }
+  }
+
+  function handleZoneDragOver(e: DragEvent<HTMLElement>, key: string) {
+    if (!draggedCharId && !e.dataTransfer.types.includes('text/plain')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    if (dropTargetKey !== key) {
+      setDropTargetKey(key)
+    }
+  }
+
+  function handleZoneDrop(e: DragEvent<HTMLElement>, targetLocationId: string | null) {
+    e.preventDefault()
+    e.stopPropagation()
+    const charId = e.dataTransfer.getData('text/plain') || draggedCharId
+    setDropTargetKey(null)
+    if (charId) {
+      void handleMoveCharacterToLocation(charId, targetLocationId)
+    }
+  }
+
   function handleStagePointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (editingLocId || e.button !== 0) return
+    if (editingLocId || e.button !== 0 || locDragRef.current) return
     const target = e.target as HTMLElement
-    if (target.closest('button')) return
+    if (target.closest('button') || target.closest('.map-location-zone')) return
     e.currentTarget.setPointerCapture(e.pointerId)
     mapCanvasRef.current?.classList.add('interacting')
     dragRef.current = {
@@ -484,13 +829,32 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
     return <section className="panel-card"><p>Đang tải dòng thời gian...</p></section>
   }
 
+  const editingLocationObj = editingLocModalId ? locationById.get(editingLocModalId) ?? null : null
+  const selectedLocationObj = selectedLocId ? locationById.get(selectedLocId) ?? null : null
+
   return (
     <section className="panel-card timeline-wrapper">
       <div className="timeline-header">
         <div>
           <h2>Dòng thời gian</h2>
+          <p className="muted-text" style={{ margin: '0.2rem 0 0', fontSize: '0.84rem' }}>
+            Kéo tiêu đề thẻ để dời địa điểm · Kéo thẻ nhân vật để đưa vào/ra địa điểm tại Chương {timeline.selected_chapter}.
+          </p>
         </div>
         <div className="timeline-actions">
+          <button
+            type="button"
+            className="secondary-btn"
+            disabled={!timeline.can_undo || busy}
+            onClick={() => void handleUndo()}
+            title={
+              timeline.last_undo_label
+                ? `Hoàn tác: ${timeline.last_undo_label} (Ctrl+Z)`
+                : 'Chưa có thao tác để hoàn tác'
+            }
+          >
+            Hoàn tác{timeline.undo_count ? ` (${timeline.undo_count})` : ''}
+          </button>
           <button type="button" className="secondary-btn" onClick={() => setIs3D((v) => !v)}>
             {is3D ? 'Bản đồ 2D' : 'Bản đồ 3D'}
           </button>
@@ -518,12 +882,18 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             + Địa điểm
           </button>
           <button type="button" className="secondary-btn" onClick={() => setShowAddMove((v) => !v)}>
-            + Vị trí
+            + Vị trí có bằng chứng
           </button>
         </div>
       </div>
 
-      {err && <div className="error-banner">{err}</div>}
+      {err && <div className="status-banner status-error" role="alert" style={{ marginTop: '0.75rem', marginBottom: 0 }}>{err}</div>}
+      {notice && (
+        <div className="status-banner status-success" role="status" style={{ marginTop: '0.75rem', marginBottom: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+          <span>{notice}</span>
+          <button type="button" className="secondary-btn" onClick={() => setNotice(null)}>Đóng</button>
+        </div>
+      )}
 
       {/* Thanh chọn phần truyện & thanh trượt chương */}
       <div className="timeline-controls">
@@ -591,7 +961,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
               onChange={(e) => setEditingLocId(e.target.value || null)}
               aria-label="Chỉnh tọa độ địa điểm"
             >
-              <option value="">Chỉnh tọa độ địa điểm...</option>
+              <option value="">Đặt tọa độ bằng bấm bản đồ...</option>
               {timeline.locations.map((loc) => (
                 <option key={loc.id} value={loc.id}>{loc.name}</option>
               ))}
@@ -607,7 +977,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
       )}
 
       {showAddLocation && (
-        <form className="inline-form-card" onSubmit={handleAddLocation}>
+        <form className="inline-form-card" onSubmit={(e) => void handleAddLocation(e)}>
           <h3>Thêm địa điểm mới</h3>
           <div className="form-grid">
             <input
@@ -628,15 +998,28 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                 <option key={loc.id} value={loc.id}>{loc.name}</option>
               ))}
             </select>
-            <input type="number" min={2} max={98} value={newLocX} onChange={(e) => setNewLocX(e.target.value)} placeholder="Tọa độ ngang (2-98)" />
-            <input type="number" min={2} max={98} value={newLocY} onChange={(e) => setNewLocY(e.target.value)} placeholder="Tọa độ dọc (2-98)" />
-            <button type="submit" disabled={busy}>Lưu địa điểm</button>
+            <input type="number" min={2} max={98} step="any" value={newLocX} onChange={(e) => setNewLocX(e.target.value)} placeholder="Tọa độ ngang (2-98)" />
+            <input type="number" min={2} max={98} step="any" value={newLocY} onChange={(e) => setNewLocY(e.target.value)} placeholder="Tọa độ dọc (2-98)" />
+            <input type="color" aria-label="Chọn màu địa điểm" value={newLocColor} onChange={(e) => setNewLocColor(e.target.value)} />
+            <button type="submit" className="primary-button compact-button" disabled={busy}>Lưu địa điểm</button>
           </div>
         </form>
       )}
 
+      {editingLocationObj && (
+        <TimelineLocationEditor
+          key={editingLocationObj.id}
+          location={editingLocationObj}
+          allLocations={timeline.locations}
+          busy={busy}
+          onSave={handleSaveLocationEdit}
+          onDelete={handleDeleteLocation}
+          onClose={() => setEditingLocModalId(null)}
+        />
+      )}
+
       {showAddMove && (
-        <form className="inline-form-card" onSubmit={handleAddMove}>
+        <form className="inline-form-card" onSubmit={(e) => void handleAddMove(e)}>
           <h3>Ghi vị trí nhân vật kèm bằng chứng</h3>
           <div className="form-grid">
             <select value={moveCharId} onChange={(e) => setMoveCharId(e.target.value)} required>
@@ -676,7 +1059,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             onChange={(e) => setMoveQuote(e.target.value)}
             required
           />
-          <button type="submit" disabled={busy}>Lưu mốc vị trí</button>
+          <button type="submit" className="primary-button compact-button" disabled={busy}>Lưu mốc vị trí</button>
         </form>
       )}
 
@@ -726,7 +1109,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
         </div>
       )}
 
-      {/* Bố cục chính: Thanh bên trái (Hồ sơ nhân vật) + Bản đồ 2D/3D */}
+      {/* Bố cục chính: Thanh bên trái (Hồ sơ & chỉnh nhân vật tại mốc) + Bản đồ 2D/3D */}
       <div className="timeline-workspace">
         <aside className="timeline-sidebar" aria-label="Hồ sơ nhân vật">
           {selectedChar ? (
@@ -759,19 +1142,66 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
               </div>
 
               <div className="profile-section">
+                <label className="timeline-field-label">
+                  <span>Vị trí ở Chương {timeline.selected_chapter}:</span>
+                  <select
+                    aria-label={`Đặt vị trí nhân vật ${selectedChar.primary_name} ở chương ${timeline.selected_chapter}`}
+                    value={selectedChar.current_location_id ?? ''}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      void handleMoveCharacterToLocation(selectedChar.character_id, val || null)
+                    }}
+                  >
+                    <option value="">Chưa rõ ở đâu</option>
+                    {timeline.locations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="muted-text" style={{ margin: '0.3rem 0 0', fontSize: '0.82rem' }}>
+                  {selectedChar.current_location_name
+                    ? `${selectedChar.current_location_name} (từ chương ${selectedChar.from_chapter}${selectedChar.is_manual ? ' · chỉnh tay' : ''})`
+                    : 'Đang ở danh sách Chưa rõ ở đâu'}
+                </p>
+              </div>
+
+              <form className="profile-section timeline-char-edit-form" onSubmit={(e) => void handleSaveCharacterProfile(e)}>
+                <strong>Chỉnh hồ sơ nhân vật</strong>
+                <label className="timeline-field-label">
+                  <span>Trạng thái</span>
+                  <select
+                    value={editCharStatus}
+                    onChange={(e) => setEditCharStatus(e.target.value)}
+                    disabled={busy}
+                  >
+                    <option value="alive">Còn sống</option>
+                    <option value="dead">Đã mất</option>
+                    <option value="missing">Mất tích</option>
+                  </select>
+                </label>
+                <label className="timeline-field-label">
+                  <span>Phe / Nhóm</span>
+                  <input
+                    type="text"
+                    value={editCharFaction}
+                    onChange={(e) => setEditCharFaction(e.target.value)}
+                    placeholder="Tên phe hoặc nhóm..."
+                    disabled={busy}
+                  />
+                </label>
+                <button type="submit" className="secondary-btn" disabled={busy}>
+                  Lưu hồ sơ mốc
+                </button>
+              </form>
+
+              <div className="profile-section">
                 <label className="upload-avatar-label">
                   Tải ảnh 2D từ máy (lưu cục bộ):
                   <input type="file" accept=".png,.jpg,.jpeg,.webp" onChange={handleAvatarUpload} disabled={busy} />
                 </label>
-              </div>
-
-              <div className="profile-section">
-                <strong>Địa điểm ở chương {timeline.selected_chapter}:</strong>
-                <p>
-                  {selectedChar.current_location_name
-                    ? `${selectedChar.current_location_name} (từ chương ${selectedChar.from_chapter})`
-                    : 'Chưa rõ ở đâu'}
-                </p>
               </div>
 
               {selectedChar.quote_text && (
@@ -801,7 +1231,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             </div>
           ) : (
             <p className="muted-text">
-              Bấm vào một nhân vật trên bản đồ hoặc trong mục "Chưa rõ ở đâu" để xem hồ sơ và câu gốc bằng chứng.
+              Bấm vào một nhân vật trên bản đồ hoặc trong mục &quot;Chưa rõ ở đâu&quot; để xem hồ sơ và chỉnh vị trí, trạng thái tại chương này.
             </p>
           )}
         </aside>
@@ -843,7 +1273,6 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                   onClick={handleMapClick}
                 />
               )}
-              {/* Vệt đường đi mờ qua các chương trước theo mốc chương */}
               <svg className="map-trails" viewBox="0 0 100 100" preserveAspectRatio="none">
                 {timeline.characters.map((c) => {
                   const trailIds =
@@ -877,25 +1306,55 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                 .map((loc) => {
                 const charsHere = charsByLocation.get(loc.id) ?? []
                 const hasChildren = timeline.locations.some((child) => child.parent_id === loc.id)
+                const isDraggingThis = draggingLocPos?.id === loc.id
+                const displayX = isDraggingThis ? draggingLocPos.x : loc.map_x
+                const displayY = isDraggingThis ? draggingLocPos.y : loc.map_y
+                const isDropTarget = dropTargetKey === loc.id
                 return (
                   <div
                     key={loc.id}
-                    className={`map-location-zone${selectedLocId === loc.id ? ' selected' : ''}`}
-                    style={{ left: `${loc.map_x}%`, top: `${loc.map_y}%`, borderColor: loc.color }}
+                    data-location-id={loc.id}
+                    className={`map-location-zone${selectedLocId === loc.id ? ' selected' : ''}${isDraggingThis ? ' dragging-loc' : ''}${isDropTarget ? ' drop-target-active' : ''}`}
+                    style={{ left: `${displayX}%`, top: `${displayY}%`, borderColor: loc.color }}
+                    onDragOver={(e) => handleZoneDragOver(e, loc.id)}
+                    onDragLeave={() => {
+                      if (dropTargetKey === loc.id) setDropTargetKey(null)
+                    }}
+                    onDrop={(e) => handleZoneDrop(e, loc.id)}
                   >
-                    <button
-                      type="button"
-                      className="zone-header zone-header-btn"
-                      onClick={() => setSelectedLocId((prev) => (prev === loc.id ? null : loc.id))}
-                    >
-                      <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
-                      <strong>{loc.name}</strong>
-                    </button>
+                    <div className="zone-header-row">
+                      <button
+                        type="button"
+                        className="zone-header zone-header-btn zone-drag-handle"
+                        title="Kéo để đổi vị trí địa điểm, hoặc bấm để chọn"
+                        onPointerDown={(e) => handleLocationPointerDown(e, loc)}
+                        onPointerMove={handleLocationPointerMove}
+                        onPointerUp={(e) => void handleLocationPointerUp(e, loc.id)}
+                      >
+                        <span className="zone-level">{LEVEL_LABELS[loc.level] ?? loc.level}</span>
+                        <strong>{loc.name}</strong>
+                      </button>
+                      <button
+                        type="button"
+                        className="zone-edit-icon-btn"
+                        aria-label={`Sửa địa điểm ${loc.name}`}
+                        title={`Sửa / xóa ${loc.name}`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setSelectedLocId(loc.id)
+                          setEditingLocModalId((prev) => (prev === loc.id ? null : loc.id))
+                        }}
+                      >
+                        ✎
+                      </button>
+                    </div>
                     {hasChildren && !focusedParentLocId && (
                       <button
                         type="button"
                         className="secondary-btn"
                         style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', marginTop: '0.2rem' }}
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(ev) => {
                           ev.stopPropagation()
                           setFocusedParentLocId(loc.id)
@@ -909,13 +1368,26 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
                         <button
                           key={c.character_id}
                           type="button"
+                          draggable
+                          data-character-id={c.character_id}
                           className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
                           style={is3D ? { transform: `rotateX(-${Math.min(28, tiltDeg * 0.6)}deg)` } : undefined}
+                          onPointerDown={(ev) => ev.stopPropagation()}
+                          onDragStart={(ev) => {
+                            ev.stopPropagation()
+                            ev.dataTransfer.setData('text/plain', c.character_id)
+                            ev.dataTransfer.effectAllowed = 'move'
+                            setDraggedCharId(c.character_id)
+                          }}
+                          onDragEnd={() => {
+                            setDraggedCharId(null)
+                            setDropTargetKey(null)
+                          }}
                           onClick={(ev) => {
                             ev.stopPropagation()
                             setSelectedChar(c)
                           }}
-                          title={`${c.primary_name} (${LIFE_STATUS_LABELS[c.life_status] ?? c.life_status})`}
+                          title={`${c.primary_name} (${LIFE_STATUS_LABELS[c.life_status] ?? c.life_status}) — kéo để chuyển địa điểm`}
                         >
                           {c.avatar_url ? (
                             <img src={resolveAssetUrl(c.avatar_url)} alt={c.primary_name} className="token-img" />
@@ -934,27 +1406,61 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             </div>
           </div>
 
-          {selectedLocId && locationById.get(selectedLocId) && (
-            <div className="unknown-zone">
-              <strong>Đang tại {locationById.get(selectedLocId)?.name}:</strong>{' '}
-              {(charsByLocation.get(selectedLocId) ?? []).length > 0
-                ? (charsByLocation.get(selectedLocId) ?? []).map((c) => c.primary_name).join(', ')
-                : 'Chưa có nhân vật nào ở chương này.'}
+          {selectedLocationObj && (
+            <div className="unknown-zone selected-location-bar">
+              <div>
+                <strong>Đang chọn địa điểm: {selectedLocationObj.name}</strong>{' '}
+                <span className="muted-text">
+                  ({(charsByLocation.get(selectedLocationObj.id) ?? []).length} nhân vật · tọa độ {selectedLocationObj.map_x}, {selectedLocationObj.map_y})
+                </span>
+              </div>
+              <div className="button-group">
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={busy}
+                  onClick={() => setEditingLocModalId(selectedLocationObj.id)}
+                >
+                  Sửa / Xóa địa điểm
+                </button>
+              </div>
             </div>
           )}
 
-          <div className="unknown-zone">
+          <div
+            className={`unknown-zone${dropTargetKey === '__unknown__' ? ' drop-target-active' : ''}`}
+            data-drop-zone="unknown"
+            onDragOver={(e) => handleZoneDragOver(e, '__unknown__')}
+            onDragLeave={() => {
+              if (dropTargetKey === '__unknown__') setDropTargetKey(null)
+            }}
+            onDrop={(e) => handleZoneDrop(e, null)}
+          >
             <h3>Chưa rõ ở đâu ({unknownChars.length})</h3>
             {unknownChars.length === 0 ? (
-              <p className="muted-text">Tất cả nhân vật đang lọc đều đã có vị trí có bằng chứng ở chương này.</p>
+              <p className="muted-text">
+                Tất cả nhân vật đang lọc đều đã có vị trí ở chương này. Kéo nhân vật vào đây để gỡ khỏi địa điểm.
+              </p>
             ) : (
               <div className="zone-tokens">
                 {unknownChars.map((c) => (
                   <button
                     key={c.character_id}
                     type="button"
+                    draggable
+                    data-character-id={c.character_id}
                     className={`char-token status-${c.life_status}${selectedChar?.character_id === c.character_id ? ' selected' : ''}`}
+                    onDragStart={(ev) => {
+                      ev.dataTransfer.setData('text/plain', c.character_id)
+                      ev.dataTransfer.effectAllowed = 'move'
+                      setDraggedCharId(c.character_id)
+                    }}
+                    onDragEnd={() => {
+                      setDraggedCharId(null)
+                      setDropTargetKey(null)
+                    }}
                     onClick={() => setSelectedChar(c)}
+                    title={`${c.primary_name} — kéo vào một địa điểm để gán vị trí ở Chương ${timeline.selected_chapter}`}
                   >
                     {c.avatar_url ? (
                       <img src={resolveAssetUrl(c.avatar_url)} alt={c.primary_name} className="token-img" />

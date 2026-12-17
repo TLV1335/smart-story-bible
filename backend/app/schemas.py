@@ -642,6 +642,7 @@ class LocationItem(BaseModel):
     map_x: float
     map_y: float
     color: str
+    is_manual: bool = False
 
 
 class LocationCreateRequest(BaseModel):
@@ -699,6 +700,12 @@ class CharacterLocationEntry(BaseModel):
     quote_text: str
 
 
+class TimelineCharacterPlacementRequest(BaseModel):
+    character_id: str
+    chapter_number: int
+    location_id: str | None = None
+
+
 class TimelineCharacterItem(BaseModel):
     character_id: str
     primary_name: str
@@ -719,6 +726,7 @@ class TimelineCharacterItem(BaseModel):
     previous_location_name: str | None
     known_facts: list[str]
     related_clues: list[str]
+    is_manual: bool = False
 
 
 class ArcMovementItem(BaseModel):
@@ -757,6 +765,9 @@ class TimelineResponse(BaseModel):
     characters: list[TimelineCharacterItem]
     pending_locations: list[CharacterLocationEntry]
     arc_summary: ArcSummary | None = None
+    can_undo: bool = False
+    undo_count: int = 0
+    last_undo_label: str = ""
 
 
 class VectorIndexResponse(BaseModel):
