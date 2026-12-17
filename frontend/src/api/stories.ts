@@ -1339,6 +1339,25 @@ export async function restoreDropboxTest(dropboxPath: string): Promise<DropboxRe
   })
 }
 
+export interface BackupRestoreFileResponse {
+  restored_dir: string
+  db_path: string
+  filename: string
+  size_bytes: number
+  story_count: number
+  chapter_count: number
+  facts_files: string[]
+}
+
+export async function restoreBackupFile(file: File): Promise<BackupRestoreFileResponse> {
+  const form = new FormData()
+  form.append('file', file)
+  return requestJson<BackupRestoreFileResponse>('/api/backup/restore-file', {
+    method: 'POST',
+    body: form,
+  })
+}
+
 export async function updateDropboxSchedule(intervalMinutes: number): Promise<DropboxStatusResponse> {
   return requestJson<DropboxStatusResponse>('/api/backup/dropbox/schedule', {
     method: 'POST',

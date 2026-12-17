@@ -73,6 +73,12 @@ import { DropboxBackupPanel } from './components/DropboxBackupPanel'
 import { EntitySlideOverDrawer } from './components/EntitySlideOverDrawer'
 import { ExportAndVersionsPanel } from './components/ExportAndVersionsPanel'
 import { FastReviewQueuePanel } from './components/FastReviewQueuePanel'
+import {
+  FileDropzone,
+  inspectChapterFile,
+  inspectFactsJsonFile,
+  type DropzoneFileEntry,
+} from './components/FileDropzone'
 import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
 import { ImportBatchesPanel } from './components/ImportBatchesPanel'
@@ -123,7 +129,8 @@ export function App() {
   }, [selectedStoryId, stories])
   const [overview, setOverview] = useState<StoryOverview | null>(null)
   const [chapters, setChapters] = useState<ChapterSummaryItem[]>([])
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [chapterEntries, setChapterEntries] = useState<DropzoneFileEntry[]>([])
+  const selectedFiles = chapterEntries.map((item) => item.file)
   const [chapterFirst5Only, setChapterFirst5Only] = useState(false)
   const [chapterQueueStatus, setChapterQueueStatus] = useState<ChapterQueueStatusResponse | null>(null)
   const [preview, setPreview] = useState<ChapterPreviewResponse | null>(null)
@@ -152,7 +159,7 @@ export function App() {
   const [resolveInputs, setResolveInputs] = useState<Record<string, string>>({})
   const [forgottenClues, setForgottenClues] = useState<ForgottenCluesResponse | null>(null)
   const [thresholdInput, setThresholdInput] = useState('10')
-  const [factsFile, setFactsFile] = useState<File | null>(null)
+  const [factEntries, setFactEntries] = useState<DropzoneFileEntry[]>([])
   const [onlyFirst5Chapters, setOnlyFirst5Chapters] = useState(true)
   const [replaceExistingFacts, setReplaceExistingFacts] = useState(false)
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
@@ -436,6 +443,8 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
     setPreview(null)
     setImportResult(null)
+    setChapterEntries([])
+    setFactEntries([])
     setFactsImportResult(null)
     setSearchResult(null)
     setSemanticResult(null)
@@ -888,24 +897,46 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   }
 
   async function handleImportFacts() {
-    if (!selectedStoryId || !factsFile) return
+    if (!selectedStoryId || factEntries.length === 0) return
     const storyTitle = stories.find((s) => s.id === selectedStoryId)?.title ?? selectedStoryId
+    const namesLabel =
+      factEntries.length === 1
+        ? `"${factEntries[0].name}"`
+        : `${factEntries.length} tệp (${factEntries.map((f) => f.name).join(', ')})`
     const confirmMsg = replaceExistingFacts
-      ? `Xác nhận thay thế toàn bộ dữ kiện cũ của truyện "${storyTitle}" bằng tệp "${factsFile.name}"?`
-      : `Xác nhận nạp dữ kiện từ tệp "${factsFile.name}" vào truyện "${storyTitle}"?`
+      ? `Xác nhận thay thế toàn bộ dữ kiện cũ của truyện "${storyTitle}" bằng ${namesLabel}?`
+      : `Xác nhận nạp dữ kiện từ ${namesLabel} vào truyện "${storyTitle}"?`
     if (!window.confirm(confirmMsg)) {
       return
     }
     setBusyAction('import-facts')
     setErrorMessage(null)
     try {
-      const result = await importFactsFile(
-        selectedStoryId,
-        factsFile,
-        onlyFirst5Chapters,
-        replaceExistingFacts,
-      )
-      setFactsImportResult(result)
+      let combined: FactImportResponse | null = null
+      for (let i = 0; i < factEntries.length; i += 1) {
+        const res = await importFactsFile(
+          selectedStoryId,
+          factEntries[i].file,
+          onlyFirst5Chapters,
+          i === 0 ? replaceExistingFacts : false,
+        )
+        if (!combined) {
+          combined = { ...res, rejected: [...res.rejected] }
+        } else {
+          combined = {
+            ...res,
+            accepted_count: combined.accepted_count + res.accepted_count,
+            skipped_count: combined.skipped_count + res.skipped_count,
+            rejected_count: combined.rejected_count + res.rejected_count,
+            deferred_count: combined.deferred_count + res.deferred_count,
+            replaced_count: (combined.replaced_count ?? 0) + (res.replaced_count ?? 0),
+            removed_compound_entities:
+              (combined.removed_compound_entities ?? 0) + (res.removed_compound_entities ?? 0),
+            rejected: [...combined.rejected, ...res.rejected],
+          }
+        }
+      }
+      setFactsImportResult(combined)
       await loadStoryDetails(selectedStoryId)
       if (activeCharacter) {
         const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
@@ -2765,14 +2796,20 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               </p>
 
               <div className="upload-controls">
-                <input
-                  type="file"
+                <FileDropzone
+                  ariaLabel="Chọn tệp dữ kiện JSON"
                   accept=".json,application/json"
-                  aria-label="Chọn tệp dữ kiện JSON"
-                  onChange={(e) => {
-                    setFactsFile(e.target.files?.[0] ?? null)
+                  allowedExtensions={['.json']}
+                  maxBytes={15 * 1024 * 1024}
+                  multiple
+                  helperText="Hỗ trợ nhiều tệp .json · tối đa 15 MB/tệp"
+                  items={factEntries}
+                  onItemsChange={(next) => {
+                    setFactEntries(next)
                     setFactsImportResult(null)
                   }}
+                  inspectFile={inspectFactsJsonFile}
+                  disabled={busyAction !== null}
                 />
 
                 <label className="story-picker-label">
@@ -2796,7 +2833,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={!factsFile || busyAction !== null}
+                  disabled={factEntries.length === 0 || busyAction !== null}
                   onClick={handleImportFacts}
                 >
                   {busyAction === 'import-facts' ? 'Đang kiểm chứng...' : 'Nạp dữ kiện'}
@@ -2843,17 +2880,21 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               </p>
 
               <div className="upload-controls">
-                <input
-                  type="file"
+                <FileDropzone
+                  ariaLabel="Chọn tệp truyện"
                   accept=".txt,.md,.docx"
+                  allowedExtensions={['.txt', '.md', '.docx']}
+                  maxBytes={25 * 1024 * 1024}
                   multiple
-                  aria-label="Chọn tệp truyện"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? [])
-                    setSelectedFiles(files)
+                  helperText="Hỗ trợ kéo thả nhiều tệp .txt, .md, .docx · tối đa 25 MB/tệp"
+                  items={chapterEntries}
+                  onItemsChange={(next) => {
+                    setChapterEntries(next)
                     setPreview(null)
                     setImportResult(null)
                   }}
+                  inspectFile={inspectChapterFile}
+                  disabled={busyAction !== null}
                 />
 
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.92rem' }}>

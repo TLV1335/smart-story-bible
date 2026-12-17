@@ -898,6 +898,16 @@ class DropboxRestoreTestResponse(BaseModel):
     facts_files: list[str]
 
 
+class BackupRestoreFileResponse(BaseModel):
+    restored_dir: str
+    db_path: str
+    filename: str
+    size_bytes: int
+    story_count: int
+    chapter_count: int
+    facts_files: list[str]
+
+
 class DropboxScheduleRequest(BaseModel):
     interval_minutes: int
 

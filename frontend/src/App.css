@@ -2943,3 +2943,211 @@ dialog.confirm-delete-dialog::backdrop {
   flex-direction: column;
   gap: 0.45rem;
 }
+
+/* Vùng kéo thả chọn file thống nhất (Issue #151) */
+.file-dropzone-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: 100%;
+}
+
+.file-dropzone {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.15rem 1.25rem;
+  border: 2px dashed var(--border-strong);
+  border-radius: 14px;
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+
+.file-dropzone:hover:not(.file-dropzone--disabled) {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.file-dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.file-dropzone--dragover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+  transform: translateY(-1px);
+}
+
+.file-dropzone--disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.file-dropzone--compact {
+  padding: 0.8rem 0.9rem;
+  gap: 0.65rem;
+}
+
+.file-dropzone-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.file-dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+}
+
+.file-dropzone--compact .file-dropzone-icon {
+  width: 34px;
+  height: 34px;
+}
+
+.file-dropzone-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.file-dropzone-prompt {
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.file-dropzone-hint {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.file-dropzone-preview {
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.file-dropzone-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+}
+
+.file-dropzone-preview-actions {
+  display: inline-flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.file-dropzone-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.file-dropzone-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background-color: var(--bg-subtle);
+  flex-wrap: wrap;
+}
+
+.file-dropzone-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.file-dropzone-item-meta {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.file-dropzone-item-name {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  word-break: break-word;
+}
+
+.file-dropzone-item-summary {
+  font-size: 0.8rem;
+  margin-top: 0.12rem;
+}
+
+.file-dropzone-errors {
+  border: 1px solid #f87171;
+  background-color: #fef2f2;
+  color: #991b1b;
+  border-radius: 12px;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.86rem;
+}
+
+.file-dropzone-errors-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.file-dropzone-errors ul {
+  margin: 0;
+  padding-left: 1.15rem;
+}
+
+[data-theme='dark'] .file-dropzone {
+  background-color: rgba(15, 23, 42, 0.55);
+  border-color: var(--border-strong);
+}
+
+[data-theme='dark'] .file-dropzone--dragover,
+[data-theme='dark'] .file-dropzone:hover:not(.file-dropzone--disabled),
+[data-theme='dark'] .file-dropzone:focus-visible {
+  background-color: rgba(37, 99, 235, 0.18);
+  border-color: #60a5fa;
+}
+
+[data-theme='dark'] .file-dropzone-errors {
+  background-color: #450a0a;
+  border-color: #b91c1c;
+  color: #fecaca;
+}
+
