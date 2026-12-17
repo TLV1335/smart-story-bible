@@ -51,6 +51,7 @@ from app.text_processing import (
     ParsedChapter,
     detect_suspect_chapters,
     hash_text,
+    normalize_chapter_title,
     normalize_for_match,
     split_paragraphs,
 )
@@ -176,6 +177,7 @@ def get_story_overview(conn: sqlite3.Connection, story_id: str) -> StoryOverview
     else:
         character_count = sum(1 for c in chars if not is_compound_character_name(c.primary_name))
 
+    _sync_explicit_clues_from_facts(conn, story_id)
     pending_clue_count = conn.execute(
         "SELECT COUNT(*) AS cnt FROM clues WHERE story_id = ? AND status = 'pending'",
         (story_id,),
@@ -212,7 +214,7 @@ def list_chapters(conn: sqlite3.Connection, story_id: str) -> list[ChapterSummar
         ChapterSummaryItem(
             id=row["id"],
             number=int(row["number"]),
-            title=row["title"],
+            title=normalize_chapter_title(int(row["number"]), str(row["title"])),
             status=row["status"],
             paragraph_count=int(row["paragraph_count"]),
             process_count=int(row["process_count"]),
@@ -337,7 +339,7 @@ def _process_single_chapter(
     summary = ChapterSummaryItem(
         id=chapter_id,
         number=int(chap["number"]),
-        title=chap["title"],
+        title=normalize_chapter_title(int(chap["number"]), str(chap["title"])),
         status="done",
         paragraph_count=len(new_paragraphs),
         process_count=new_count,
@@ -356,7 +358,11 @@ def import_chapters(
 ) -> ChapterImportResponse:
     """Nhập danh sách chương vào hàng chờ và xử lý lần lượt từng chương."""
     suspects = [
-        SuspectChapterItem(number=s.number, title=s.title, reason=s.reason)
+        SuspectChapterItem(
+            number=s.number,
+            title=normalize_chapter_title(s.number, s.title),
+            reason=s.reason,
+        )
         for s in detect_suspect_chapters(parsed_chapters)
     ]
 
@@ -369,6 +375,7 @@ def import_chapters(
 
     with conn:
         for chap in parsed_chapters:
+            chap_title = normalize_chapter_title(chap.number, chap.title)
             c_hash = hash_text(chap.raw_text)
             existing = conn.execute(
                 "SELECT id, title, raw_text, content_hash, status FROM chapters WHERE story_id = ? AND number = ?",
@@ -392,7 +399,7 @@ def import_chapters(
                 conn.execute(
                     "UPDATE chapters SET title = ?, raw_text = ?, content_hash = ?, status = 'queued', error_message = '' "
                     "WHERE id = ?",
-                    (chap.title, chap.raw_text, c_hash, chap_id),
+                    (chap_title, chap.raw_text, c_hash, chap_id),
                 )
             else:
                 chap_id = str(uuid.uuid4())
@@ -400,7 +407,7 @@ def import_chapters(
                 conn.execute(
                     "INSERT INTO chapters (id, story_id, number, title, raw_text, content_hash, status) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'queued')",
-                    (chap_id, story_id, chap.number, chap.title, chap.raw_text, c_hash),
+                    (chap_id, story_id, chap.number, chap_title, chap.raw_text, c_hash),
                 )
                 imported_count += 1
 
@@ -588,7 +595,22 @@ def get_chapter_detail(
         SELECT
             f.id, f.subject_name, f.predicate, f.object_name,
             f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.fact_tier, f.is_tier_pinned, f.evidence_type,
+            f.review_status, f.fact_tier, f.is_tier_pinned,
+            COALESCE(f.importance_level, 'important') AS importance_level,
+            COALESCE(f.is_clue, 0) AS is_clue,
+            COALESCE(f.clue_content, '') AS clue_content,
+            COALESCE(f.clue_thread_id, '') AS clue_thread_id,
+            COALESCE(f.watch_status, 'none') AS watch_status,
+            COALESCE(f.location_name, '') AS location_name,
+            (
+                SELECT GROUP_CONCAT(linked_id)
+                FROM (
+                    SELECT CASE WHEN fl.fact_id = f.id THEN fl.linked_fact_id ELSE fl.fact_id END AS linked_id
+                    FROM fact_links fl
+                    WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
+                )
+            ) AS linked_fact_ids_csv,
+            f.evidence_type,
             f.review_note, f.reviewed_at, f.world_truth, f.character_knowledge_note,
             f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
@@ -607,7 +629,7 @@ def get_chapter_detail(
         id=chap["id"],
         story_id=chap["story_id"],
         number=chap_num,
-        title=chap["title"],
+        title=normalize_chapter_title(chap_num, str(chap["title"])),
         status=chap["status"],
         prev_chapter_id=str(dict(prev_row)["id"]) if prev_row else None,
         next_chapter_id=str(dict(next_row)["id"]) if next_row else None,
@@ -999,15 +1021,103 @@ TIER_ALIASES: dict[str, str] = {
     "core": "core",
     "cốt lõi": "core",
     "cot loi": "core",
+    "important": "core",
+    "quan trọng": "core",
+    "quan trong": "core",
     "milestone": "milestone",
     "mốc": "milestone",
     "moc": "milestone",
     "detail": "detail",
+    "normal": "detail",
+    "thường": "detail",
+    "thuong": "detail",
     "chi tiết": "detail",
     "chi tiet": "detail",
     "chi tiết chương": "detail",
     "chi tiet chuong": "detail",
 }
+
+IMPORTANCE_ALIASES: dict[str, str] = {
+    "normal": "normal",
+    "thường": "normal",
+    "thuong": "normal",
+    "detail": "normal",
+    "chi tiết": "normal",
+    "important": "important",
+    "quan trọng": "important",
+    "quan trong": "important",
+    "core": "important",
+    "cốt lõi": "important",
+    "milestone": "important",
+    "mốc": "important",
+}
+
+WATCH_STATUS_ALIASES: dict[str, str] = {
+    "": "none",
+    "none": "none",
+    "không": "none",
+    "khong": "none",
+    "watching": "watching",
+    "watch": "watching",
+    "đáng chú ý": "watching",
+    "dang chu y": "watching",
+    "chờ hint": "watching",
+    "cho hint": "watching",
+    "promoted": "promoted",
+    "linked": "promoted",
+    "đã nối": "promoted",
+    "da noi": "promoted",
+    "đã nâng cấp": "promoted",
+    "da nang cap": "promoted",
+}
+
+
+def _normalize_importance(raw: str | None, fact_tier: str = "core") -> str:
+    req = (raw or "").strip().lower()
+    if req in IMPORTANCE_ALIASES:
+        return IMPORTANCE_ALIASES[req]
+    return "normal" if fact_tier == "detail" else "important"
+
+
+def _normalize_watch_status(raw: str | None) -> str:
+    req = (raw or "").strip().lower()
+    if req not in WATCH_STATUS_ALIASES:
+        raise ValueError("Trạng thái đáng chú ý phải là none, watching hoặc promoted.")
+    return WATCH_STATUS_ALIASES[req]
+
+
+def _resolve_fact_classification(
+    requested_tier: str = "auto",
+    requested_importance: str = "auto",
+    *,
+    is_clue: bool = False,
+    has_links: bool = False,
+) -> tuple[str, str]:
+    """Map rõ hai hệ phân cấp, không tự phán đoán từ nội dung/tần suất.
+
+    normal (thường) <-> detail; important (quan trọng) <-> core;
+    milestone là mốc quan trọng nên luôn thuộc important.
+    """
+    tier_req = (requested_tier or "auto").strip().lower()
+    tier = TIER_ALIASES.get(tier_req)
+    importance_req = (requested_importance or "auto").strip().lower()
+    importance = IMPORTANCE_ALIASES.get(importance_req)
+
+    if tier == "milestone":
+        importance = "important"
+    elif importance == "normal":
+        tier = "detail"
+    elif importance == "important" and tier is None:
+        tier = "core"
+    elif tier is None:
+        tier = "core"
+    if importance is None:
+        importance = "normal" if tier == "detail" else "important"
+    if is_clue or has_links:
+        importance = "important"
+        if tier == "detail":
+            tier = "core"
+    return tier, importance
 
 
 def _classify_fact_tier(
@@ -1015,11 +1125,11 @@ def _classify_fact_tier(
     object_val: str,
     world_truth: str,
     requested_tier: str = "auto",
+    requested_importance: str = "auto",
 ) -> str:
-    """Chấm mức cốt lõi / mốc / chi tiết chương theo phân loại lúc nạp, không suy từ tần suất."""
+    """Giữ tương thích cũ; mức do Muse/tác giả ghi, code không suy từ nội dung."""
     del predicate, object_val, world_truth
-    req = requested_tier.strip().lower()
-    return TIER_ALIASES.get(req, "core")
+    return _resolve_fact_classification(requested_tier, requested_importance)[0]
 
 
 def _normalize_evidence_type(raw: str) -> str:
@@ -1409,17 +1519,6 @@ def get_character_detail(
     )
 
 
-HANGING_CLUE_KEYWORDS: tuple[str, ...] = (
-    "bí mật",
-    "giá rẻ",
-    "lời hứa",
-    "hứa",
-    "món nợ",
-    "nợ",
-    "che giấu",
-    "ẩn giấu",
-)
-
 VALID_SECRET_KNOWLEDGE_STATES = frozenset(
     {"known", "unknown", "suspected", "false_belief", "unknown_unspecified"}
 )
@@ -1438,70 +1537,184 @@ def _infer_knowledge_state(note: str) -> str:
     return "known"
 
 
-def _sync_hanging_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> None:
-    """Tự động đồng bộ manh mối treo thật từ các bí mật/lời hứa/món nợ hoặc khoảng lệch 3 lớp biết."""
-    fact_rows = conn.execute(
+def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
+    """Xóa manh mối do bộ tự đồng bộ cũ sinh ra, giữ manh mối thủ công có câu gốc."""
+    conn.execute(
         """
-        SELECT f.subject_name, f.predicate, f.object_name, f.start_chapter,
-               f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
-               e.chapter_id, e.paragraph_id
-        FROM facts f
-        JOIN evidences e ON e.id = f.evidence_id
-        WHERE f.story_id = ? AND f.review_status = 'approved'
-          AND COALESCE(f.fact_tier, 'core') != 'detail'
-        ORDER BY f.start_chapter ASC, f.created_at ASC
+        DELETE FROM clues
+        WHERE story_id = ?
+          AND source_fact_id IS NULL
+          AND COALESCE(quote_text, '') = ''
+          AND COALESCE(thread_id, '') = ''
+          AND due_chapter IS NULL
+          AND COALESCE(postpone_reason, '') = ''
+          AND paragraph_id IS NOT NULL
+          AND EXISTS (
+              SELECT 1
+              FROM facts f
+              JOIN evidences e ON e.id = f.evidence_id
+              WHERE f.story_id = clues.story_id
+                AND e.paragraph_id = clues.paragraph_id
+                AND LOWER(TRIM(clues.content)) IN (
+                    LOWER(TRIM(COALESCE(f.world_truth, ''))),
+                    LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name))
+                )
+          )
         """,
         (story_id,),
-    ).fetchall()
-    if not fact_rows:
-        return
+    )
 
-    existing_rows = conn.execute(
-        "SELECT paragraph_id, content FROM clues WHERE story_id = ?",
-        (story_id,),
-    ).fetchall()
-    existing_keys = {
-        (str(r["paragraph_id"] or ""), str(r["content"]).strip().lower())
-        for r in existing_rows
-    }
-    to_insert: list[tuple[str, str, str, str, str, int]] = []
-    for row in fact_rows:
-        r = dict(row)
-        world_truth = str(r.get("world_truth") or "").strip()
-        char_note = str(r.get("character_knowledge_note") or "").strip()
-        reader_note = str(r.get("reader_seen_note") or "").strip()
-        reader_ch = int(r["reader_seen_chapter"]) if r.get("reader_seen_chapter") is not None else None
-        start_ch = int(r["start_chapter"])
-        has_gap = _compute_foreshadowing_gap(world_truth, char_note, reader_note, start_ch, reader_ch)
-        combined = f"{r['subject_name']} {r['predicate']} {r['object_name']} {world_truth}".lower()
-        is_clue_topic = any(kw in combined for kw in HANGING_CLUE_KEYWORDS)
-        if not (has_gap or is_clue_topic):
-            continue
-        content = world_truth or f"{r['subject_name']} {r['predicate']} {r['object_name']}".strip()
-        para_id = str(r["paragraph_id"] or "")
-        key = (para_id, content.lower())
-        if key in existing_keys:
-            continue
-        existing_keys.add(key)
-        to_insert.append(
-            (
-                str(uuid.uuid4()),
-                story_id,
-                str(r["chapter_id"] or ""),
-                para_id,
-                content,
-                start_ch,
-            )
+
+def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> None:
+    """Chỉ dữ kiện is_clue=1 mới thành manh mối; không suy từ bí mật/từ khóa/3 lớp biết."""
+    # DB cũ có thể chưa qua init_db trong một số test trực tiếp.
+    fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
+    clue_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
+    if "is_clue" not in fact_cols or "source_fact_id" not in clue_cols:
+        return
+    with conn:
+        _cleanup_legacy_auto_clues(conn, story_id)
+        # Dữ kiện đã bỏ đánh dấu/bị từ chối/xóa: bỏ manh mối treo sinh từ nó.
+        # Manh mối đã trả được giữ như lịch sử tác giả đã xác nhận.
+        conn.execute(
+            """
+            DELETE FROM clues
+            WHERE story_id = ? AND status = 'pending' AND source_fact_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM facts f
+                  WHERE f.id = clues.source_fact_id AND f.story_id = clues.story_id
+                    AND COALESCE(f.is_clue, 0) = 1 AND f.review_status = 'approved'
+              )
+            """,
+            (story_id,),
         )
-    if to_insert:
-        with conn:
-            conn.executemany(
-                """
-                INSERT INTO clues (id, story_id, chapter_id, paragraph_id, content, planted_chapter, status)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending')
-                """,
-                to_insert,
+        fact_rows = conn.execute(
+            """
+            SELECT f.id, f.subject_name, f.predicate, f.object_name, f.start_chapter,
+                   f.world_truth, COALESCE(f.clue_content, '') AS clue_content,
+                   COALESCE(f.clue_thread_id, '') AS clue_thread_id,
+                   e.chapter_id, e.paragraph_id, e.quote_text,
+                   c.number AS chapter_number, p.position AS paragraph_position
+            FROM facts f
+            JOIN evidences e ON e.id = f.evidence_id
+            JOIN chapters c ON c.id = e.chapter_id
+            LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+            WHERE f.story_id = ? AND f.review_status = 'approved'
+              AND COALESCE(f.is_clue, 0) = 1
+            ORDER BY c.number ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
+            """,
+            (story_id,),
+        ).fetchall()
+        valid_thread_ids = {
+            str(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM story_threads WHERE story_id = ?", (story_id,)
+            ).fetchall()
+        } if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'story_threads'"
+        ).fetchone() else set()
+        existing_by_source = {
+            str(r["source_fact_id"]): dict(r)
+            for r in conn.execute(
+                "SELECT id, source_fact_id, content, status, thread_id FROM clues "
+                "WHERE story_id = ? AND source_fact_id IS NOT NULL",
+                (story_id,),
+            ).fetchall()
+        }
+        # Hai dữ kiện đã nối cùng một câu hỏi manh mối chỉ tạo một manh mối treo.
+        linked_pairs = conn.execute(
+            "SELECT fact_id, linked_fact_id FROM fact_links WHERE story_id = ?",
+            (story_id,),
+        ).fetchall() if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fact_links'"
+        ).fetchone() else []
+        linked_to: dict[str, set[str]] = defaultdict(set)
+        for pair in linked_pairs:
+            linked_to[str(pair["fact_id"])].add(str(pair["linked_fact_id"]))
+            linked_to[str(pair["linked_fact_id"])].add(str(pair["fact_id"]))
+
+        seen_linked_content: dict[str, str] = {}
+        for row in fact_rows:
+            r = dict(row)
+            fact_id = str(r["id"])
+            content = (
+                str(r.get("clue_content") or "").strip()
+                or str(r.get("world_truth") or "").strip()
+                or f"{r['subject_name']} {r['predicate']} {r['object_name']}".strip()
             )
+            thread_id = str(r.get("clue_thread_id") or "").strip()
+            if thread_id not in valid_thread_ids:
+                thread_id = ""
+            content_key = normalize_for_match(content).lower()
+            duplicate_source = next(
+                (
+                    other_id
+                    for other_id in linked_to.get(fact_id, set())
+                    if seen_linked_content.get(other_id) == content_key
+                    and other_id in existing_by_source
+                ),
+                None,
+            )
+            if duplicate_source is not None and fact_id not in existing_by_source:
+                seen_linked_content[fact_id] = content_key
+                continue
+            seen_linked_content[fact_id] = content_key
+            existing = existing_by_source.get(fact_id)
+            if existing is not None:
+                if str(existing["status"]) == "pending":
+                    conn.execute(
+                        """
+                        UPDATE clues
+                        SET content = ?, planted_chapter = ?, chapter_id = ?, paragraph_id = ?,
+                            paragraph_position = ?, quote_text = ?, thread_id = ?, is_explicit = 1
+                        WHERE id = ? AND story_id = ?
+                        """,
+                        (
+                            content,
+                            int(r["chapter_number"]),
+                            str(r["chapter_id"]),
+                            r["paragraph_id"],
+                            r["paragraph_position"],
+                            str(r["quote_text"] or ""),
+                            thread_id,
+                            str(existing["id"]),
+                            story_id,
+                        ),
+                    )
+                continue
+            clue_id = str(uuid.uuid4())
+            conn.execute(
+                """
+                INSERT INTO clues (
+                    id, story_id, content, planted_chapter, status, chapter_id, paragraph_id,
+                    paragraph_position, quote_text, thread_id, source_fact_id, is_explicit
+                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    clue_id,
+                    story_id,
+                    content,
+                    int(r["chapter_number"]),
+                    str(r["chapter_id"]),
+                    r["paragraph_id"],
+                    r["paragraph_position"],
+                    str(r["quote_text"] or ""),
+                    thread_id,
+                    fact_id,
+                ),
+            )
+            existing_by_source[fact_id] = {
+                "id": clue_id,
+                "source_fact_id": fact_id,
+                "content": content,
+                "status": "pending",
+                "thread_id": thread_id,
+            }
+
+
+# Tên cũ giữ để các nơi gọi cũ không vỡ; hành vi mới chỉ đồng bộ manh mối rõ ràng.
+def _sync_hanging_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> None:
+    _sync_explicit_clues_from_facts(conn, story_id)
 
 
 def _compute_clue_lifecycle(
@@ -1781,6 +1994,8 @@ def _row_to_clue(
         lifecycle_state=lifecycle,
         thread_id=explicit_tid,
         thread_name=thread_name,
+        source_fact_id=str(data["source_fact_id"]) if data.get("source_fact_id") else None,
+        is_explicit=bool(data.get("is_explicit", 1)),
         resolution_suggestion=resolution_suggestion,
     )
 
@@ -1799,7 +2014,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                    chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-                   COALESCE(thread_id, '') AS thread_id
+                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
             FROM clues
             WHERE story_id = ? AND status = ?
             ORDER BY COALESCE(planted_chapter, 0) ASC, created_at ASC, id ASC
@@ -1811,7 +2026,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                    chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-                   COALESCE(thread_id, '') AS thread_id
+                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
             FROM clues
             WHERE story_id = ?
             ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
@@ -1899,9 +2114,9 @@ def create_clue(
             """
             INSERT INTO clues (
                 id, story_id, content, planted_chapter, status,
-                chapter_id, paragraph_id, paragraph_position, quote_text, thread_id
+                chapter_id, paragraph_id, paragraph_position, quote_text, thread_id, is_explicit
             )
-            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 1)
             """,
             (
                 clue_id,
@@ -1919,7 +2134,7 @@ def create_clue(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-               COALESCE(thread_id, '') AS thread_id
+               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
         FROM clues
         WHERE id = ?
         """,
@@ -1962,7 +2177,7 @@ def resolve_clue(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
-               COALESCE(thread_id, '') AS thread_id
+               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit
         FROM clues
         WHERE id = ?
         """,
@@ -2062,7 +2277,9 @@ def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenClu
     rows = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-               chapter_id, paragraph_id, paragraph_position, quote_text
+               chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter,
+               postpone_reason, COALESCE(thread_id, '') AS thread_id, source_fact_id,
+               COALESCE(is_explicit, 1) AS is_explicit
         FROM clues
         WHERE story_id = ? AND status = 'pending' AND planted_chapter IS NOT NULL
         ORDER BY planted_chapter ASC, id ASC
@@ -2088,6 +2305,11 @@ def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenClu
                     paragraph_id=data["paragraph_id"],
                     paragraph_position=data["paragraph_position"],
                     quote_text=data["quote_text"],
+                    due_chapter=data.get("due_chapter"),
+                    postpone_reason=str(data.get("postpone_reason") or ""),
+                    thread_id=str(data.get("thread_id") or ""),
+                    source_fact_id=str(data["source_fact_id"]) if data.get("source_fact_id") else None,
+                    is_explicit=bool(data.get("is_explicit", 1)),
                     chapters_elapsed=elapsed,
                     current_chapter=current_chapter,
                 )
@@ -2146,6 +2368,20 @@ _FACT_BASE_SELECT = """
             f.id, f.subject_name, f.predicate, f.object_name,
             f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
             f.review_status, f.fact_tier, COALESCE(f.is_tier_pinned, 0) AS is_tier_pinned,
+            COALESCE(f.importance_level, 'important') AS importance_level,
+            COALESCE(f.is_clue, 0) AS is_clue,
+            COALESCE(f.clue_content, '') AS clue_content,
+            COALESCE(f.clue_thread_id, '') AS clue_thread_id,
+            COALESCE(f.watch_status, 'none') AS watch_status,
+            COALESCE(f.location_name, '') AS location_name,
+            (
+                SELECT GROUP_CONCAT(linked_id)
+                FROM (
+                    SELECT CASE WHEN fl.fact_id = f.id THEN fl.linked_fact_id ELSE fl.fact_id END AS linked_id
+                    FROM fact_links fl
+                    WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
+                )
+            ) AS linked_fact_ids_csv,
             f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
@@ -2189,6 +2425,17 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         evidence_status=data["evidence_status"],
         review_status=data["review_status"],
         fact_tier=str(data.get("fact_tier") or "core"),
+        importance_level=_normalize_importance(
+            str(data.get("importance_level") or "auto"), str(data.get("fact_tier") or "core")
+        ),
+        is_clue=bool(data.get("is_clue")),
+        clue_content=str(data.get("clue_content") or ""),
+        clue_thread_id=str(data.get("clue_thread_id") or ""),
+        watch_status=_normalize_watch_status(str(data.get("watch_status") or "none")),
+        linked_fact_ids=[
+            item for item in str(data.get("linked_fact_ids_csv") or "").split(",") if item
+        ],
+        location_name=str(data.get("location_name") or ""),
         is_tier_pinned=bool(data.get("is_tier_pinned")),
         evidence_type=str(data.get("evidence_type") or "narrator"),
         review_note=data["review_note"],
@@ -2236,6 +2483,109 @@ def list_facts_for_character(
         if subj in norm_names or obj in norm_names:
             matched.append(_row_to_fact(row))
     return matched
+
+
+
+def _promote_linked_fact(conn: sqlite3.Connection, story_id: str, fact_id: str) -> None:
+    conn.execute(
+        """
+        UPDATE facts
+        SET importance_level = 'important',
+            fact_tier = CASE WHEN COALESCE(fact_tier, 'core') = 'detail' THEN 'core' ELSE fact_tier END,
+            watch_status = 'promoted'
+        WHERE id = ? AND story_id = ?
+        """,
+        (fact_id, story_id),
+    )
+
+
+def _link_facts(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    linked_fact_ids: list[str],
+    link_reason: str = "",
+) -> list[str]:
+    """Nối hai dữ kiện và nâng cả hai thành quan trọng/đã nâng cấp."""
+    clean_ids = list(dict.fromkeys(item.strip() for item in linked_fact_ids if item.strip()))
+    clean_ids = [item for item in clean_ids if item != fact_id]
+    for linked_id in clean_ids:
+        exists = conn.execute(
+            "SELECT 1 FROM facts WHERE id = ? AND story_id = ?",
+            (linked_id, story_id),
+        ).fetchone()
+        if exists is None:
+            raise ValueError(f"Không tìm thấy dữ kiện liên kết {linked_id} trong truyện này.")
+        first, second = sorted((fact_id, linked_id))
+        conn.execute(
+            """
+            INSERT INTO fact_links (id, story_id, fact_id, linked_fact_id, link_reason)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(story_id, fact_id, linked_fact_id)
+            DO UPDATE SET link_reason = excluded.link_reason
+            """,
+            (str(uuid.uuid4()), story_id, first, second, link_reason.strip()),
+        )
+        _promote_linked_fact(conn, story_id, linked_id)
+    if clean_ids:
+        _promote_linked_fact(conn, story_id, fact_id)
+    return clean_ids
+
+
+def _apply_import_classification(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    item: FactImportItem,
+    resolved_linked_ids: list[str],
+) -> tuple[str, str, str]:
+    has_links = bool(resolved_linked_ids)
+    fact_tier, importance = _resolve_fact_classification(
+        item.fact_tier,
+        item.importance_level,
+        is_clue=item.is_clue,
+        has_links=has_links,
+    )
+    watch_status = _normalize_watch_status(item.watch_status)
+    if has_links:
+        watch_status = "promoted"
+    current = conn.execute(
+        "SELECT fact_tier, importance_level, COALESCE(is_tier_pinned, 0) AS pinned "
+        "FROM facts WHERE id = ? AND story_id = ?",
+        (fact_id, story_id),
+    ).fetchone()
+    if current is not None and bool(current["pinned"]):
+        # Tác giả đã ghim mức: nạp lại không được lặng lẽ hạ/nâng mức đó.
+        # Chỉ tín hiệu mới rất rõ (đánh dấu manh mối hoặc nối hint) mới nâng
+        # dữ kiện thường đã ghim lên quan trọng.
+        pinned_tier = str(current["fact_tier"] or "core")
+        if pinned_tier == "detail" and (item.is_clue or has_links):
+            fact_tier, importance = "core", "important"
+        else:
+            fact_tier = pinned_tier
+            importance = "normal" if pinned_tier == "detail" else "important"
+    conn.execute(
+        """
+        UPDATE facts
+        SET fact_tier = ?, importance_level = ?, is_clue = ?, clue_content = ?,
+            clue_thread_id = ?, watch_status = ?, location_name = ?
+        WHERE id = ? AND story_id = ?
+        """,
+        (
+            fact_tier,
+            importance,
+            1 if item.is_clue else 0,
+            item.clue_content.strip(),
+            item.clue_thread_id.strip(),
+            watch_status,
+            item.location_name.strip(),
+            fact_id,
+            story_id,
+        ),
+    )
+    if resolved_linked_ids:
+        _link_facts(conn, story_id, fact_id, resolved_linked_ids, item.link_reason)
+    return fact_tier, importance, watch_status
 
 
 
@@ -2317,6 +2667,48 @@ def import_facts(
                 )
             )
             continue
+        try:
+            _normalize_watch_status(item.watch_status)
+        except ValueError as exc:
+            rejected.append(
+                RejectedFactItem(index=idx, subject=item.subject, relation=item.relation, reason=str(exc))
+            )
+            continue
+        batch_client_keys = {other.client_key.strip() for other in items if other.client_key.strip()}
+        missing_client_keys = [
+            key.strip() for key in item.linked_client_keys if key.strip() and key.strip() not in batch_client_keys
+        ]
+        if missing_client_keys:
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason=f"Không tìm thấy dữ kiện liên kết trong cùng lô: {', '.join(missing_client_keys)}.",
+                )
+            )
+            continue
+        missing_linked_ids: list[str] = []
+        for linked_id in item.linked_fact_ids:
+            clean_linked_id = linked_id.strip()
+            if not clean_linked_id:
+                continue
+            row = conn.execute(
+                "SELECT COALESCE(is_tier_pinned, 0) AS pinned FROM facts WHERE id = ? AND story_id = ?",
+                (clean_linked_id, story_id),
+            ).fetchone()
+            if row is None or (replace_existing and not bool(row["pinned"])):
+                missing_linked_ids.append(clean_linked_id)
+        if missing_linked_ids:
+            rejected.append(
+                RejectedFactItem(
+                    index=idx,
+                    subject=item.subject,
+                    relation=item.relation,
+                    reason=f"Không tìm thấy dữ kiện liên kết trong truyện: {', '.join(missing_linked_ids)}.",
+                )
+            )
+            continue
         validated.append((item, para_data, chap_num, para_pos, quote_raw))
 
     if replace_existing and not validated:
@@ -2332,7 +2724,9 @@ def import_facts(
             rejected=rejected,
         )
 
-    seen_batch_keys: set[tuple[str, str, str, str, str, str]] = set()
+    seen_batch_keys: dict[tuple[str, str, str, str, str, str], str] = {}
+    client_key_to_fact_id: dict[str, str] = {}
+    pending_classifications: list[tuple[str, FactImportItem]] = []
     with conn:
         if replace_existing and validated:
             replaced_count = int(
@@ -2379,12 +2773,15 @@ def import_facts(
             )
             if batch_key in seen_batch_keys:
                 skipped_count += 1
+                existing_fact_id = seen_batch_keys[batch_key]
+                if item.client_key.strip():
+                    client_key_to_fact_id[item.client_key.strip()] = existing_fact_id
+                pending_classifications.append((existing_fact_id, item))
                 continue
-            seen_batch_keys.add(batch_key)
 
             duplicate = conn.execute(
                 """
-                SELECT 1
+                SELECT f.id
                 FROM facts f
                 JOIN evidences e ON e.id = f.evidence_id
                 WHERE f.story_id = ?
@@ -2408,13 +2805,30 @@ def import_facts(
             ).fetchone()
             if duplicate is not None:
                 skipped_count += 1
+                existing_fact_id = str(duplicate["id"])
+                seen_batch_keys[batch_key] = existing_fact_id
+                if item.client_key.strip():
+                    client_key_to_fact_id[item.client_key.strip()] = existing_fact_id
+                # Nạp lại cùng dữ kiện vẫn cập nhật phân cấp/cờ manh mối/link,
+                # để dữ liệu đã nạp không phải xóa nạp lại từ đầu.
+                pending_classifications.append((existing_fact_id, item))
                 continue
 
             ev_id = str(uuid.uuid4())
             fact_id = str(uuid.uuid4())
             start_chap = item.start_chapter if item.start_chapter is not None else chap_num
             review_status = "approved" if item.certainty == "confirmed" else "pending"
-            fact_tier = _classify_fact_tier(item.relation, item.object, item.world_truth, item.fact_tier)
+            has_links = bool(
+                [value for value in item.linked_fact_ids if value.strip()]
+                or [value for value in item.linked_client_keys if value.strip()]
+            )
+            fact_tier, importance_level = _resolve_fact_classification(
+                item.fact_tier,
+                item.importance_level,
+                is_clue=item.is_clue,
+                has_links=has_links,
+            )
+            watch_status = "promoted" if has_links else _normalize_watch_status(item.watch_status)
             evidence_type = _normalize_evidence_type(item.evidence_type)
             conn.execute(
                 """
@@ -2428,11 +2842,12 @@ def import_facts(
                 INSERT INTO facts (
                     id, story_id, subject_name, predicate, object_name,
                     start_chapter, end_chapter, scene_context, certainty, review_status,
-                    fact_tier, evidence_type,
+                    fact_tier, importance_level, is_clue, clue_content, clue_thread_id,
+                    watch_status, location_name, evidence_type,
                     world_truth, character_knowledge_note, reader_seen_note, reader_seen_chapter,
                     evidence_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fact_id,
@@ -2446,6 +2861,12 @@ def import_facts(
                     item.certainty,
                     review_status,
                     fact_tier,
+                    importance_level,
+                    1 if item.is_clue else 0,
+                    item.clue_content.strip(),
+                    item.clue_thread_id.strip(),
+                    watch_status,
+                    item.location_name.strip(),
                     evidence_type,
                     item.world_truth.strip(),
                     item.character_knowledge_note.strip(),
@@ -2472,6 +2893,13 @@ def import_facts(
                     evidence_status="valid",
                     review_status=review_status,
                     fact_tier=fact_tier,
+                    importance_level=importance_level,
+                    is_clue=item.is_clue,
+                    clue_content=item.clue_content.strip(),
+                    clue_thread_id=item.clue_thread_id.strip(),
+                    watch_status=watch_status,
+                    linked_fact_ids=[],
+                    location_name=item.location_name.strip(),
                     evidence_type=evidence_type,
                     review_note="",
                     reviewed_at="",
@@ -2488,6 +2916,10 @@ def import_facts(
                     ),
                 )
             )
+            seen_batch_keys[batch_key] = fact_id
+            if item.client_key.strip():
+                client_key_to_fact_id[item.client_key.strip()] = fact_id
+            pending_classifications.append((fact_id, item))
             subj_clean = item.subject.strip()
             existing_names = {
                 r["primary_name"].strip().lower()
@@ -2507,6 +2939,31 @@ def import_facts(
                 conn.execute(
                     "INSERT INTO entities (id, story_id, kind, primary_name, is_background) VALUES (?, ?, 'character', ?, ?)",
                     (f"char-{uuid.uuid4().hex[:8]}", story_id, subj_clean, is_bg),
+                )
+        accepted_by_id = {fact.id: fact for fact in accepted}
+        for fact_id, item in pending_classifications:
+            resolved_linked_ids = [value.strip() for value in item.linked_fact_ids if value.strip()]
+            resolved_linked_ids.extend(
+                client_key_to_fact_id[key.strip()]
+                for key in item.linked_client_keys
+                if key.strip() in client_key_to_fact_id
+            )
+            fact_tier, importance_level, watch_status = _apply_import_classification(
+                conn, story_id, fact_id, item, resolved_linked_ids
+            )
+            if fact_id in accepted_by_id:
+                accepted_fact = accepted_by_id[fact_id]
+                accepted_fact.fact_tier = fact_tier
+                accepted_fact.importance_level = importance_level
+                accepted_fact.is_clue = item.is_clue
+                accepted_fact.clue_content = item.clue_content.strip()
+                accepted_fact.clue_thread_id = item.clue_thread_id.strip()
+                accepted_fact.watch_status = watch_status
+                accepted_fact.location_name = item.location_name.strip()
+                accepted_fact.linked_fact_ids = list(
+                    dict.fromkeys(
+                        [value for value in resolved_linked_ids if value != fact_id]
+                    )
                 )
         if accepted:
             min_ch = min(f.chapter_number for f in accepted)
@@ -2536,6 +2993,7 @@ def import_facts(
                 ),
             )
 
+    _sync_explicit_clues_from_facts(conn, story_id)
     return FactImportResponse(
         story_id=story_id,
         accepted_count=len(accepted),
@@ -2593,7 +3051,7 @@ def review_fact(
             """,
             (decision, note.strip(), fact_id, story_id),
         )
-
+    _sync_explicit_clues_from_facts(conn, story_id)
     return _fetch_fact_by_id(conn, story_id, fact_id)
 
 
@@ -2681,11 +3139,100 @@ def update_fact_tier(
     normalized = TIER_ALIASES.get(req)
     if normalized not in {"core", "milestone", "detail"}:
         raise ValueError("Mức dữ kiện phải là core (cốt lõi), milestone (mốc) hoặc detail (chi tiết chương).")
+    importance = "normal" if normalized == "detail" else "important"
     with conn:
         conn.execute(
-            "UPDATE facts SET fact_tier = ?, is_tier_pinned = ? WHERE id = ? AND story_id = ?",
-            (normalized, 1 if pin else 0, fact_id, story_id),
+            """
+            UPDATE facts SET fact_tier = ?, importance_level = ?, is_tier_pinned = ?
+            WHERE id = ? AND story_id = ?
+            """,
+            (normalized, importance, 1 if pin else 0, fact_id, story_id),
         )
+    return _fetch_fact_by_id(conn, story_id, fact_id)
+
+
+def update_fact_classification(
+    conn: sqlite3.Connection,
+    story_id: str,
+    fact_id: str,
+    *,
+    fact_tier: str | None = None,
+    importance_level: str | None = None,
+    is_clue: bool | None = None,
+    clue_content: str | None = None,
+    clue_thread_id: str | None = None,
+    watch_status: str | None = None,
+    linked_fact_ids: list[str] | None = None,
+    link_reason: str = "",
+    location_name: str | None = None,
+    pin: bool = True,
+) -> FactItem | None:
+    existing = conn.execute(
+        """
+        SELECT fact_tier, importance_level, is_clue, clue_content, clue_thread_id,
+               watch_status, location_name
+        FROM facts WHERE id = ? AND story_id = ?
+        """,
+        (fact_id, story_id),
+    ).fetchone()
+    if existing is None:
+        return None
+    current = dict(existing)
+    next_is_clue = bool(current.get("is_clue")) if is_clue is None else bool(is_clue)
+    next_linked_ids = linked_fact_ids or []
+    next_tier, next_importance = _resolve_fact_classification(
+        fact_tier if fact_tier is not None else str(current.get("fact_tier") or "core"),
+        importance_level
+        if importance_level is not None
+        else str(current.get("importance_level") or "auto"),
+        is_clue=next_is_clue,
+        has_links=bool(next_linked_ids),
+    )
+    next_watch = _normalize_watch_status(
+        watch_status if watch_status is not None else str(current.get("watch_status") or "none")
+    )
+    if next_linked_ids:
+        next_watch = "promoted"
+    next_thread_id = (
+        clue_thread_id.strip()
+        if clue_thread_id is not None
+        else str(current.get("clue_thread_id") or "")
+    )
+    if next_thread_id:
+        thread = conn.execute(
+            "SELECT 1 FROM story_threads WHERE id = ? AND story_id = ?",
+            (next_thread_id, story_id),
+        ).fetchone()
+        if thread is None:
+            raise ValueError("Không tìm thấy tuyến truyện được chọn trong truyện này.")
+    with conn:
+        conn.execute(
+            """
+            UPDATE facts
+            SET fact_tier = ?, importance_level = ?, is_clue = ?, clue_content = ?,
+                clue_thread_id = ?, watch_status = ?, location_name = ?, is_tier_pinned = ?
+            WHERE id = ? AND story_id = ?
+            """,
+            (
+                next_tier,
+                next_importance,
+                1 if next_is_clue else 0,
+                clue_content.strip()
+                if clue_content is not None
+                else str(current.get("clue_content") or ""),
+                next_thread_id,
+                next_watch,
+                location_name.strip()
+                if location_name is not None
+                else str(current.get("location_name") or ""),
+                1 if pin else 0,
+                fact_id,
+                story_id,
+            ),
+        )
+        if next_linked_ids:
+            _link_facts(conn, story_id, fact_id, next_linked_ids, link_reason)
+    _sync_explicit_clues_from_facts(conn, story_id)
     return _fetch_fact_by_id(conn, story_id, fact_id)
 
 
@@ -2762,7 +3309,22 @@ def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[Fac
         SELECT
             f.id, f.subject_name, f.predicate, f.object_name,
             f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
-            f.review_status, f.fact_tier, f.evidence_type, f.review_note, f.reviewed_at,
+            f.review_status, f.fact_tier, COALESCE(f.is_tier_pinned, 0) AS is_tier_pinned,
+            COALESCE(f.importance_level, 'important') AS importance_level,
+            COALESCE(f.is_clue, 0) AS is_clue,
+            COALESCE(f.clue_content, '') AS clue_content,
+            COALESCE(f.clue_thread_id, '') AS clue_thread_id,
+            COALESCE(f.watch_status, 'none') AS watch_status,
+            COALESCE(f.location_name, '') AS location_name,
+            (
+                SELECT GROUP_CONCAT(linked_id)
+                FROM (
+                    SELECT CASE WHEN fl.fact_id = f.id THEN fl.linked_fact_id ELSE fl.fact_id END AS linked_id
+                    FROM fact_links fl
+                    WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
+                )
+            ) AS linked_fact_ids_csv,
+            f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
             p.position AS paragraph_position, e.quote_text, e.status AS evidence_status

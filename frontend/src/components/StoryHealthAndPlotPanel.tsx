@@ -9,6 +9,7 @@ import {
   fetchQuickNotes,
   fetchStoryHealthDashboard,
   fetchThreadReports,
+  formatChapterTitle,
   updateClueDueChapter,
   type ChapterSummaryCardResponse,
   type PlotGridResponse,
@@ -322,7 +323,7 @@ export function StoryHealthAndPlotPanel({
         {summaryCard && (
           <div className="unknown-zone" style={{ marginBottom: '0.75rem' }}>
             <strong>
-              Tóm tắt Chương {summaryCard.chapter_number}: {summaryCard.title}
+              Tóm tắt {formatChapterTitle(summaryCard.chapter_number, summaryCard.title)}
             </strong>
             {summaryCard.summary_lines.length === 0 ? (
               <p className="muted-text" style={{ margin: '0.3rem 0 0' }}>

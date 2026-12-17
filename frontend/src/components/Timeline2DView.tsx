@@ -15,6 +15,7 @@ import {
   deleteLocation,
   fetchChapterDetail,
   fetchTimeline,
+  formatChapterTitle,
   resolveAssetUrl,
   reviewCharacterLocation,
   setCharacterPlacement,
@@ -1048,7 +1049,7 @@ export function Timeline2DView({ storyId, chapters, milestoneChapter }: Timeline
             <select value={moveChapterId} onChange={(e) => setMoveChapterId(e.target.value)} required>
               <option value="">Chọn chương bằng chứng</option>
               {chapters.map((ch) => (
-                <option key={ch.id} value={ch.id}>Chương {ch.number}: {ch.title}</option>
+                <option key={ch.id} value={ch.id}>{formatChapterTitle(ch.number, ch.title)}</option>
               ))}
             </select>
             <select value={moveParaId} onChange={(e) => setMoveParaId(e.target.value)} required>

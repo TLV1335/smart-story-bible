@@ -197,6 +197,9 @@ def test_five_level_secret_knowledge_states_and_clue_lifecycle(client_with_story
                     "start_chapter": 1,
                     "scene_context": "main",
                     "certainty": "confirmed",
+                    "importance_level": "important",
+                    "is_clue": True,
+                    "clue_content": "Vì sao lại có giá rẻ bất thường?",
                     "world_truth": "Bí mật lý do giá rẻ bất thường",
                     "character_knowledge_note": "Chưa biết",
                     "reader_seen_note": "Độc giả thấy ở chương 1",
@@ -251,7 +254,7 @@ def test_five_level_secret_knowledge_states_and_clue_lifecycle(client_with_story
     assert states_map["Chủ quán"] == "false_belief"
     assert states_map["Người lạ"] == "unknown_unspecified"
 
-    # Manh mối bí mật giá rẻ tự hiện ở trạng thái pending (Treo) -> đặt hạn quá khứ -> overdue -> gác lại -> postponed
+    # Manh mối bí mật giá rẻ được đánh dấu rõ nên hiện ở trạng thái pending (Treo) -> đặt hạn quá khứ -> overdue -> gác lại -> postponed
     clues = test_client.get("/api/stories/truyen-a/clues").json()["clues"]
     cheap_clue = next((c for c in clues if "giá rẻ" in c["content"].lower()), None)
     assert cheap_clue is not None

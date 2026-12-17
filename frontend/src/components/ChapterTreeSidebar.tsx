@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchChapterTree, type ChapterTreeGroup, type ChapterTreeResponse } from '../api/stories'
+import {
+  chapterSubtitle,
+  fetchChapterTree,
+  type ChapterTreeGroup,
+  type ChapterTreeResponse,
+} from '../api/stories'
 
 interface ChapterTreeSidebarProps {
   storyId: string
@@ -182,7 +187,7 @@ export function ChapterTreeSidebar({
                                 }}
                               >
                                 <span className="tree-chapter-title">
-                                  Ch.{ch.number}: {ch.title}
+                                  Ch.{ch.number}: {chapterSubtitle(ch.number, ch.title)}
                                 </span>
                                 <span className="tree-chapter-badges">
                                   {ch.status === 'done' && <span className="tree-badge ok">Đã xử lý</span>}

@@ -1,3 +1,18 @@
+export function chapterSubtitle(number: number, title: string): string {
+  let subtitle = (title ?? '').trim()
+  const prefix = /^\s*(?:#{1,6}\s*)?(?:Chương|CHƯƠNG|Hồi|HỒI)\s+(\d+)\s*(?:[:.\-–—]\s*)?(.*)$/
+  while (true) {
+    const match = subtitle.match(prefix)
+    if (!match || Number(match[1]) !== number) return subtitle
+    subtitle = (match[2] ?? '').trim()
+  }
+}
+
+export function formatChapterTitle(number: number, title: string): string {
+  const subtitle = chapterSubtitle(number, title)
+  return subtitle ? `Chương ${number}: ${subtitle}` : `Chương ${number}`
+}
+
 export interface StorySummary {
   id: string
   title: string
@@ -173,6 +188,13 @@ export interface FactItem {
   evidence_status: string
   review_status: 'pending' | 'approved' | 'rejected' | string
   fact_tier?: 'core' | 'milestone' | 'detail' | string
+  importance_level?: 'normal' | 'important' | string
+  is_clue?: boolean
+  clue_content?: string
+  clue_thread_id?: string
+  watch_status?: 'none' | 'watching' | 'promoted' | string
+  linked_fact_ids?: string[]
+  location_name?: string
   is_tier_pinned?: boolean
   evidence_type?: 'narrator' | 'dialogue' | 'action' | 'ai_inferred' | string
   review_note: string
@@ -383,6 +405,8 @@ export interface ClueItem {
   lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string
   thread_id?: string
   thread_name?: string
+  source_fact_id?: string | null
+  is_explicit?: boolean
   resolution_suggestion?: ClueResolutionSuggestion | null
 }
 
@@ -2353,6 +2377,34 @@ export async function updateFactTier(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ fact_tier: factTier, pin }),
   })
+}
+
+export async function updateFactClassification(
+  storyId: string,
+  factId: string,
+  payload: {
+    fact_tier?: string | null
+    importance_level?: string | null
+    is_clue?: boolean | null
+    clue_content?: string | null
+    clue_thread_id?: string | null
+    watch_status?: string | null
+    linked_fact_ids?: string[] | null
+    link_reason?: string
+    location_name?: string | null
+    pin?: boolean
+  },
+): Promise<FactItem> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')
+  return requestJson<FactItem>(
+    `/api/stories/${safeStoryId}/facts/${safeFactId}/classification`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  )
 }
 
 export async function batchUpdateClues(

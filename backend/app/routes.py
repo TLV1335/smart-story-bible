@@ -170,6 +170,7 @@ from app.repositories import (
     rollback_import_batch,
     update_fact_inline,
     update_fact_knowledge_layers,
+    update_fact_classification,
     update_fact_tier,
     upsert_secret_character_state,
     list_clues,
@@ -253,6 +254,7 @@ from app.schemas import (
     FactKnowledgeLayersUpdateRequest,
     FactListResponse,
     FactReviewRequest,
+    FactClassificationUpdateRequest,
     FactTierUpdateRequest,
     ForgottenCluesResponse,
     ForeshadowingGapResponse,
@@ -1081,6 +1083,39 @@ def put_story_fact_tier(
             story_id,
             fact_id,
             payload.fact_tier,
+            pin=payload.pin,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
+        return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@router.put("/stories/{story_id}/facts/{fact_id}/classification", response_model=FactItem)
+def put_story_fact_classification(
+    story_id: str,
+    fact_id: str,
+    payload: FactClassificationUpdateRequest,
+    request: Request,
+) -> FactItem:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        updated = update_fact_classification(
+            conn,
+            story_id,
+            fact_id,
+            fact_tier=payload.fact_tier,
+            importance_level=payload.importance_level,
+            is_clue=payload.is_clue,
+            clue_content=payload.clue_content,
+            clue_thread_id=payload.clue_thread_id,
+            watch_status=payload.watch_status,
+            linked_fact_ids=payload.linked_fact_ids,
+            link_reason=payload.link_reason,
+            location_name=payload.location_name,
             pin=payload.pin,
         )
         if updated is None:

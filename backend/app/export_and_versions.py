@@ -12,6 +12,7 @@ from docx import Document
 
 from app.repositories import list_clues, list_review_queue, story_exists
 from app.schemas import StorySnapshotDiffResponse, StorySnapshotItem, StorySnapshotRollbackResponse
+from app.text_processing import normalize_chapter_title
 
 
 def export_story_bundle(conn: sqlite3.Connection, story_id: str, fmt: str = "md") -> tuple[bytes, str, str]:
@@ -50,7 +51,7 @@ def export_story_bundle(conn: sqlite3.Connection, story_id: str, fmt: str = "md"
         doc.add_heading("4. Toàn văn chương", level=1)
         for ch in chapters:
             chd = dict(ch)
-            doc.add_heading(f"Chương {chd['number']}: {chd['title']}", level=2)
+            doc.add_heading(normalize_chapter_title(int(chd["number"]), str(chd["title"])), level=2)
             for para in str(chd["raw_text"]).split("\n\n"):
                 if para.strip():
                     doc.add_paragraph(para.strip())
@@ -82,7 +83,7 @@ def export_story_bundle(conn: sqlite3.Connection, story_id: str, fmt: str = "md"
     lines.append("## 4. Toàn văn chương")
     for ch in chapters:
         chd = dict(ch)
-        lines.append(f"### Chương {chd['number']}: {chd['title']}")
+        lines.append(f"### {normalize_chapter_title(int(chd['number']), str(chd['title']))}")
         lines.append(str(chd["raw_text"]))
         lines.append("")
 
@@ -100,18 +101,37 @@ def _capture_snapshot_dict(conn: sqlite3.Connection, story_id: str) -> dict[str,
     facts = [
         dict(r)
         for r in conn.execute(
-            "SELECT id, subject_name, predicate, object_name, start_chapter, end_chapter, scene_context, certainty, review_status, evidence_id FROM facts WHERE story_id = ?",
+            """
+            SELECT id, subject_name, predicate, object_name, start_chapter, end_chapter,
+                   scene_context, certainty, review_status, fact_tier, importance_level,
+                   is_clue, clue_content, clue_thread_id, watch_status, location_name,
+                   is_tier_pinned, evidence_type, world_truth, character_knowledge_note,
+                   reader_seen_note, reader_seen_chapter, evidence_id
+            FROM facts WHERE story_id = ?
+            """,
             (story_id,),
         ).fetchall()
     ]
     clues = [
         dict(r)
         for r in conn.execute(
-            "SELECT id, content, planted_chapter, resolved_chapter, status, chapter_id, paragraph_id, paragraph_position, quote_text FROM clues WHERE story_id = ?",
+            """
+            SELECT id, content, planted_chapter, resolved_chapter, status, chapter_id,
+                   paragraph_id, paragraph_position, quote_text, thread_id, due_chapter,
+                   postpone_reason, source_fact_id, is_explicit
+            FROM clues WHERE story_id = ?
+            """,
             (story_id,),
         ).fetchall()
     ]
-    return {"chapters": chapters, "facts": facts, "clues": clues}
+    fact_links = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, fact_id, linked_fact_id, link_reason FROM fact_links WHERE story_id = ?",
+            (story_id,),
+        ).fetchall()
+    ]
+    return {"chapters": chapters, "facts": facts, "clues": clues, "fact_links": fact_links}
 
 
 def create_story_snapshot(conn: sqlite3.Connection, story_id: str, label: str = "") -> StorySnapshotItem:
@@ -191,6 +211,7 @@ def rollback_story_snapshot(
     chapters = snap.get("chapters", [])
     facts = snap.get("facts", [])
     clues = snap.get("clues", [])
+    fact_links = snap.get("fact_links", [])
 
     with conn:
         conn.execute("DELETE FROM chapters WHERE story_id = ?", (story_id,))
@@ -202,7 +223,13 @@ def rollback_story_snapshot(
         conn.execute("DELETE FROM clues WHERE story_id = ?", (story_id,))
         for cl in clues:
             conn.execute(
-                "INSERT INTO clues (id, story_id, content, planted_chapter, resolved_chapter, status, chapter_id, paragraph_id, paragraph_position, quote_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                """
+                INSERT INTO clues (
+                    id, story_id, content, planted_chapter, resolved_chapter, status,
+                    chapter_id, paragraph_id, paragraph_position, quote_text, thread_id,
+                    due_chapter, postpone_reason, source_fact_id, is_explicit
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
                 (
                     cl["id"],
                     story_id,
@@ -214,12 +241,25 @@ def rollback_story_snapshot(
                     cl.get("paragraph_id"),
                     cl.get("paragraph_position"),
                     cl.get("quote_text", ""),
+                    cl.get("thread_id", ""),
+                    cl.get("due_chapter"),
+                    cl.get("postpone_reason", ""),
+                    cl.get("source_fact_id"),
+                    int(cl.get("is_explicit", 1)),
                 ),
             )
         conn.execute("DELETE FROM facts WHERE story_id = ?", (story_id,))
         for f in facts:
             conn.execute(
-                "INSERT INTO facts (id, story_id, subject_name, predicate, object_name, start_chapter, end_chapter, scene_context, certainty, review_status, evidence_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                """
+                INSERT INTO facts (
+                    id, story_id, subject_name, predicate, object_name, start_chapter,
+                    end_chapter, scene_context, certainty, review_status, fact_tier,
+                    importance_level, is_clue, clue_content, clue_thread_id, watch_status,
+                    location_name, is_tier_pinned, evidence_type, world_truth,
+                    character_knowledge_note, reader_seen_note, reader_seen_chapter, evidence_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
                 (
                     f["id"],
                     story_id,
@@ -231,7 +271,37 @@ def rollback_story_snapshot(
                     f.get("scene_context", "main"),
                     f.get("certainty", "confirmed"),
                     f.get("review_status", "approved"),
+                    f.get("fact_tier", "core"),
+                    f.get("importance_level", "important"),
+                    int(f.get("is_clue", 0)),
+                    f.get("clue_content", ""),
+                    f.get("clue_thread_id", ""),
+                    f.get("watch_status", "none"),
+                    f.get("location_name", ""),
+                    int(f.get("is_tier_pinned", 0)),
+                    f.get("evidence_type", "narrator"),
+                    f.get("world_truth", ""),
+                    f.get("character_knowledge_note", ""),
+                    f.get("reader_seen_note", ""),
+                    f.get("reader_seen_chapter"),
                     f["evidence_id"],
+                ),
+            )
+
+        conn.execute("DELETE FROM fact_links WHERE story_id = ?", (story_id,))
+        for link in fact_links:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO fact_links
+                    (id, story_id, fact_id, linked_fact_id, link_reason)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    link["id"],
+                    story_id,
+                    link["fact_id"],
+                    link["linked_fact_id"],
+                    link.get("link_reason", ""),
                 ),
             )
 
