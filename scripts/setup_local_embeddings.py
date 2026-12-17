@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cài đặt và tải sẵn một lần mô hình nhúng cục bộ vào private-data/models/."""
+"""Install and pre-download the local embedding model into private-data/models/."""
 
 from __future__ import annotations
 
@@ -16,17 +16,17 @@ def main() -> int:
         from fastembed import TextEmbedding
     except ImportError:
         print(
-            "Chưa cài fastembed. Hãy chạy: .venv/bin/python -m pip install -r backend/requirements-embeddings.txt",
+            "fastembed is not installed. Run: .venv/bin/python -m pip install -r backend/requirements-embeddings.txt",
             file=sys.stderr,
         )
         return 1
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"Đang tải mô hình {MODEL_NAME} (~220 MB, Apache-2.0) về {CACHE_DIR}...")
+    print(f"Downloading model {MODEL_NAME} (~220 MB, Apache-2.0) to {CACHE_DIR}...")
     emb = TextEmbedding(model_name=MODEL_NAME, cache_dir=str(CACHE_DIR))
-    # Chạy thử 1 câu ngắn để chắc chắn tệp ONNX và tokenizer hoạt động offline
-    vecs = list(emb.embed(["Kiểm tra mô hình nhúng tiếng Việt cục bộ."]))
-    print(f"Cài đặt hoàn tất ({len(vecs[0])} chiều). Từ nay ứng dụng chạy hoàn toàn ngoại tuyến.")
+    # Embed one short sentence to verify the ONNX files and tokenizer work offline
+    vecs = list(emb.embed(["Check the local Vietnamese embedding model."]))
+    print(f"Setup complete ({len(vecs[0])} dimensions). The app can now run fully offline.")
     return 0
 
 

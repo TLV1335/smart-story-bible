@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chạy Graphify cục bộ (chỉ AST mã nguồn công khai, không cần API key)."""
+"""Run Graphify locally (public source AST only, no API key required)."""
 
 from __future__ import annotations
 
@@ -24,10 +24,10 @@ def main() -> int:
         for key in manifest:
             normalized = str(key).replace("\\", "/").lstrip("./")
             if normalized.startswith(FORBIDDEN_PREFIXES) or normalized == ".env":
-                print(f"LOI AN TOAN: phat hien tep rieng tu trong manifest: {normalized}", file=sys.stderr)
+                print(f"SAFETY ERROR: private file found in manifest: {normalized}", file=sys.stderr)
                 return 2
 
-    print("Graphify OK: graphify-out/graph.json (chỉ mã nguồn & tài liệu công khai, không dùng API key).")
+    print("Graphify OK: graphify-out/graph.json (public source code and docs only, no API key used).")
     return 0
 
 
