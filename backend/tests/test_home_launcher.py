@@ -27,7 +27,8 @@ def test_home_server_launcher_syntax_and_check_mode(tmp_path: Path) -> None:
 
     res = subprocess.run([str(script), "--check"], env=env, capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stderr
-    assert "sẵn sàng" in res.stdout
+    assert "Quick check passed" in res.stdout
+    assert "are ready" in res.stdout
 
 
 def test_tailscale_guide_and_env_example_have_no_real_secrets() -> None:

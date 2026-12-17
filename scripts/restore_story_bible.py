@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Khôi phục bản sao lưu vào một thư mục riêng (không ghi đè kho đang chạy)."""
+"""Restore a backup into a separate directory (without overwriting the running database)."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from app.db import resolve_db_path  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Khôi phục bản sao lưu sang thư mục riêng")
-    parser.add_argument("backup_dir", help="Thư mục bản sao lưu (ví dụ backups/backup-...)")
-    parser.add_argument("target_dir", help="Thư mục đích riêng để kiểm tra khôi phục")
+    parser = argparse.ArgumentParser(description="Restore a backup into a separate directory")
+    parser.add_argument("backup_dir", help="Backup directory (for example backups/backup-...)")
+    parser.add_argument("target_dir", help="Separate target directory for checking the restore")
     args = parser.parse_args()
 
     restored_db = restore_backup_to_isolated_dir(
@@ -25,7 +25,7 @@ def main() -> int:
         args.target_dir,
         active_db_path=resolve_db_path(None),
     )
-    print(f"Đã khôi phục an toàn tại: {restored_db}")
+    print(f"Restored safely at: {restored_db}")
     return 0
 
 

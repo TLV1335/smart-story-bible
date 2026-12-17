@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tạo bản sao lưu định kỳ kho truyện vào thư mục backups/ (ngoài kho Git)."""
+"""Create a backup of the story database in backups/ (outside the Git repository)."""
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ from app.db import resolve_db_path  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sao lưu kho Smart Story Bible")
-    parser.add_argument("--db", default=None, help="Đường dẫn tệp SQLite (mặc định theo cấu hình)")
-    parser.add_argument("--out", default=None, help="Thư mục chứa bản sao lưu (mặc định backups/)")
+    parser = argparse.ArgumentParser(description="Back up the Smart Story Bible database")
+    parser.add_argument("--db", default=None, help="SQLite file path (default: configured path)")
+    parser.add_argument("--out", default=None, help="Backup directory (default: backups/)")
     args = parser.parse_args()
 
     db_path = resolve_db_path(args.db)
     dest = create_backup(db_path, backup_root=args.out)
-    print(f"Đã tạo bản sao lưu tại: {dest}")
+    print(f"Backup created at: {dest}")
     return 0
 
 
