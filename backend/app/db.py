@@ -740,9 +740,9 @@ def _is_invalid_auto_location_name(name: str) -> bool:
 def _migrate_issue_153(conn: sqlite3.Connection) -> None:
     """Dọn dữ liệu đã nạp: tiêu đề lặp, manh mối tự sinh, địa điểm tự sinh sai.
 
-    Chỉ xóa manh mối mang dấu vết bộ tự đồng bộ cũ (không câu gốc, không tuyến,
-    không hạn/gác lại) và trùng nội dung + đoạn bằng chứng của một dữ kiện.
-    Manh mối tác giả/Muse tạo thủ công luôn có câu gốc nên được giữ nguyên.
+    Chỉ xóa manh mối đang treo, không nguồn dữ kiện, không hạn/gác lại, trùng
+    nội dung và đoạn bằng chứng/câu gốc của một dữ kiện hiện tại. Manh mối cũ
+    có thể có câu gốc/tuyến; manh mối thủ công nội dung riêng được giữ nguyên.
     Địa điểm tác giả tự tạo/chỉnh (is_manual=1) cũng được giữ nguyên.
     """
     with conn:
@@ -783,21 +783,27 @@ def _migrate_issue_153(conn: sqlite3.Connection) -> None:
         conn.execute(
             """
             DELETE FROM clues
-            WHERE source_fact_id IS NULL
-              AND COALESCE(quote_text, '') = ''
-              AND COALESCE(thread_id, '') = ''
+            WHERE status = 'pending'
+              AND source_fact_id IS NULL
               AND due_chapter IS NULL
               AND COALESCE(postpone_reason, '') = ''
-              AND paragraph_id IS NOT NULL
               AND EXISTS (
                   SELECT 1
                   FROM facts f
                   JOIN evidences e ON e.id = f.evidence_id
                   WHERE f.story_id = clues.story_id
-                    AND e.paragraph_id = clues.paragraph_id
-                    AND LOWER(TRIM(clues.content)) IN (
-                        LOWER(TRIM(COALESCE(f.world_truth, ''))),
-                        LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name))
+                    AND (
+                        (clues.paragraph_id IS NOT NULL AND e.paragraph_id = clues.paragraph_id)
+                        OR (
+                            COALESCE(clues.quote_text, '') != ''
+                            AND LOWER(TRIM(clues.quote_text, ' .')) =
+                                LOWER(TRIM(COALESCE(e.quote_text, ''), ' .'))
+                        )
+                    )
+                    AND LOWER(TRIM(clues.content, ' .')) IN (
+                        LOWER(TRIM(COALESCE(f.world_truth, ''), ' .')),
+                        LOWER(TRIM(COALESCE(f.clue_content, ''), ' .')),
+                        LOWER(TRIM(f.subject_name || ' ' || f.predicate || ' ' || f.object_name, ' .'))
                     )
               )
             """

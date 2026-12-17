@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.db import get_connection, init_db
 from app.main import create_app
+from app.repositories import list_clues
 from app.text_processing import chapter_subtitle, normalize_chapter_title
 
 
@@ -340,6 +341,61 @@ def test_migration_cleans_legacy_auto_clues_and_locations_without_losing_facts(
                 )
                 """
             )
+            # Manh mối tự sinh cũ đã được bổ sung câu gốc và tuyến truyện.
+            conn.execute(
+                """
+                INSERT INTO clues (
+                    id, story_id, content, planted_chapter, status, chapter_id, paragraph_id,
+                    paragraph_position, quote_text, thread_id
+                ) VALUES (
+                    'legacy-auto-quote-thread', 'legacy',
+                    'Nhân vật mẫu có quê ở nơi xa.', 1, 'pending',
+                    'legacy-c1', 'legacy-p1', 1,
+                    'Nhân vật mẫu có quê ở nơi xa.', 'legacy-thread'
+                )
+                """
+            )
+            # Bản sao cũ của một dữ kiện được đánh dấu manh mối: bản treo không
+            # nguồn bị xóa, bước đồng bộ tạo lại bản có source_fact_id.
+            conn.execute(
+                """
+                INSERT INTO facts (
+                    id, story_id, subject_name, predicate, object_name, start_chapter,
+                    fact_tier, world_truth, evidence_id, is_clue, clue_content
+                ) VALUES (
+                    'legacy-f2', 'legacy', 'Nhân vật mẫu', 'giữ bí mật', 'quê xa', 1,
+                    'core', 'Bí mật về quê xa của nhân vật mẫu', 'legacy-ev1', 1,
+                    'Vì sao nhân vật mẫu giấu quê xa?'
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO clues (
+                    id, story_id, content, planted_chapter, status, chapter_id, paragraph_id,
+                    paragraph_position, quote_text, thread_id
+                ) VALUES (
+                    'legacy-auto-explicit-copy', 'legacy',
+                    'Vì sao nhân vật mẫu giấu quê xa?', 1, 'pending',
+                    'legacy-c1', 'legacy-p1', 1,
+                    'Nhân vật mẫu có quê ở nơi xa.', 'legacy-thread'
+                )
+                """
+            )
+            # Manh mối đã trả là lịch sử tác giả xác nhận, dù nội dung khớp dữ kiện.
+            conn.execute(
+                """
+                INSERT INTO clues (
+                    id, story_id, content, planted_chapter, resolved_chapter, status,
+                    chapter_id, paragraph_id, paragraph_position, quote_text, thread_id
+                ) VALUES (
+                    'legacy-resolved-auto', 'legacy',
+                    'Nhân vật mẫu có quê ở nơi xa', 1, 1, 'resolved',
+                    'legacy-c1', 'legacy-p1', 1,
+                    'Nhân vật mẫu có quê ở nơi xa.', 'legacy-thread'
+                )
+                """
+            )
             conn.execute(
                 """
                 INSERT INTO locations (id, story_id, name, is_manual, source_key)
@@ -370,11 +426,11 @@ def test_migration_cleans_legacy_auto_clues_and_locations_without_losing_facts(
         assert conn.execute(
             "SELECT title FROM chapters WHERE id = 'legacy-c1'"
         ).fetchone()["title"] == "Chương 1: Mở đầu"
-        assert conn.execute("SELECT COUNT(*) AS cnt FROM facts").fetchone()["cnt"] == 1
+        assert conn.execute("SELECT COUNT(*) AS cnt FROM facts").fetchone()["cnt"] == 2
         clue_ids = {
             row["id"] for row in conn.execute("SELECT id FROM clues").fetchall()
         }
-        assert clue_ids == {"legacy-manual-clue"}
+        assert clue_ids == {"legacy-manual-clue", "legacy-resolved-auto"}
         location_ids = {
             row["id"] for row in conn.execute("SELECT id FROM locations").fetchall()
         }
@@ -385,6 +441,17 @@ def test_migration_cleans_legacy_auto_clues_and_locations_without_losing_facts(
         assert fact["importance_level"] == "normal"
         assert fact["is_clue"] == 0
         assert fact["watch_status"] == "none"
+        clues = list_clues(conn, "legacy")
+        pending = [clue for clue in clues if clue.status == "pending"]
+        assert {clue.content for clue in pending} == {
+            "Câu hỏi tác giả tự ghi",
+            "Vì sao nhân vật mẫu giấu quê xa?",
+        }
+        explicit = next(
+            clue for clue in pending if clue.content == "Vì sao nhân vật mẫu giấu quê xa?"
+        )
+        assert explicit.source_fact_id == "legacy-f2"
+        assert any(clue.id == "legacy-resolved-auto" for clue in clues)
     finally:
         conn.close()
 
