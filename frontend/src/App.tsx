@@ -4,7 +4,6 @@ import {
   addCharacterKnowledge,
   askQuestion,
   batchUpdateClues,
-  createCharacter,
   createClue,
   createStory,
   deleteStory,
@@ -39,7 +38,6 @@ import {
   searchStory,
   seedDemoStories,
   semanticSearchStory,
-  updateCharacterAliases,
   updateClueThreshold,
   updateFactTier,
   type AuthStatusResponse,
@@ -67,7 +65,7 @@ import { AppConfirmDialog } from './components/AppConfirmDialog'
 import { AgentGatewayAndGoalsPanel } from './components/AgentGatewayAndGoalsPanel'
 import { ChapterSummarySidebar } from './components/ChapterSummarySidebar'
 import { ChapterTreeSidebar } from './components/ChapterTreeSidebar'
-import { CharacterNetworkPanel } from './components/CharacterNetworkPanel'
+import { CharacterDashboardPanel } from './components/CharacterDashboardPanel'
 import { ConsistencyAndCandidatesPanel } from './components/ConsistencyAndCandidatesPanel'
 import { DeleteStoryConfirmDialog } from './components/DeleteStoryConfirmDialog'
 import { DropboxBackupPanel } from './components/DropboxBackupPanel'
@@ -191,13 +189,8 @@ export function App() {
   const [qaQuestion, setQaQuestion] = useState('')
   const [qaAnswer, setQaAnswer] = useState<QaAnswerResponse | null>(null)
   const [characters, setCharacters] = useState<CharacterSummary[]>([])
-  const [newCharName, setNewCharName] = useState('')
-  const [newCharAliases, setNewCharAliases] = useState('')
   const [activeCharacter, setActiveCharacter] = useState<CharacterDetailResponse | null>(null)
-  const [backlinkFilter, setBacklinkFilter] = useState<'all' | 'present' | 'mentioned_only'>('all')
-  const [backlinkViewMode, setBacklinkViewMode] = useState<'summary' | 'important' | 'all'>('summary')
   const [includeDetailFacts, setIncludeDetailFacts] = useState(false)
-  const [editAliasesInput, setEditAliasesInput] = useState('')
   const [clues, setClues] = useState<ClueItem[]>([])
   const [clueFilter, setClueFilter] = useState<'pending' | 'overdue' | 'postponed' | 'resolved'>('pending')
   const [selectedClueIds, setSelectedClueIds] = useState<string[]>([])
@@ -670,46 +663,22 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     })
   }
 
-  function parseAliasesText(raw: string): string[] {
-    return raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  }
-
-  async function handleCreateCharacter(event: FormEvent) {
-    event.preventDefault()
-    if (!selectedStoryId || !newCharName.trim()) return
-    setBusyAction('create-char')
-    setErrorMessage(null)
-    try {
-      const created = await createCharacter(
-        selectedStoryId,
-        newCharName.trim(),
-        parseAliasesText(newCharAliases),
-      )
-      setNewCharName('')
-      setNewCharAliases('')
-      await loadStoryDetails(selectedStoryId)
-      const detail = await fetchCharacterDetail(selectedStoryId, created.id)
-      setActiveCharacter(detail)
-      setEditAliasesInput(detail.aliases.join(', '))
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Không thêm được nhân vật.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleOpenCharacter(characterId: string) {
+  async function handleOpenCharacter(
+    characterId: string,
+    includeDetail = includeDetailFacts,
+  ) {
     if (!selectedStoryId) return
+    setIncludeDetailFacts(includeDetail)
     setBusyAction(`char-${characterId}`)
     setErrorMessage(null)
     try {
-      const detail = await fetchCharacterDetail(selectedStoryId, characterId, milestoneChapter, includeDetailFacts)
+      const detail = await fetchCharacterDetail(
+        selectedStoryId,
+        characterId,
+        milestoneChapter,
+        includeDetail,
+      )
       setActiveCharacter(detail)
-      setBacklinkViewMode('summary')
-      setEditAliasesInput(detail.aliases.join(', '))
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không tải được trang nhân vật.')
     } finally {
@@ -717,25 +686,17 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
-  async function handleSaveAliases(event: FormEvent) {
-    event.preventDefault()
-    if (!selectedStoryId || !activeCharacter) return
-    setBusyAction('save-aliases')
-    setErrorMessage(null)
-    try {
-      await updateCharacterAliases(
+  function handleMilestoneChapterChange(nextChapter: number | null) {
+    setMilestoneChapter(nextChapter)
+    if (activeCharacter && selectedStoryId) {
+      void fetchCharacterDetail(
         selectedStoryId,
         activeCharacter.id,
-        parseAliasesText(editAliasesInput),
+        nextChapter,
+        includeDetailFacts,
       )
-      await loadStoryDetails(selectedStoryId)
-      const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
-      setActiveCharacter(detail)
-      setEditAliasesInput(detail.aliases.join(', '))
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Không cập nhật được tên gọi khác.')
-    } finally {
-      setBusyAction(null)
+        .then((detail) => setActiveCharacter(detail))
+        .catch(() => {})
     }
   }
 
@@ -845,25 +806,6 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       await loadStoryDetails(selectedStoryId)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Không ghim được mức dữ kiện.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleToggleIncludeDetailFacts(nextInclude: boolean) {
-    setIncludeDetailFacts(nextInclude)
-    if (!selectedStoryId || !activeCharacter) return
-    setBusyAction('toggle-detail-facts')
-    try {
-      const detail = await fetchCharacterDetail(
-        selectedStoryId,
-        activeCharacter.id,
-        milestoneChapter,
-        nextInclude,
-      )
-      setActiveCharacter(detail)
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Không tải được chi tiết chương.')
     } finally {
       setBusyAction(null)
     }
@@ -1034,7 +976,12 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setFactsImportResult(combined)
       await loadStoryDetails(selectedStoryId)
       if (activeCharacter) {
-        const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
+        const detail = await fetchCharacterDetail(
+          selectedStoryId,
+          activeCharacter.id,
+          milestoneChapter,
+          includeDetailFacts,
+        )
         setActiveCharacter(detail)
       }
     } catch (err) {
@@ -1052,7 +999,12 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       await reviewFact(selectedStoryId, factId, decision, reviewNotes[factId] ?? '')
       await loadStoryDetails(selectedStoryId)
       if (activeCharacter) {
-        const detail = await fetchCharacterDetail(selectedStoryId, activeCharacter.id)
+        const detail = await fetchCharacterDetail(
+          selectedStoryId,
+          activeCharacter.id,
+          milestoneChapter,
+          includeDetailFacts,
+        )
         setActiveCharacter(detail)
       }
     } catch (err) {
@@ -1549,28 +1501,13 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                   min={1}
                   max={Math.max(1, ...chapters.map((c) => c.number))}
                   value={milestoneChapter ?? Math.max(1, ...chapters.map((c) => c.number))}
-                  onChange={(e) => {
-                    const val = Number(e.target.value)
-                    setMilestoneChapter(val)
-                    if (activeCharacter && selectedStoryId) {
-                      void fetchCharacterDetail(selectedStoryId, activeCharacter.id, val)
-                        .then((d) => setActiveCharacter(d))
-                        .catch(() => {})
-                    }
-                  }}
+                  onChange={(e) => handleMilestoneChapterChange(Number(e.target.value))}
                 />
                 {milestoneChapter !== null && (
                   <button
                     type="button"
                     className="secondary-btn"
-                    onClick={() => {
-                      setMilestoneChapter(null)
-                      if (activeCharacter && selectedStoryId) {
-                        void fetchCharacterDetail(selectedStoryId, activeCharacter.id, null)
-                          .then((d) => setActiveCharacter(d))
-                          .catch(() => {})
-                      }
-                    }}
+                    onClick={() => handleMilestoneChapterChange(null)}
                   >
                     Xem đến cuối
                   </button>
@@ -2379,388 +2316,25 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             )}
 
             {activeTab === 'characters' && (
-              <>
-            <section className="panel-card">
-              <h2>Nhân vật và tên gọi khác ({characters.length})</h2>
-              <form className="char-form" onSubmit={handleCreateCharacter}>
-                <input
-                  type="text"
-                  className="search-input"
-                  value={newCharName}
-                  onChange={(e) => setNewCharName(e.target.value)}
-                  placeholder="Tên chính của nhân vật..."
-                  aria-label="Tên chính nhân vật"
-                />
-                <input
-                  type="text"
-                  className="search-input"
-                  value={newCharAliases}
-                  onChange={(e) => setNewCharAliases(e.target.value)}
-                  placeholder="Tên gọi khác (cách nhau bằng dấu phẩy)..."
-                  aria-label="Tên gọi khác"
-                />
-                <button
-                  type="submit"
-                  className="primary-button"
-                  disabled={!newCharName.trim() || busyAction !== null}
-                >
-                  {busyAction === 'create-char' ? 'Đang thêm...' : 'Thêm nhân vật'}
-                </button>
-              </form>
-
-              {characters.length === 0 ? (
-                <p className="panel-desc">Chưa khai nhân vật nào cho truyện này.</p>
-              ) : (
-                <>
-                  <ul className="chapter-list">
-                    {characters
-                      .filter((char) => !char.is_suspect)
-                      .map((char) => (
-                        <li key={char.id} className="chapter-row">
-                          <div className="chapter-meta">
-                            <strong>{char.primary_name}</strong>
-                            <span className="chapter-sub">
-                              {char.aliases.length > 0
-                                ? `Tên gọi khác: ${char.aliases.join(', ')} · `
-                                : ''}
-                              <button
-                                type="button"
-                                className="inline-entity-link"
-                                onClick={() => handleOpenCharacter(char.id)}
-                                title="Bấm để xem các chương và câu gốc nhắc tới"
-                              >
-                                Được nhắc {char.total_mentions} lần
-                              </button>
-                              {char.first_chapter !== null && char.last_chapter !== null
-                                ? ` · Chương ${char.first_chapter} → ${char.last_chapter}`
-                                : ''}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() => handleOpenCharacter(char.id)}
-                          >
-                            Trang nhân vật
-                          </button>
-                        </li>
-                      ))}
-                  </ul>
-                  {characters.some((char) => char.is_suspect) && (
-                    <details style={{ marginTop: '0.85rem' }}>
-                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-                        Hàng chờ nhân vật nghi ngờ / 0 lần nhắc (
-                        {characters.filter((char) => char.is_suspect).length})
-                      </summary>
-                      <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
-                        {characters
-                          .filter((char) => char.is_suspect)
-                          .map((char) => (
-                            <li key={char.id} className="chapter-row">
-                              <div className="chapter-meta">
-                                <strong>{char.primary_name}</strong>
-                                <span className="chapter-sub">
-                                  {char.suspect_reason || 'Nghi ngờ'} · Được nhắc {char.total_mentions} lần
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="secondary-button"
-                                disabled={busyAction !== null}
-                                onClick={() => handleOpenCharacter(char.id)}
-                              >
-                                Xem chi tiết
-                              </button>
-                            </li>
-                          ))}
-                      </ul>
-                    </details>
-                  )}
-                </>
-              )}
-            </section>
-
-            {activeCharacter && (
-              <section className="panel-card">
-                <div className="reader-header">
-                  <h2>Trang nhân vật: {activeCharacter.primary_name}</h2>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => setActiveCharacter(null)}
-                  >
-                    Đóng
-                  </button>
-                </div>
-
-                <p className="panel-desc">
-                  Thống kê theo lượt nhắc tên (bao gồm tên gọi khác). Một lần được nhắc tên chưa
-                  tự xác nhận nhân vật có mặt thực sự trong cảnh.
-                </p>
-
-                <div className="stats-grid">
-                  <article className="stat-card">
-                    <span className="stat-label">Chương đầu được nhắc</span>
-                    <strong className="stat-value">
-                      {activeCharacter.first_chapter !== null
-                        ? `Ch. ${activeCharacter.first_chapter}`
-                        : '—'}
-                    </strong>
-                  </article>
-                  <article className="stat-card">
-                    <span className="stat-label">Chương gần nhất</span>
-                    <strong className="stat-value">
-                      {activeCharacter.last_chapter !== null
-                        ? `Ch. ${activeCharacter.last_chapter}`
-                        : '—'}
-                    </strong>
-                  </article>
-                  <article className="stat-card">
-                    <span className="stat-label">Tổng số lần được nhắc</span>
-                    <strong className="stat-value">{activeCharacter.total_mentions}</strong>
-                  </article>
-                </div>
-
-                <form className="char-form alias-edit-form" onSubmit={handleSaveAliases}>
-                  <input
-                    type="text"
-                    className="search-input"
-                    value={editAliasesInput}
-                    onChange={(e) => setEditAliasesInput(e.target.value)}
-                    placeholder="Tên gọi khác (cách nhau bằng dấu phẩy)..."
-                    aria-label="Sửa tên gọi khác"
-                  />
-                  <button
-                    type="submit"
-                    className="secondary-button"
-                    disabled={busyAction !== null}
-                  >
-                    {busyAction === 'save-aliases' ? 'Đang lưu...' : 'Lưu tên gọi khác'}
-                  </button>
-                </form>
-
-                <div className="char-detail-cols">
-                  <div>
-                    <h3>Các chương có nhắc tên ({activeCharacter.chapters.length})</h3>
-                    {activeCharacter.chapters.length === 0 ? (
-                      <p className="panel-desc">Chưa thấy lượt nhắc nào.</p>
-                    ) : (
-                      <ul className="chapter-list">
-                        {activeCharacter.chapters.map((ch) => (
-                          <li key={ch.chapter_id} className="chapter-row">
-                            <span>
-                              <strong>{ch.title}</strong> ({ch.mention_count} lần)
-                            </span>
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={busyAction !== null}
-                              onClick={() => handleOpenChapter(ch.chapter_id)}
-                            >
-                              Đọc chương
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-
-                  <div>
-                    <h3>Nhân vật hay được nhắc cùng ({activeCharacter.co_mentions.length})</h3>
-                    {activeCharacter.co_mentions.length === 0 ? (
-                      <p className="panel-desc">Chưa có nhân vật nào được nhắc cùng.</p>
-                    ) : (
-                      <ul className="chapter-list">
-                        {activeCharacter.co_mentions.map((co) => (
-                          <li key={co.character_id} className="chapter-row">
-                            <span>
-                              <strong>{co.primary_name}</strong>
-                            </span>
-                            <span className="chapter-sub">
-                              {co.shared_paragraphs} đoạn chung · {co.shared_chapters} chương chung
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-
-                {(() => {
-                  const allBacklinks = activeCharacter.backlinks ?? []
-                  const presentCount = allBacklinks.filter((b) => b.presence_type === 'present').length
-                  const mentionedCount = allBacklinks.length - presentCount
-                  const importantList = allBacklinks.filter(
-                    (b) => b.is_important || b.presence_type === 'present',
-                  )
-                  const visibleList =
-                    backlinkViewMode === 'important'
-                      ? importantList.filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
-                      : allBacklinks.filter((b) => backlinkFilter === 'all' || b.presence_type === backlinkFilter)
-
-                  return (
-                    <div className="char-facts-section">
-                      <h3>Liên kết ngược ({allBacklinks.length})</h3>
-                      <div className="backlink-summary-bar">
-                        <span>
-                          Tóm tắt: <strong>{presentCount}</strong> đoạn có mặt thật ·{' '}
-                          <strong>{mentionedCount}</strong> đoạn chỉ nhắc tên ·{' '}
-                          <strong>{importantList.length}</strong> đoạn quan trọng
-                        </span>
-                        <div className="button-group">
-                          <button
-                            type="button"
-                            className={backlinkViewMode === 'important' ? 'primary-button compact-button' : 'secondary-button compact-button'}
-                            onClick={() => setBacklinkViewMode('important')}
-                          >
-                            Mở đoạn quan trọng ({importantList.length})
-                          </button>
-                          <button
-                            type="button"
-                            className={backlinkViewMode === 'all' ? 'primary-button compact-button' : 'secondary-button compact-button'}
-                            onClick={() => setBacklinkViewMode('all')}
-                          >
-                            Xem tất cả ({allBacklinks.length})
-                          </button>
-                          {backlinkViewMode !== 'summary' && (
-                            <button
-                              type="button"
-                              className="secondary-button compact-button"
-                              onClick={() => setBacklinkViewMode('summary')}
-                            >
-                              Thu gọn
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {backlinkViewMode !== 'summary' && (
-                        <div style={{ marginTop: '0.6rem' }}>
-                          <div className="button-group" style={{ marginBottom: '0.5rem' }}>
-                            <button
-                              type="button"
-                              className={backlinkFilter === 'all' ? 'primary-button compact-button' : 'secondary-button compact-button'}
-                              onClick={() => setBacklinkFilter('all')}
-                            >
-                              Tất cả
-                            </button>
-                            <button
-                              type="button"
-                              className={backlinkFilter === 'present' ? 'primary-button compact-button' : 'secondary-button compact-button'}
-                              onClick={() => setBacklinkFilter('present')}
-                            >
-                              Có mặt thật
-                            </button>
-                            <button
-                              type="button"
-                              className={backlinkFilter === 'mentioned_only' ? 'primary-button compact-button' : 'secondary-button compact-button'}
-                              onClick={() => setBacklinkFilter('mentioned_only')}
-                            >
-                              Chỉ nhắc tên
-                            </button>
-                          </div>
-                          {visibleList.length === 0 ? (
-                            <p className="panel-desc">Chưa có liên kết ngược nào khớp bộ lọc.</p>
-                          ) : (
-                            <ul className="backlinks-grid">
-                              {visibleList.map((b) => (
-                                <li key={`${b.paragraph_id}`} className="chapter-row">
-                                  <div className="chapter-meta">
-                                    <span>
-                                      <strong>
-                                        Chương {b.chapter_number}, đoạn {b.paragraph_position}
-                                      </strong>{' '}
-                                      <span className="badge-tag">
-                                        {b.presence_type === 'present' ? 'Có mặt thật' : 'Chỉ nhắc tên'}
-                                      </span>
-                                      {b.location_name && (
-                                        <span className="badge-tag" style={{ marginLeft: '0.3rem' }}>
-                                          {b.location_name}
-                                        </span>
-                                      )}
-                                    </span>
-                                    <span className="clue-quote">“{b.excerpt}”</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    className="secondary-button compact-button"
-                                    disabled={busyAction !== null}
-                                    onClick={() => void handleOpenSourcePopup(b.chapter_id, b.paragraph_id)}
-                                  >
-                                    Mở đoạn gốc
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
-
-                <div className="char-facts-section">
-                  <h3>Điều nhân vật đã biết ({activeCharacter.knowledge.length})</h3>
-                  {activeCharacter.knowledge.length === 0 ? (
-                    <p className="panel-desc">
-                      Chưa ghi nhận điều nào nhân vật này biết. Mở một chương gốc và bấm "Ghi điều
-                      nhân vật biết" ở đoạn liên quan.
-                    </p>
-                  ) : (
-                    <ul className="chapter-list">
-                      {activeCharacter.knowledge.map((item) => (
-                        <li key={item.id} className="chapter-row">
-                          <div className="chapter-meta">
-                            <strong>{item.knowledge_content}</strong>
-                            <span className="chapter-sub">
-                              Biết từ chương {item.known_from_chapter}
-                              {item.paragraph_position !== null
-                                ? `, đoạn ${item.paragraph_position}`
-                                : ''}
-                            </span>
-                            <span className="clue-quote">“{item.quote_text}”</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            disabled={busyAction !== null}
-                            onClick={() =>
-                              handleOpenSourcePopup(item.chapter_id, item.paragraph_id)
-                            }
-                          >
-                            Xem câu gốc
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="char-facts-section">
-                  <div className="reader-header">
-                    <h3>Dữ kiện cốt lõi &amp; mốc ({activeCharacter.facts.length})</h3>
-                    <button
-                      type="button"
-                      className={includeDetailFacts ? 'primary-button compact-button' : 'secondary-button compact-button'}
-                      disabled={busyAction !== null}
-                      onClick={() => void handleToggleIncludeDetailFacts(!includeDetailFacts)}
-                    >
-                      {includeDetailFacts ? 'Ẩn chi tiết chương' : 'Hiện thêm chi tiết chương'}
-                    </button>
-                  </div>
-                  {activeCharacter.facts.length === 0 ? (
-                    <p className="panel-desc">Chưa có dữ kiện cốt lõi/mốc nào cho nhân vật này.</p>
-                  ) : (
-                    <ul className="chapter-list">
-                      {activeCharacter.facts.map((fact) => renderFactTierRow(fact, true, true))}
-                    </ul>
-                  )}
-                </div>
-              </section>
-            )}
-            <CharacterNetworkPanel storyId={selectedStoryId} atChapter={milestoneChapter} />
-              </>
+              <CharacterDashboardPanel
+                key={selectedStoryId}
+                storyId={selectedStoryId}
+                characters={characters}
+                chapters={chapters}
+                clues={clues}
+                reviewQueue={reviewQueue}
+                atChapter={milestoneChapter}
+                onAtChapterChange={handleMilestoneChapterChange}
+                detail={activeCharacter}
+                busyAction={busyAction}
+                onLoadCharacter={handleOpenCharacter}
+                onClearDetail={() => setActiveCharacter(null)}
+                onCharactersChanged={() => loadStoryDetails(selectedStoryId)}
+                onOpenChapter={(chapterId) => void handleOpenChapter(chapterId)}
+                onOpenSource={(chapterId, paragraphId) =>
+                  void handleOpenSourcePopup(chapterId, paragraphId)
+                }
+              />
             )}
 
             {activeTab === 'clues' && (
