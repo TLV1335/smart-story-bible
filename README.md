@@ -71,7 +71,7 @@ Nếu đã cấu hình đăng nhập và đường hầm bảo mật theo hướ
 nhà, mỗi lần dùng chỉ cần chạy:
 
 ```bash
-./scripts/start_home_server.sh
+bash scripts/start_home_server.sh
 ```
 
 Lệnh này bật kho truyện trên máy nhà và đường hầm cố định để giao diện web
