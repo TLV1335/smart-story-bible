@@ -1312,6 +1312,77 @@ def update_character_aliases(
     )
 
 
+
+_IDENTITY_KEYWORDS = (
+    "học", "làm thêm", "nghề", "thân phận", "cam kết", "thỏa thuận", "chủ nhân",
+    "bạn", "sống", "ở lại", "mục tiêu", "điều kiện", "giới hạn", "không được",
+    "phải", "kỹ năng", "năng lực", "gia đình", "quê", "tiền", "nghỉ", "nhận",
+)
+_GENERIC_RELATIONS = {
+    "biến động", "dữ kiện nền", "câu hỏi mở", "manh mối gieo trước",
+    "ổn định", "thay đổi", "dấu hiệu theo dõi",
+}
+
+
+def _meaningful_fact_text(world_truth: str, sau: str | None, subject: str, relation: str, obj: str) -> str:
+    for candidate in (world_truth, sau or ""):
+        text = " ".join((candidate or "").split()).strip()
+        if len(text) >= 12:
+            return text
+    if relation.strip().lower() in _GENERIC_RELATIONS:
+        return ""
+    text = " ".join(part.strip() for part in (subject, relation, obj) if part.strip())
+    return text if len(text) >= 12 else ""
+
+
+def _character_identity_summaries(
+    conn: sqlite3.Connection, story_id: str, chars: list[tuple[str, str, list[str]]]
+) -> dict[str, str]:
+    """Tóm tắt nhận diện từ mệnh đề thật tầng A/B, khử trùng; không dump nhãn tầng."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
+    if not {"world_truth", "tang", "sau"}.issubset(columns):
+        return {}
+    rows = conn.execute(
+        """
+        SELECT subject_name, predicate, object_name, world_truth, sau, tang,
+               fact_tier, start_chapter, created_at
+        FROM facts
+        WHERE story_id = ? AND review_status != 'rejected'
+          AND (tang IN ('A', 'B') OR (COALESCE(tang, '') = '' AND fact_tier IN ('core', 'milestone')))
+        ORDER BY start_chapter ASC, created_at ASC
+        """,
+        (story_id,),
+    ).fetchall()
+    summaries: dict[str, str] = {}
+    for char_id, primary_name, aliases in chars:
+        own = {normalize_for_match(name).lower() for name in [primary_name, *aliases] if name.strip()}
+        scored: list[tuple[int, int, str]] = []
+        seen: set[str] = set()
+        for index, row in enumerate(rows):
+            if normalize_for_match(row["subject_name"]).lower() not in own and normalize_for_match(row["object_name"]).lower() not in own:
+                continue
+            text = _meaningful_fact_text(
+                row["world_truth"] or "", row["sau"], row["subject_name"], row["predicate"], row["object_name"]
+            )
+            key = normalize_for_match(text).lower().strip(" .")
+            if not text or key in seen:
+                continue
+            seen.add(key)
+            lowered = text.lower()
+            score = sum(3 for word in _IDENTITY_KEYWORDS if word in lowered)
+            score += 4 if row["tang"] == "A" else 2
+            score += 2 if normalize_for_match(row["subject_name"]).lower() in own else 0
+            # Ưu tiên ý ngắn, rõ; vẫn giữ thứ tự chương làm tiêu chí phụ.
+            score += 2 if len(text) <= 130 else 0
+            scored.append((-score, index, text.rstrip(".")))
+        scored.sort()
+        picked = [text for _, _, text in scored[:2]]
+        if picked:
+            summary = "; ".join(picked)
+            summaries[char_id] = summary[:220].rstrip() + ("…" if len(summary) > 220 else "")
+    return summaries
+
+
 def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSummary]:
     chars = _load_story_characters(conn, story_id)
     if not chars:
@@ -1336,6 +1407,7 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
             (story_id,),
         ).fetchall()
     }
+    identity_summaries = _character_identity_summaries(conn, story_id, chars)
     summaries: list[CharacterSummary] = []
     for char_id, primary_name, aliases in chars:
         pattern = _build_name_regex([primary_name, *aliases])
@@ -1368,6 +1440,7 @@ def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSu
                 first_chapter=first_ch,
                 last_chapter=last_ch,
                 is_background=is_bg,
+                identity_summary=identity_summaries.get(char_id, ""),
                 is_suspect=is_suspect,
                 suspect_reason=suspect_reason,
             )

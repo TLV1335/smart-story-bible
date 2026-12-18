@@ -184,6 +184,7 @@ class CharacterSummary(BaseModel):
     first_chapter: int | None
     last_chapter: int | None
     is_background: bool = False
+    identity_summary: str = ""
     is_suspect: bool = False
     suspect_reason: str | None = None
 

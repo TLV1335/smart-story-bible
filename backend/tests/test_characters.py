@@ -255,3 +255,52 @@ def test_case_sensitive_single_names_and_compound_name_filtering(client_with_sto
     # Overview không trộn nhân vật 0 lần nhắc vào thống kê
     ov = test_client.get(f"/api/stories/{story_id}/overview").json()
     assert ov["character_count"] == 2
+
+
+def test_character_identity_summary_uses_meaningful_ab_facts_and_dedupes(client_with_stories):
+    test_client, db_path = client_with_stories
+    created = test_client.post(
+        "/api/stories/truyen-chinh/characters",
+        json={"primary_name": "Lâm Phong", "aliases": ["Phong ca"]},
+    ).json()
+    conn = get_connection(db_path)
+    try:
+        chapter_id = conn.execute(
+            "SELECT id FROM chapters WHERE story_id = 'truyen-chinh' AND number = 1"
+        ).fetchone()["id"]
+        paragraph_id = conn.execute(
+            "SELECT id FROM paragraphs WHERE chapter_id = ? ORDER BY position LIMIT 1",
+            (chapter_id,),
+        ).fetchone()["id"]
+        facts = [
+            ("A", "dữ kiện nền", "Lâm Phong là kiếm khách học nghề ở thành Nam và làm thêm tại quán trà."),
+            ("B", "biến động", "Lâm Phong cam kết bảo vệ Tô Mộc và không rời thành Nam khi chưa trả hết nợ."),
+            ("B", "biến động", "Lâm Phong cam kết bảo vệ Tô Mộc và không rời thành Nam khi chưa trả hết nợ."),
+        ]
+        with conn:
+            for index, (tang, relation, world_truth) in enumerate(facts):
+                evidence_id = f"identity-evidence-{index}"
+                conn.execute(
+                    "INSERT INTO evidences (id, story_id, chapter_id, paragraph_id, quote_text) VALUES (?, ?, ?, ?, ?)",
+                    (evidence_id, "truyen-chinh", chapter_id, paragraph_id, "Lâm Phong bước vào quán trà cùng Tô Mộc."),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO facts (
+                        id, story_id, subject_name, predicate, object_name, start_chapter,
+                        evidence_id, review_status, fact_tier, world_truth, tang
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', 'core', ?, ?)
+                    """,
+                    (
+                        f"identity-fact-{index}", "truyen-chinh", "Lâm Phong", relation,
+                        "Tô Mộc", 1, evidence_id, world_truth, tang,
+                    ),
+                )
+    finally:
+        conn.close()
+
+    chars = test_client.get("/api/stories/truyen-chinh/characters").json()["characters"]
+    summary = next(c for c in chars if c["id"] == created["id"])["identity_summary"]
+    assert "kiếm khách học nghề" in summary
+    assert summary.count("cam kết bảo vệ") == 1
+    assert "biến động" not in summary
