@@ -137,8 +137,38 @@ function relationTitle(edge: NetworkEdgeItem, character: CharacterSummary): stri
   return `${character.primary_name} — ${otherRelationName(edge, character)}`
 }
 
+const GENERIC_FACT_RELATIONS = new Set([
+  'bien dong',
+  'du kien nen',
+  'cau hoi mo',
+  'manh moi gieo truoc',
+  'on dinh',
+  'thay doi',
+  'dau hieu theo doi',
+])
+
 function factProposition(fact: FactItem): string {
-  return [fact.subject, fact.relation, fact.object].filter((part) => part?.trim()).join(' — ')
+  const meaningful = [fact.world_truth, fact.sau, fact.clue_content]
+    .map((part) => part?.trim().replace(/\s+/g, ' ') ?? '')
+    .find((part) => part.length >= 12)
+  if (meaningful) return meaningful
+  if (GENERIC_FACT_RELATIONS.has(normalize(fact.relation))) return ''
+  return [fact.subject, fact.relation, fact.object].filter((part) => part?.trim()).join(' ')
+}
+
+function dedupeFacts(facts: FactItem[]): FactItem[] {
+  const seen = new Set<string>()
+  return facts.filter((fact) => {
+    const text = normalize(factProposition(fact)).replace(/[.!?]+$/g, '').trim()
+    if (!text || seen.has(text)) return false
+    seen.add(text)
+    return true
+  })
+}
+
+function factMatches(fact: FactItem, words: string[]): boolean {
+  const text = normalize(factProposition(fact))
+  return words.some((word) => text.includes(normalize(word)))
 }
 
 function initials(name: string): string {
@@ -295,6 +325,18 @@ export function CharacterDashboardPanel({
   useEffect(() => {
     if (chip === 'background' || searchQuery.trim()) setBackgroundOpen(true)
   }, [chip, searchQuery])
+
+  useEffect(() => {
+    if (!quickId || profileId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setQuickId(null)
+        onClearDetail()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClearDetail, profileId, quickId])
 
   const openQuestionClues = useMemo(
     () =>
@@ -674,12 +716,16 @@ export function CharacterDashboardPanel({
 
   function renderCard(view: CharacterView) {
     const { character, timeline } = view
-    const identity = [
-      character.aliases.length > 0 ? `Tên khác: ${character.aliases.join(', ')}` : '',
-      timeline?.faction ? `Nhóm/phe: ${timeline.faction}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ')
+    const identity =
+      character.identity_summary?.trim() ||
+      [
+        character.aliases.length > 0 ? `Tên khác: ${character.aliases.join(', ')}` : '',
+        timeline?.faction ? `Nhóm/phe: ${timeline.faction}` : '',
+        view.relations[0] ? relationLine(view.relations[0], character) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') ||
+      appearanceLabel(character, cutoff)
     const state = [
       timeline?.life_status ? LIFE_STATUS_LABELS[timeline.life_status] ?? timeline.life_status : '',
       timeline?.current_location_name
@@ -703,7 +749,7 @@ export function CharacterDashboardPanel({
             {renderAvatar(view, character)}
             <span className="character-card-title">
               <strong>{character.primary_name}</strong>
-              <span>{identity || 'Chưa có tóm tắt nhận diện'}</span>
+              <span>{shorten(identity, 150)}</span>
             </span>
           </span>
           {renderBadges(view)}
@@ -769,13 +815,13 @@ export function CharacterDashboardPanel({
 
   function latestChangeText(view: CharacterView | null): string {
     if (selectedDetail && view && selectedDetail.id === view.character.id) {
-      const changes = selectedDetail.facts
+      const changes = dedupeFacts(selectedDetail.facts)
         .filter((fact) => fact.tang === 'B')
         .sort((a, b) => b.chapter_number - a.chapter_number)
       if (changes[0]) {
         return `Ch. ${changes[0].chapter_number}: ${shorten(factProposition(changes[0]), 130)}`
       }
-      const important = selectedDetail.facts
+      const important = dedupeFacts(selectedDetail.facts)
         .filter((fact) => fact.fact_tier === 'milestone' || fact.fact_tier === 'core')
         .sort((a, b) => b.chapter_number - a.chapter_number)
       if (important[0]) {
@@ -792,123 +838,130 @@ export function CharacterDashboardPanel({
   }
 
   function renderQuickPanel() {
-    if (!quickView) {
-      return (
-        <aside className="character-quick-panel" aria-label="Xem nhanh nhân vật">
-          <h3>Xem nhanh</h3>
-          <p className="panel-desc">
-            Bấm một thẻ để xem trạng thái, quan hệ chính và thay đổi gần nhất tại chương {cutoff}.
-          </p>
-        </aside>
-      )
-    }
+    if (!quickView || profileId) return null
     const { character, timeline } = quickView
     const detailReady = selectedDetail?.id === character.id
+    const identity =
+      character.identity_summary?.trim() ||
+      [
+        character.aliases.length > 0 ? `Tên khác: ${character.aliases.join(', ')}` : '',
+        timeline?.faction ? `Nhóm/phe: ${timeline.faction}` : '',
+        quickView.relations[0] ? relationLine(quickView.relations[0], character) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') ||
+      appearanceLabel(character, cutoff)
+    const closeDrawer = () => {
+      setQuickId(null)
+      onClearDetail()
+    }
     return (
-      <aside className="character-quick-panel" aria-label={`Xem nhanh ${character.primary_name}`}>
-        <div className="character-quick-head">
-          {renderAvatar(quickView, character, true)}
-          <div>
-            <h3>{character.primary_name}</h3>
-            <p>
-              {[
-                character.aliases.join(', '),
-                timeline?.faction ? `Nhóm/phe: ${timeline.faction}` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ') || 'Chưa có tóm tắt nhận diện'}
-            </p>
-          </div>
-        </div>
-        {renderBadges(quickView)}
-        <dl className="character-quick-facts">
-          <div>
-            <dt>Tính đến</dt>
-            <dd>Chương {cutoff}</dd>
-          </div>
-          <div>
-            <dt>Trạng thái</dt>
-            <dd>
-              {timeline?.life_status
-                ? LIFE_STATUS_LABELS[timeline.life_status] ?? timeline.life_status
-                : 'Chưa rõ'}
-            </dd>
-          </div>
-          <div>
-            <dt>Đang ở đâu</dt>
-            <dd>{timeline?.current_location_name ?? 'Chưa rõ ở đâu'}</dd>
-          </div>
-          <div>
-            <dt>Xuất hiện</dt>
-            <dd>{appearanceLabel(character, cutoff)}</dd>
-          </div>
-        </dl>
-        <h4>Quan hệ chính</h4>
-        {quickView.relations.length > 0 ? (
-          <ul className="character-short-list">
-            {quickView.relations.slice(0, 3).map((edge) => (
-              <li key={`${edge.source_name}-${edge.target_name}`} title={relationLabel(edge, 180)}>
-                {relationLine(edge, character)}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="panel-desc">Chưa có quan hệ đã duyệt.</p>
-        )}
-        <h4>Thay đổi gần nhất</h4>
-        <p className="character-quick-change">
-          {detailReady || busyAction !== `char-${character.id}`
-            ? latestChangeText(quickView)
-            : 'Đang tải hồ sơ…'}
-        </p>
-        <div className="character-quick-actions">
+      <div className="character-drawer-backdrop" onClick={closeDrawer}>
+        <aside
+          className="character-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Xem nhanh ${character.primary_name}`}
+          onClick={(event) => event.stopPropagation()}
+        >
           <button
             type="button"
-            className="secondary-button"
-            onClick={() => {
-              setQuickId(null)
-              onClearDetail()
-            }}
+            className="character-drawer-close"
+            onClick={closeDrawer}
+            aria-label="Đóng xem nhanh"
           >
-            Đóng xem nhanh
+            ×
           </button>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => openProfile(character.id)}
-          >
-            Mở hồ sơ đầy đủ
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => togglePinned(character.id)}
-            aria-pressed={quickView.pinned}
-          >
-            {quickView.pinned ? 'Bỏ ghim' : 'Ghim nhân vật'}
-          </button>
-          <label className="character-tier-select">
-            <span>Nhóm</span>
-            <select
-              className="story-select"
-              value={quickView.tier}
-              onChange={(event) =>
-                setTierOverrides((prev) => ({
-                  ...prev,
-                  [character.id]: event.target.value as CharacterTier,
-                }))
-              }
+          <div className="character-quick-head">
+            {renderAvatar(quickView, character, true)}
+            <div>
+              <h3>{character.primary_name}</h3>
+              <p>{shorten(identity, 220)}</p>
+            </div>
+          </div>
+          {renderBadges(quickView)}
+          <dl className="character-quick-facts">
+            <div>
+              <dt>Tính đến</dt>
+              <dd>Chương {cutoff}</dd>
+            </div>
+            <div>
+              <dt>Trạng thái</dt>
+              <dd>
+                {timeline?.life_status
+                  ? LIFE_STATUS_LABELS[timeline.life_status] ?? timeline.life_status
+                  : 'Chưa rõ'}
+              </dd>
+            </div>
+            <div>
+              <dt>Đang ở đâu</dt>
+              <dd>{timeline?.current_location_name ?? 'Chưa rõ ở đâu'}</dd>
+            </div>
+            <div>
+              <dt>Xuất hiện</dt>
+              <dd>{appearanceLabel(character, cutoff)}</dd>
+            </div>
+          </dl>
+          <h4>Quan hệ chính</h4>
+          {quickView.relations.length > 0 ? (
+            <ul className="character-short-list">
+              {quickView.relations.slice(0, 3).map((edge) => (
+                <li key={`${edge.source_name}-${edge.target_name}`} title={relationLabel(edge, 180)}>
+                  {relationLine(edge, character)}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="panel-desc">Chưa có quan hệ đã duyệt.</p>
+          )}
+          <h4>Thay đổi gần nhất</h4>
+          <p className="character-quick-change">
+            {detailReady || busyAction !== `char-${character.id}`
+              ? latestChangeText(quickView)
+              : 'Đang tải hồ sơ…'}
+          </p>
+          {quickView.openQuestions.length > 0 && (
+            <>
+              <h4>Câu hỏi mở</h4>
+              <ul className="character-short-list">
+                {quickView.openQuestions.slice(0, 3).map((clue) => (
+                  <li key={clue.id}>{shorten(clue.content, 160)}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="character-quick-actions">
+            <button type="button" className="primary-button" onClick={() => openProfile(character.id)}>
+              Chi tiết
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => togglePinned(character.id)}
+              aria-pressed={quickView.pinned}
             >
-              <option value="main">Chính</option>
-              <option value="supporting">Phụ quan trọng</option>
-              <option value="background">Nền</option>
-            </select>
-          </label>
-        </div>
-        <p className="character-local-note">
-          Ghim và chỉnh nhóm chỉ lưu trên máy này vì dữ liệu hiện chưa có trường vai trò/ghim.
-        </p>
-      </aside>
+              {quickView.pinned ? 'Bỏ ghim' : 'Ghim nhân vật'}
+            </button>
+            <label className="character-tier-select">
+              <span>Nhóm</span>
+              <select
+                className="story-select"
+                value={quickView.tier}
+                onChange={(event) =>
+                  setTierOverrides((prev) => ({
+                    ...prev,
+                    [character.id]: event.target.value as CharacterTier,
+                  }))
+                }
+              >
+                <option value="main">Chính</option>
+                <option value="supporting">Phụ quan trọng</option>
+                <option value="background">Nền</option>
+              </select>
+            </label>
+          </div>
+        </aside>
+      </div>
     )
   }
 
@@ -949,7 +1002,7 @@ export function CharacterDashboardPanel({
     const timeline = view?.timeline
     const detailReady = selectedDetail?.id === profileId
     const facts = detailReady ? selectedDetail.facts : []
-    const stableFacts = facts
+    const stableFacts = dedupeFacts(facts)
       .filter(
         (fact) =>
           fact.review_status !== 'pending' &&
@@ -958,7 +1011,7 @@ export function CharacterDashboardPanel({
       )
       .sort((a, b) => a.chapter_number - b.chapter_number)
       .slice(0, 5)
-    const recentChanges = facts
+    const recentChanges = dedupeFacts(facts)
       .filter(
         (fact) =>
           fact.review_status !== 'pending' &&
@@ -967,11 +1020,38 @@ export function CharacterDashboardPanel({
       )
       .sort((a, b) => b.chapter_number - a.chapter_number)
       .slice(0, 3)
-    const unresolvedFacts = facts
+    const unresolvedFacts = dedupeFacts(facts)
       .filter((fact) => fact.tang === 'C' || fact.tang === 'D')
       .sort((a, b) => b.chapter_number - a.chapter_number)
       .slice(0, 5)
     const relations = view?.relations ?? []
+    const usableFacts = dedupeFacts(facts).filter(
+      (fact) => fact.review_status !== 'rejected' && factProposition(fact),
+    )
+    const identityFacts = usableFacts
+      .filter(
+        (fact) =>
+          (fact.tang === 'A' || (!fact.tang && fact.fact_tier === 'core')) &&
+          factMatches(fact, [
+            'học', 'làm thêm', 'nghề', 'thân phận', 'gia đình', 'quê', 'kỹ năng',
+            'năng lực', 'bạn', 'chủ nhân', 'thỏa thuận', 'sống', 'tiền',
+          ]),
+      )
+      .sort((a, b) => a.chapter_number - b.chapter_number)
+      .slice(0, 4)
+    const constraintFacts = usableFacts
+      .filter((fact) =>
+        factMatches(fact, [
+          'mục tiêu', 'muốn', 'điều kiện', 'giới hạn', 'không được', 'phải báo',
+          'cam kết', 'không bao giờ', 'tuyệt đối', 'chấm dứt', 'ràng buộc', 'sợ',
+        ]),
+      )
+      .sort((a, b) => b.chapter_number - a.chapter_number)
+      .slice(0, 4)
+    const importantFacts = usableFacts
+      .filter((fact) => fact.tang === 'A' || fact.tang === 'B' || !fact.tang)
+      .sort((a, b) => b.chapter_number - a.chapter_number)
+      .slice(0, 5)
 
     return (
       <section className="panel-card character-profile" aria-label={`Hồ sơ ${profileCharacter.primary_name}`}>
@@ -1003,14 +1083,17 @@ export function CharacterDashboardPanel({
           <div className="character-profile-heading">
             <h2>{profileCharacter.primary_name}</h2>
             <p>
-              {[
-                profileCharacter.aliases.length > 0
-                  ? `Tên khác: ${profileCharacter.aliases.join(', ')}`
-                  : '',
-                timeline?.faction ? `Nhóm/phe: ${timeline.faction}` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ') || 'Chưa có tóm tắt nhận diện trong dữ liệu hiện tại.'}
+              {profileCharacter.identity_summary?.trim() ||
+                [
+                  profileCharacter.aliases.length > 0
+                    ? `Tên khác: ${profileCharacter.aliases.join(', ')}`
+                    : '',
+                  timeline?.faction ? `Nhóm/phe: ${timeline.faction}` : '',
+                  relations[0] ? relationLine(relations[0], profileCharacter) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') ||
+                appearanceLabel(profileCharacter, cutoff)}
             </p>
             <p className="character-profile-state">
               Tính đến chương {cutoff} ·{' '}
@@ -1083,48 +1166,72 @@ export function CharacterDashboardPanel({
 
         {profileTab === 'overview' && (
           <div className="character-profile-grid">
-            <section className="character-profile-section">
-              <h3>Nhận diện ổn định</h3>
-              {renderFactSummaryList(
-                stableFacts,
-                'Chưa có dữ kiện ổn định/cốt lõi đủ ngắn để tóm tắt. Bằng chứng gốc vẫn mở được ở tab Bằng chứng.',
-              )}
-            </section>
-            <section className="character-profile-section">
-              <h3>Hiện tại</h3>
-              <dl className="character-quick-facts">
+            <section className="character-profile-section character-profile-section--wide">
+              <h3>Thông tin quan trọng</h3>
+              <dl className="character-important-facts">
                 <div>
-                  <dt>Trạng thái</dt>
+                  <dt>Thân phận</dt>
                   <dd>
-                    {timeline?.life_status
-                      ? LIFE_STATUS_LABELS[timeline.life_status] ?? timeline.life_status
-                      : 'Chưa rõ'}
+                    {profileCharacter.identity_summary?.trim() ||
+                      (identityFacts[0]
+                        ? shorten(factProposition(identityFacts[0]), 220)
+                        : appearanceLabel(profileCharacter, cutoff))}
                   </dd>
                 </div>
                 <div>
-                  <dt>Nơi ở</dt>
+                  <dt>Hiện tại</dt>
                   <dd>
+                    {timeline?.life_status
+                      ? LIFE_STATUS_LABELS[timeline.life_status] ?? timeline.life_status
+                      : 'Chưa rõ trạng thái'}
+                    {' · '}
                     {timeline?.current_location_name
-                      ? `${timeline.current_location_name}${timeline.from_chapter ? ` (từ Ch. ${timeline.from_chapter})` : ''}`
+                      ? `Ở ${timeline.current_location_name}${timeline.from_chapter ? ` từ Ch. ${timeline.from_chapter}` : ''}`
                       : 'Chưa rõ ở đâu'}
                   </dd>
                 </div>
                 <div>
-                  <dt>Nhóm/phe</dt>
-                  <dd>{timeline?.faction || 'Chưa ghi'}</dd>
+                  <dt>Quan hệ chính</dt>
+                  <dd>
+                    {relations.length > 0
+                      ? relations.slice(0, 3).map((edge) => relationLine(edge, profileCharacter)).join(' · ')
+                      : 'Chưa có quan hệ đã duyệt'}
+                  </dd>
                 </div>
                 <div>
-                  <dt>Xuất hiện</dt>
-                  <dd>{appearanceLabel(profileCharacter, cutoff)}</dd>
+                  <dt>Mục tiêu & ràng buộc</dt>
+                  <dd>
+                    {constraintFacts.length > 0
+                      ? constraintFacts.map((fact) => shorten(factProposition(fact), 150)).join(' · ')
+                      : 'Chưa ghi rõ trong dữ kiện đã trích'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Câu hỏi mở</dt>
+                  <dd>
+                    {view && view.openQuestions.length > 0
+                      ? view.openQuestions.slice(0, 3).map((clue) => shorten(clue.content, 150)).join(' · ')
+                      : unresolvedFacts.length > 0
+                        ? unresolvedFacts.slice(0, 3).map((fact) => shorten(factProposition(fact), 150)).join(' · ')
+                        : 'Chưa có câu hỏi mở gắn rõ'}
+                  </dd>
                 </div>
               </dl>
-              <p className="character-local-note">
-                Mục tiêu, nỗi sợ và ràng buộc chưa có trường riêng trong dữ liệu hiện tại nên không tự suy từ dữ kiện.
-              </p>
+            </section>
+            <section className="character-profile-section">
+              <h3>Nhận diện & nền tảng</h3>
+              {renderFactSummaryList(
+                identityFacts.length > 0 ? identityFacts : stableFacts,
+                'Chưa có ý nhận diện đủ rõ. Mở tab Bằng chứng để đối chiếu dữ kiện gốc.',
+              )}
             </section>
             <section className="character-profile-section">
               <h3>Thay đổi gần nhất</h3>
               {renderFactSummaryList(recentChanges, 'Chưa ghi nhận thay đổi/mốc gần nhất.')}
+            </section>
+            <section className="character-profile-section">
+              <h3>Mốc quan trọng gần đây</h3>
+              {renderFactSummaryList(importantFacts, 'Chưa có mốc quan trọng đủ rõ.')}
             </section>
             <section className="character-profile-section">
               <h3>Điều chưa rõ</h3>
@@ -1532,10 +1639,6 @@ export function CharacterDashboardPanel({
           </article>
         </div>
 
-        <p className="character-local-note">
-          API hiện chưa có vai trò/tóm tắt/ghim riêng: nhóm Chính–Phụ–Nền tạm suy từ nhân vật trung tâm,
-          quan hệ đã duyệt và dấu hiệu nền; bạn chỉnh/ghim được, lựa chọn chỉ lưu trên máy này.
-        </p>
         {auxLoading && <p className="panel-desc">Đang cập nhật quan hệ và trạng thái tại mốc chương…</p>}
         {auxError && <div className="error-banner">{auxError}</div>}
         {localError && <div className="error-banner">{localError}</div>}

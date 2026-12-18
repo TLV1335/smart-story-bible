@@ -153,6 +153,7 @@ export interface CharacterSummary {
   total_mentions: number
   first_chapter: number | null
   last_chapter: number | null
+  identity_summary?: string
   is_suspect?: boolean
   suspect_reason?: string | null
 }
@@ -194,6 +195,8 @@ export interface FactItem {
   xac_thuc?: string | null
   do_tin?: string | null
   ly_do?: string | null
+  truoc?: string | null
+  sau?: string | null
   origin?: 'manual' | 'explicit_fact' | 'legacy_auto' | string | null
   clue_key?: string | null
   importance_level?: 'normal' | 'important' | string
@@ -421,6 +424,8 @@ export interface ClueItem {
   xac_thuc?: string | null
   do_tin?: string | null
   ly_do?: string | null
+  truoc?: string | null
+  sau?: string | null
   origin?: 'manual' | 'explicit_fact' | 'legacy_auto' | string | null
   clue_key?: string | null
   resolution_suggestion?: ClueResolutionSuggestion | null
