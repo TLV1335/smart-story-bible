@@ -1723,6 +1723,165 @@ def _dedupe_pending_clues(conn: sqlite3.Connection, story_id: str) -> None:
                 )
 
 
+def _chapter_paragraph_norms(
+    conn: sqlite3.Connection, story_id: str
+) -> tuple[dict[str, list[str]], dict[int, list[str]]]:
+    """Đoạn gốc đã chuẩn hóa theo chương (id và số chương) để tìm quote."""
+    by_id: dict[str, list[str]] = defaultdict(list)
+    by_number: dict[int, list[str]] = defaultdict(list)
+    for row in conn.execute(
+        """
+        SELECT p.chapter_id, c.number AS chapter_number, p.content
+        FROM paragraphs p
+        JOIN chapters c ON c.id = p.chapter_id
+        WHERE p.story_id = ? AND c.story_id = ?
+        ORDER BY c.number ASC, p.position ASC
+        """,
+        (story_id, story_id),
+    ).fetchall():
+        norm = normalize_for_match(str(row["content"] or ""))
+        by_id[str(row["chapter_id"])].append(norm)
+        by_number[int(row["chapter_number"])].append(norm)
+    return dict(by_id), dict(by_number)
+
+
+def _quote_found_in_norms(quote_text: str, paragraph_norms: list[str]) -> bool:
+    """Quote phải xuất hiện nguyên văn trong một đoạn của chương tương ứng.
+
+    Chỉ chuẩn hóa như hiện có: khoảng trắng, dấu ngoặc/gạch ngang ba chấm
+    qua ``normalize_for_match``, và bỏ dấu câu bao quanh quote. Không khớp
+    mờ, không tìm sang chương khác.
+    """
+    norm_quote = normalize_for_match(quote_text or "").strip(" \t\"'“”‘’").rstrip(".!?…")
+    if not norm_quote:
+        return False
+    return any(norm_quote in para_norm for para_norm in paragraph_norms)
+
+
+def _prune_pending_without_evidence(
+    conn: sqlite3.Connection,
+    story_id: str,
+    chapter_norms: tuple[dict[str, list[str]], dict[int, list[str]]] | None = None,
+) -> tuple[int, int]:
+    """Loại thẻ pending không có bằng chứng tìm thấy trong chương gốc.
+
+    Luật (người dùng: không tìm được quote thì loại luôn, không treo cảnh
+    báo):
+
+    - Dữ kiện ``review_status='pending'`` có quote rỗng hoặc không thấy
+      trong chương của bằng chứng: xóa dữ kiện, và xóa bằng chứng nếu
+      không còn nơi nào tham chiếu.
+    - Manh mối ``status='pending'`` có neo chương/đoạn (explicit, legacy
+      hay manual đã neo) mà quote rỗng/không thấy trong chương tương ứng:
+      xóa thẻ. Manh mối manual không neo chương/đoạn là ghi chú riêng của
+      tác giả/agent, không tự nhận bằng chứng nên được giữ.
+    - Lịch sử đã chốt (manh mối resolved, dữ kiện approved/rejected)
+      không bao giờ bị xóa ở đây, kể cả khi chương sau này bị sửa mất
+      quote.
+
+    Hàm không tự mở giao dịch; nơi gọi bọc ``with conn``. Trả về
+    ``(số dữ kiện đã xóa, số manh mối đã xóa)``.
+    """
+    if chapter_norms is None:
+        chapter_norms_by_id, chapter_norms_by_number = _chapter_paragraph_norms(
+            conn, story_id
+        )
+    else:
+        chapter_norms_by_id, chapter_norms_by_number = chapter_norms
+
+    facts_deleted = 0
+    pending_facts = conn.execute(
+        """
+        SELECT f.id AS fact_id, f.evidence_id, e.chapter_id, e.quote_text
+        FROM facts f
+        LEFT JOIN evidences e ON e.id = f.evidence_id
+        WHERE f.story_id = ? AND f.review_status = 'pending'
+        """,
+        (story_id,),
+    ).fetchall()
+    orphan_evidence_ids: list[str] = []
+    for row in pending_facts:
+        norms = chapter_norms_by_id.get(str(row["chapter_id"]), [])
+        if _quote_found_in_norms(str(row["quote_text"] or ""), norms):
+            continue
+        conn.execute(
+            "DELETE FROM facts WHERE id = ? AND story_id = ? AND review_status = 'pending'",
+            (str(row["fact_id"]), story_id),
+        )
+        facts_deleted += 1
+        orphan_evidence_ids.append(str(row["evidence_id"]))
+    if orphan_evidence_ids:
+        # Chỉ dọn bằng chứng mồ côi thật sự: còn dữ kiện/kiến thức/cảnh báo
+        # nào tham chiếu thì giữ nguyên.
+        reference_checks: list[str] = []
+        existing_tables = {
+            str(r["name"])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        for table, column in (
+            ("facts", "evidence_id"),
+            ("character_knowledge", "evidence_id"),
+            ("contradiction_alerts", "evidence_a_id"),
+            ("contradiction_alerts", "evidence_b_id"),
+            ("character_locations", "evidence_id"),
+            ("character_chapter_snapshots", "evidence_id"),
+        ):
+            if table in existing_tables:
+                reference_checks.append(
+                    f"NOT EXISTS (SELECT 1 FROM {table} WHERE {column} = evidences.id)"
+                )
+        if reference_checks:
+            for evidence_id in orphan_evidence_ids:
+                conn.execute(
+                    "DELETE FROM evidences WHERE id = ? AND story_id = ? AND "
+                    + " AND ".join(reference_checks),
+                    (evidence_id, story_id),
+                )
+
+    clue_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
+    has_origin = "origin" in clue_cols
+    pending_clues = conn.execute(
+        f"""
+        SELECT id, planted_chapter, chapter_id, paragraph_id, quote_text,
+               source_fact_id
+               {", COALESCE(origin, '') AS origin" if has_origin else ", '' AS origin"}
+        FROM clues
+        WHERE story_id = ? AND status = 'pending'
+        """,
+        (story_id,),
+    ).fetchall()
+    clues_deleted = 0
+    for row in pending_clues:
+        data = dict(row)
+        anchored = bool(data.get("chapter_id") or data.get("paragraph_id"))
+        if str(data.get("origin") or "") == "manual" and not anchored:
+            # Ghi chú manual riêng, không neo bằng chứng: giữ.
+            continue
+        chapter_id = str(data.get("chapter_id") or "")
+        if not chapter_id and data.get("paragraph_id"):
+            para_row = conn.execute(
+                "SELECT chapter_id FROM paragraphs WHERE id = ? AND story_id = ?",
+                (str(data["paragraph_id"]), story_id),
+            ).fetchone()
+            chapter_id = str(para_row["chapter_id"]) if para_row is not None else ""
+        if chapter_id:
+            norms = chapter_norms_by_id.get(chapter_id, [])
+        elif data.get("planted_chapter") is not None:
+            norms = chapter_norms_by_number.get(int(data["planted_chapter"]), [])
+        else:
+            norms = []
+        if _quote_found_in_norms(str(data.get("quote_text") or ""), norms):
+            continue
+        conn.execute(
+            "DELETE FROM clues WHERE id = ? AND story_id = ? AND status = 'pending'",
+            (str(data["id"]), story_id),
+        )
+        clues_deleted += 1
+    return facts_deleted, clues_deleted
+
+
 def _cleanup_legacy_auto_clues(conn: sqlite3.Connection, story_id: str) -> None:
     """Xóa manh mối pending mồ côi do bộ tự đồng bộ cũ sinh ra.
 
@@ -1750,19 +1909,28 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
     """Đồng bộ manh mối theo luật tầng A/B/C/D.
 
     Bất biến sau đồng bộ: pending = manh mối sinh từ dữ kiện C (hoặc D độ
-    tin cao, hoặc dữ kiện cũ is_clue rõ ràng) có clue_content dạng câu hỏi
-    và đã ghi nhận (review_status='approved'), cộng manh mối manual.
-    A/B, D độ tin thấp và dữ kiện thiếu câu hỏi riêng không sinh manh mối;
-    không fallback sang world_truth/su_kien. xac_thuc không chặn sinh manh
-    mối: câu hỏi C unknown vẫn vào hàng chờ.
+    tin cao, hoặc dữ kiện cũ is_clue rõ ràng) có clue_content dạng câu hỏi,
+    đã ghi nhận (review_status='approved') và quote tìm thấy nguyên văn
+    trong chương gốc, cộng manh mối manual (manual đã neo chương/đoạn cũng
+    phải có quote tìm thấy; manual không neo là ghi chú riêng). Thẻ pending
+    và dữ kiện pending thiếu bằng chứng bị loại luôn thay vì treo cảnh báo;
+    lịch sử resolved/approved được giữ. A/B, D độ tin thấp và dữ kiện thiếu
+    câu hỏi riêng không sinh manh mối; không fallback sang
+    world_truth/su_kien. xac_thuc không chặn sinh manh mối: câu hỏi C
+    unknown vẫn vào hàng chờ.
     """
     fact_cols = {row["name"] for row in conn.execute("PRAGMA table_info(facts)").fetchall()}
     clue_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clues)").fetchall()}
     if "is_clue" not in fact_cols or "source_fact_id" not in clue_cols:
+        with conn:
+            _prune_pending_without_evidence(conn, story_id)
         return
     has_tang = "tang" in fact_cols
     has_origin = "origin" in clue_cols
     with conn:
+        chapter_norms = _chapter_paragraph_norms(conn, story_id)
+        chapter_norms_by_id = chapter_norms[0]
+        _prune_pending_without_evidence(conn, story_id, chapter_norms)
         _cleanup_legacy_auto_clues(conn, story_id)
         if has_origin:
             # Gán origin/clue_key cho bản ghi tạo trực tiếp chưa qua migration.
@@ -1799,11 +1967,16 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
         eligible: dict[str, dict[str, Any]] = {}
         for row in fact_rows:
             r = dict(row)
+            # Dữ kiện approved mất quote trong chương gốc (chương đã sửa)
+            # vẫn là lịch sử, nhưng không sinh/giữ thẻ manh mối pending.
             if fact_generates_clue(
                 str(r.get("tang") or ""),
                 str(r.get("do_tin") or ""),
                 str(r.get("clue_content") or ""),
                 is_clue=bool(r.get("is_clue")),
+            ) and _quote_found_in_norms(
+                str(r.get("quote_text") or ""),
+                chapter_norms_by_id.get(str(r["chapter_id"]), []),
             ):
                 eligible[str(r["id"])] = r
 
@@ -3789,6 +3962,10 @@ def list_review_queue(
     story_id: str,
     status: str | None = None,
 ) -> list[FactItem]:
+    # Hiển thị dữ kiện: loại luôn dữ kiện pending (và thẻ manh mối pending)
+    # không tìm thấy quote trong chương gốc, thay vì treo cảnh báo.
+    with conn:
+        _prune_pending_without_evidence(conn, story_id)
     base_sql = _FACT_BASE_SELECT + " WHERE f.story_id = ? AND c.story_id = ? "
     if status in ("pending", "approved", "rejected"):
         rows = conn.execute(
