@@ -8,7 +8,9 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 def test_home_server_launcher_syntax_and_check_mode(tmp_path: Path) -> None:
     script = ROOT / "scripts" / "start_home_server.sh"
     assert script.is_file()
-    assert os.access(script, os.X_OK)
+    # The merge route used for this repo does not preserve the executable
+    # bit, so the launcher is always invoked through bash (as autostart
+    # already does) instead of relying on ./scripts/... being executable.
 
     syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
     assert syntax.returncode == 0, syntax.stderr
@@ -25,7 +27,7 @@ def test_home_server_launcher_syntax_and_check_mode(tmp_path: Path) -> None:
     env["STORY_BIBLE_ENV_FILE"] = str(fake_env)
     env["STORY_BIBLE_PORT"] = "18999"
 
-    res = subprocess.run([str(script), "--check"], env=env, capture_output=True, text=True, check=False)
+    res = subprocess.run(["bash", str(script), "--check"], env=env, capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stderr
     assert "Quick check passed" in res.stdout
     assert "are ready" in res.stdout

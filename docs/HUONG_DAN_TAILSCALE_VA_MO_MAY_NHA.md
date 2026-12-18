@@ -50,7 +50,7 @@ Hướng dẫn này dành cho tác giả dùng một mình: dữ liệu truyện
 Mỗi lần muốn mở kho truyện để dùng từ xa, chỉ cần chạy:
 
 ```bash
-./scripts/start_home_server.sh
+bash scripts/start_home_server.sh
 ```
 
 Script sẽ tự động:
@@ -65,11 +65,11 @@ Script sẽ tự động:
 
 1. Mở dự án trên Vercel → **Settings** → **Environment Variables**.
 2. Đặt biến `VITE_API_BASE_URL` = `https://tenmay.tailxxxx.ts.net` (không có dấu `/` ở cuối).
-3. Bấm **Redeploy** một lần. Từ đó về sau, mỗi lần bạn chạy `./scripts/start_home_server.sh` trên máy nhà, địa chỉ `https://smart-story-bible.vercel.app` trên điện thoại sẽ tự kết nối đúng vào máy nhà.
+3. Bấm **Redeploy** một lần. Từ đó về sau, mỗi lần bạn chạy `bash scripts/start_home_server.sh` trên máy nhà, địa chỉ `https://smart-story-bible.vercel.app` trên điện thoại sẽ tự kết nối đúng vào máy nhà.
 
 ## Xử lý lỗi thường gặp
 
-- **Báo "Cổng 8000 đang có chương trình khác sử dụng":** Tắt cửa sổ máy chủ cũ đang chạy, hoặc chạy `STORY_BIBLE_PORT=8001 ./scripts/start_home_server.sh`.
+- **Báo "Cổng 8000 đang có chương trình khác sử dụng":** Tắt cửa sổ máy chủ cũ đang chạy, hoặc chạy `STORY_BIBLE_PORT=8001 bash scripts/start_home_server.sh`.
 - **Báo "Chưa đăng nhập Tailscale hoặc dịch vụ Tailscale chưa chạy":** Chạy `sudo tailscale up` để đăng nhập lại.
 - **Báo "Không bật được Tailscale Funnel":** Mở trang quản lý Tailscale để bật tính năng Funnel và HTTPS Certificates cho tailnet của bạn.
-- **Điện thoại báo "Kho truyện trên máy nhà đang đóng":** Kiểm tra máy nhà đang bật và lệnh `./scripts/start_home_server.sh` đang chạy.
+- **Điện thoại báo "Kho truyện trên máy nhà đang đóng":** Kiểm tra máy nhà đang bật và lệnh `bash scripts/start_home_server.sh` đang chạy.
