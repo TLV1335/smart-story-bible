@@ -28,6 +28,7 @@ import {
   importChapters,
   importFactsFile,
   indexStoryVectors,
+  isUnauthorizedError,
   previewChapters,
   resolveClue,
   updateClueDueChapter,
@@ -440,10 +441,16 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
           return list[0].id
         })
       }
-    } catch {
-      setServerOffline(true)
-      setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
-      setRetryAction(() => () => void loadAllStories())
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        setServerOffline(false)
+        setAuthStatus({ auth_enabled: true, authenticated: false, username: null })
+        setErrorMessage(null)
+      } else {
+        setServerOffline(true)
+        setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
+        setRetryAction(() => () => void loadAllStories())
+      }
     } finally {
       setLoadingStories(false)
     }
@@ -461,9 +468,15 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       } else {
         setLoadingStories(false)
       }
-    } catch {
-      setServerOffline(true)
-      setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        setServerOffline(false)
+        setAuthStatus({ auth_enabled: true, authenticated: false, username: null })
+        setErrorMessage(null)
+      } else {
+        setServerOffline(true)
+        setErrorMessage('Kho truyện trên máy nhà đang đóng hoặc chưa bật đường hầm.')
+      }
       setLoadingStories(false)
     }
   }, [loadAllStories])

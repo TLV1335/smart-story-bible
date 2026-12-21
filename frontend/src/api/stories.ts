@@ -494,6 +494,20 @@ function buildApiUrl(path: string): string {
   return safeBase ? `${safeBase}${normalizedPath}` : normalizedPath
 }
 
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+export function isUnauthorizedError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const targetUrl = buildApiUrl(path)
   const response = await fetch(targetUrl, { credentials: 'include', ...init })
@@ -505,7 +519,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // Giữ thông báo mặc định bằng tiếng Việt
     }
-    throw new Error(detail)
+    throw new ApiError(detail, response.status)
   }
   return (await response.json()) as T
 }
