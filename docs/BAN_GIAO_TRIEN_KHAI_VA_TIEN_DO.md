@@ -12,7 +12,7 @@ Mốc đối chiếu ngày **24/12/2026** trên `main` tại `4492819`. Phạm v
 
 | Hạng mục | Hiện trạng đọc từ mốc đối chiếu | Trạng thái bàn giao | Người nhận / issue xử lý hoặc PR |
 | --- | --- | --- | --- |
-| A · #128 · Đường truy cập của Muse | Đã bổ sung quyền write_profiles và nhật ký cho tóm tắt/snapshot. 14 ca kiểm tra handler đạt, còn chờ bộ test đầy đủ và kiểm tra API/UI | Đang làm | Codex · issue-128-profile-gateway-permissions |
+| A · #128 · Đường truy cập của Muse | Đã kiểm quyền, nhật ký và ghi qua API; chờ CI và Muse kiểm tra | Chờ kiểm tra | Codex · issue-128-profile-gateway-permissions |
 | B · #129 · Dữ kiện đầu vào | Có kiểm tra JSONL A/B/C/D, chế độ xem trước, phân tầng, sửa lỗi tên và lọc hàng chờ | Chưa làm | — |
 | C · #130 · Hồ sơ sống | Có hồ sơ quan hệ ba tầng, snapshot, tóm tắt có phiên bản và bảng nhân vật | Chưa làm | — |
 | D · #131 · Tri thức và manh mối | Có năm mức biết, theo dõi chi tiết, gợi ý trả và kiểm tra trùng | Chưa làm | — |
@@ -26,8 +26,8 @@ Các số ở bảng là issue gốc để truy vết. Khi issue gốc đã đó
 - [x] **K1 · Chốt mốc và tài liệu nguồn.** Đã đọc quy trình dự án và SRS, đối chiếu lịch sử #128–#132 với `4492819`. Đã chạy `python3 scripts/check_harness.py` thành công.
 - [x] **K2 · Kiểm tra bản đóng gói.** Đã chạy `npm run build` thành công trên Node 22. Vite báo một gói JavaScript sau rút gọn lớn hơn 500 kB.
 - [ ] **K3 · Chạy kho rỗng cục bộ.** Đặt đường dẫn SQLite riêng trong thư mục tạm trước khi bật backend. Dùng `127.0.0.1:8000` và giao diện Vite cục bộ. Kiểm tra tên truyện mẫu trước mỗi lần ghi.
-- [ ] **K4 · Nhập dữ liệu mẫu chuẩn.** Tạo hai truyện mẫu độc lập. Truyện A có năm chương bên dưới. Truyện B có tên Mai và một câu trùng với A để thử cách ly. Kiểm tra số chương, số thứ tự đoạn và vị trí câu thật sau khi tách.
-- [ ] **K5 · Chạy bộ kiểm thử phía máy chủ.** Lưu số test đạt/trượt và phiên bản Python vào nhật ký.
+- [x] **K4 · Nhập dữ liệu mẫu chuẩn.** Tạo hai truyện mẫu độc lập. Truyện A có năm chương bên dưới. Truyện B có tên Mai và một câu trùng với A để thử cách ly. Kiểm tra số chương, số thứ tự đoạn và vị trí câu thật sau khi tách.
+- [x] **K5 · Chạy bộ kiểm thử phía máy chủ.** Lưu số test đạt/trượt và phiên bản Python vào nhật ký.
 
 Lệnh đối chiếu từ thư mục gốc của repo. Dùng phiên bản Python 3.12 và Node 22 theo CI. Nếu môi trường thiếu phụ thuộc, xem [README.md](../README.md) và [.github/workflows/ci.yml](../.github/workflows/ci.yml).
 
@@ -69,9 +69,9 @@ Giữ ID truyện, ID chương và số đoạn của **dữ liệu giả lập*
 **Đầu vào** gồm truyện đã nhập và token riêng cho truyện được cấp. **Đầu ra** gồm chương/đoạn Muse được phép đọc, phản hồi ghi dữ kiện có kiểm chứng và nhật ký thao tác. Vị trí đọc mã là `backend/app/routes.py`, `backend/app/gateway_and_goals.py`, `backend/app/living_profiles.py` và `backend/tests/test_p2_b_gateway_and_goals.py`.
 
 - [x] **A1 · Xác định các đường đang có.** Các đường dưới `/api/gateway/stories/{story_id}` có đọc chương, ghi dữ kiện/manh mối, ghi tóm tắt và snapshot. Các handler của dữ kiện và manh mối dùng quyền thao tác riêng.
-- [ ] **A2 · Xác nhận phạm vi token và nhật ký.** Dùng TestClient với hai truyện mẫu. Kiểm bảng quyền cho danh sách chương, chi tiết chương, dữ kiện, manh mối, tóm tắt và snapshot. Đối chiếu token đúng truyện, sai truyện, hết quyền sau thu hồi và quyền đọc/ghi riêng. Kết quả mong đợi là chỉ thao tác được cấp thành công, cả thành công lẫn từ chối có nhật ký phù hợp.
+- [x] **A2 · Xác nhận phạm vi token và nhật ký.** Dùng TestClient với hai truyện mẫu. Kiểm bảng quyền cho danh sách chương, chi tiết chương, dữ kiện, manh mối, tóm tắt và snapshot. Đối chiếu token đúng truyện, sai truyện, hết quyền sau thu hồi và quyền đọc/ghi riêng. Kết quả mong đợi là chỉ thao tác được cấp thành công, cả thành công lẫn từ chối có nhật ký phù hợp.
 - [x] **A3 · Xử lý khoảng trống quyền ghi hồ sơ nếu A2 xác nhận.** Đối chiếu hai handler `gateway_post_versioned_summary_route` và `gateway_put_character_snapshot_route` với quy tắc của `verify_agent_access` và quyền `write_profiles` đang dùng trong mã/tests. Giữ quy tắc hiện có của verify_agent_access cho token cũ có allowed_ops rỗng. Token có danh sách thao tác cụ thể phải có write_profiles. Bổ sung kiểm thử quyền và nhật ký riêng cho hai thao tác.
-- [ ] **A4 · Kiểm chứng ghi và chạy lại.** Gửi một dữ kiện có câu gốc đúng và một dữ kiện có câu sai. Kiểm số dòng chấp nhận/từ chối và trạng thái DB. Gửi lại cùng dữ kiện, kiểm không tăng bản ghi trùng. Với hồ sơ có chốt tác giả, xác nhận ghi tự động giữ được chốt.
+- [x] **A4 · Kiểm chứng ghi và chạy lại.** Gửi một dữ kiện có câu gốc đúng và một dữ kiện có câu sai. Kiểm số dòng chấp nhận/từ chối và trạng thái DB. Gửi lại cùng dữ kiện, kiểm không tăng bản ghi trùng. Với hồ sơ có chốt tác giả, xác nhận ghi tự động giữ được chốt.
 - [ ] **A5 · Nghiệm thu toàn hạng mục A.** A2–A4 có kết quả, CI xanh và PR đã được Muse kiểm tra, gộp.
 
 Phạm vi của A là cổng truy cập hiện có. Việc kết nối dịch vụ ngoài hoặc thay đổi mô hình cấp quyền vượt ngoài issue cần Waku duyệt.
@@ -169,6 +169,10 @@ Cập nhật một dòng cho mỗi nhóm ô vừa làm. Điền **mã ô**, **ng
 | 24/12/2026 | Codex | K5, B2 | Đạt một phần | Hai bài kiểm định dạng đầu tiên xanh. CLI nhận một mục mẫu hợp lệ và từ chối bản quote sai. Lần chạy pytest cục bộ hết thời gian tại `test_adapter_dry_run_and_import_layers` khi TestClient đang khởi tạo dữ liệu mẫu | Chạy lại K5 trong môi trường CI hoặc môi trường cục bộ sạch. Hoàn tất các trường hợp còn lại của B2 qua API/UI |
 
 | 24/12/2026 | Codex | A3, một phần A2/A4 | 14 ca kiểm tra handler đạt | test_gateway_profile_permissions.py kiểm quyền hẹp, token cũ, token bị thu hồi, khác truyện, chỉ đọc, nhật ký, bằng chứng sai và giữ chốt tác giả. Harness xanh. Nhánh issue-128-profile-gateway-permissions trong bản làm việc riêng | Chạy bộ test đầy đủ và API/UI, rồi nộp PR cho Muse. GitHub chưa kết nối được; .git của workspace gốc chỉ đọc |
+| 24/12/2026 | Codex | K5, một phần A2/A4 | 135 đạt, 1 bỏ qua; chưa nghiệm thu A2/A4 | Python 3.12.3; bản sao mốc `4492819` trong `/tmp/ssb-issue128-verify` áp dụng phần backend của patch `docs/issue-128-profile-gateway-permissions.patch`; `(cd backend && ../.venv/bin/python -m pytest -q)` chạy ngoài sandbox, 135 passed, 1 skipped; 14 ca quyền hồ sơ đạt riêng; `python3 scripts/check_harness.py` đạt | Hoàn tất bảng quyền và kiểm thử API/UI A2–A4. GitHub qua ứng dụng đọc được issue #128 đang mở; CLI bị chặn mạng. Bản sao `/tmp` là tạm, patch vẫn là nguồn bàn giao; chưa có PR mới |
+| 24/12/2026 | Codex | K4, A4; một phần K3/A2 | Đạt K4 và A4; K3/A2 chưa đủ | Kho giả lập `/tmp/ssb-issue128-sample/bible.sqlite3`: A `truyen-mau-a-kiem-thu` 5 chương, B `truyen-mau-b-kiem-thu` 1 chương; số đoạn A theo chương 2/2/3/1/1, nội dung và vị trí khớp; đoạn đầu có 2 câu. API ghi nhận 1 đúng/1 sai, nhập lại bỏ qua 1 và DB giữ 1 dữ kiện; 14 ca quyền/chốt hồ sơ và 3 ca gateway qua HTTP đạt (`17 passed`). K3: backend và Vite trả 200 trên cổng riêng, kho rỗng trả danh sách rỗng, CORS đúng; cổng 8000 đã được sử dụng | Kiểm K3 trên trình duyệt (môi trường hiện không có browser host); hoàn tất ma trận A2, UI, CI và PR. Log dữ liệu mẫu/ID tại `/tmp/ssb-issue128-sample-result.json`, script tại `/tmp/ssb-issue128-verify/sample_check.py`; `/tmp` có thể bị xóa |
+| 24/12/2026 | Codex | A2 | Ma trận API và nhật ký đạt | `test_gateway_access_matrix.py`: 36 ca trên 6 đường và 6 trường hợp quyền, có token cũ, sai truyện, bị thu hồi, thiếu quyền đọc/ghi hoặc thao tác; đối chiếu mã HTTP và nhật ký, 36 passed | Kiểm CI và chuyển Muse duyệt PR; K3 còn kiểm trực quan trên trình duyệt |
+| 24/12/2026 | Codex | K5, A2–A4 | Bộ test trên nhánh PR đạt | Python 3.12.3, `cd backend && ../.venv/bin/python -m pytest -q`: 171 passed, 1 skipped (mô hình nhúng cục bộ chưa tải) | Chờ CI và Muse kiểm tra; không đánh dấu A5 trước khi gộp |
 
 Khi đổi phiên hoặc bàn giao người khác, điền dòng mới nhất theo mẫu dưới. Dùng đúng mã ô để người sau có thể đi thẳng đến bước cần làm.
 
