@@ -123,6 +123,7 @@ from app.gateway_and_goals import (
     list_agent_tokens,
     log_writing_session,
     revoke_agent_token,
+    record_agent_audit,
     update_writing_goals,
     verify_agent_access,
 )
@@ -2766,8 +2767,8 @@ def gateway_post_versioned_summary_route(
 ):
     conn = get_connection(request.app.state.db_path)
     try:
-        verify_agent_access(conn, story_id, x_agent_token, "write")
-        return save_versioned_summary(
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
+        result = save_versioned_summary(
             conn,
             story_id,
             payload.scope_kind,
@@ -2779,6 +2780,13 @@ def gateway_post_versioned_summary_route(
             generated_by="muse",
             lock_author=False,
         )
+        record_agent_audit(
+            conn, story_id, token_record["agent_name"], token_record["id"],
+            "write", "summary", payload.scope_id,
+            "allowed" if result["saved"] else "denied",
+            "Đã lưu tóm tắt." if result["saved"] else "Giữ bản tác giả đã chốt.",
+        )
+        return result
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except LookupError as exc:
@@ -2800,8 +2808,8 @@ def gateway_put_character_snapshot_route(
 ):
     conn = get_connection(request.app.state.db_path)
     try:
-        token_record = verify_agent_access(conn, story_id, x_agent_token, "write")
-        return upsert_character_snapshot(
+        token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
+        result = upsert_character_snapshot(
             conn,
             story_id,
             character_id,
@@ -2813,6 +2821,13 @@ def gateway_put_character_snapshot_route(
             quote_text=payload.quote_text,
             actor=f"agent:{token_record['agent_name']}",
         )
+        record_agent_audit(
+            conn, story_id, token_record["agent_name"], token_record["id"],
+            "write", "snapshot", f"{character_id}:{chapter_number}",
+            "allowed" if result["saved"] else "denied",
+            "Đã lưu trạng thái nhân vật." if result["saved"] else "Giữ trạng thái tác giả đã chốt.",
+        )
+        return result
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except LookupError as exc:
