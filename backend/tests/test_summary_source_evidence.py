@@ -50,6 +50,10 @@ def test_gateway_summary_rejects_stale_fact_and_accepts_restored_evidence(tmp_pa
         conn = get_connection(db)
         try:
             assert conn.execute('SELECT COUNT(*) FROM story_summaries WHERE story_id=?', (story,)).fetchone()[0] == 1
+            assert conn.execute(
+                "SELECT COUNT(*) FROM agent_audit_logs WHERE story_id=? AND resource_type='summary' AND status='denied'",
+                (story,),
+            ).fetchone()[0] >= 4
         finally:
             conn.close()
         assert upload(story, quote).status_code == 200
