@@ -1885,8 +1885,8 @@ def _prune_pending_without_evidence(
       bằng chứng ``needs_review`` đã bị mất sau khi nhập lại chương.
     - Manh mối ``status='pending'`` có neo chương/đoạn (explicit, legacy
       hay manual đã neo) mà quote rỗng/không thấy trong chương tương ứng:
-      xóa thẻ. Manh mối manual không neo chương/đoạn là ghi chú riêng của
-      tác giả/agent, không tự nhận bằng chứng nên được giữ.
+      xóa thẻ, trừ manh mối manual có bằng chứng ``needs_review`` sau nhập lại.
+      Manh mối manual không neo là ghi chú riêng nên được giữ.
     - Lịch sử đã chốt (manh mối resolved, dữ kiện approved/rejected)
       không bao giờ bị xóa ở đây, kể cả khi chương sau này bị sửa mất
       quote.
@@ -2030,8 +2030,8 @@ def _sync_explicit_clues_from_facts(conn: sqlite3.Connection, story_id: str) -> 
     đã ghi nhận (review_status='approved') và quote tìm thấy nguyên văn
     trong chương gốc, cộng manh mối manual (manual đã neo chương/đoạn cũng
     phải có quote tìm thấy; manual không neo là ghi chú riêng). Thẻ pending
-    và dữ kiện pending thiếu bằng chứng bị loại luôn thay vì treo cảnh báo;
-    lịch sử resolved/approved được giữ. A/B, D độ tin thấp và dữ kiện thiếu
+    và dữ kiện pending thiếu bằng chứng bị loại, trừ bản ghi cần kiểm tra
+    sau nhập lại; lịch sử resolved/approved được giữ. A/B, D độ tin thấp và dữ kiện thiếu
     câu hỏi riêng không sinh manh mối; không fallback sang
     world_truth/su_kien. xac_thuc không chặn sinh manh mối: câu hỏi C
     unknown vẫn vào hàng chờ.
@@ -3126,6 +3126,7 @@ def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenClu
                     paragraph_id=data["paragraph_id"],
                     paragraph_position=data["paragraph_position"],
                     quote_text=data["quote_text"],
+                    evidence_status=str(data.get("evidence_status") or "valid"),
                     due_chapter=data.get("due_chapter"),
                     postpone_reason=str(data.get("postpone_reason") or ""),
                     thread_id=str(data.get("thread_id") or ""),

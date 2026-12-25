@@ -47,6 +47,13 @@ def test_manual_clue_reanchors_and_survives_missing_quote(tmp_path: Path) -> Non
         assert missing[0]['evidence_status'] == 'needs_review'
         assert missing[0]['content'] == 'Chìa khóa mở gì?'
         assert [item['id'] for item in clues(other)] == [other_clue]
+        later = client.post(f'/api/stories/{story}/chapters/import', files=[
+            ('files', ('later.md', '# Chương 12: Sau\n\nMột ngày mới.'.encode(), 'text/markdown'))
+        ])
+        assert later.status_code == 200
+        forgotten = client.get(f'/api/stories/{story}/clues/forgotten').json()['forgotten_clues']
+        assert len(forgotten) == 1 and forgotten[0]['id'] == clue
+        assert forgotten[0]['evidence_status'] == 'needs_review'
 
         assert import_chapter(story, 'Đoạn mới.\n\n' + quote).status_code == 200
         restored = clues(story)
