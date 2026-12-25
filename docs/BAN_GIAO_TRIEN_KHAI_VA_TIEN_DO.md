@@ -12,11 +12,11 @@ Mốc đối chiếu ngày **24/12/2026** trên `main` tại `4492819`. Phạm v
 
 | Hạng mục | Hiện trạng đọc từ mốc đối chiếu | Trạng thái bàn giao | Người nhận / issue xử lý hoặc PR |
 | --- | --- | --- | --- |
-| A · #128 · Đường truy cập của Muse | Đã kiểm quyền, nhật ký và ghi qua API; chờ CI và Muse kiểm tra | Chờ kiểm tra | Codex · issue-128-profile-gateway-permissions |
-| B · #129 · Dữ kiện đầu vào | Có kiểm tra JSONL A/B/C/D, chế độ xem trước, phân tầng, sửa lỗi tên và lọc hàng chờ | Chưa làm | — |
-| C · #130 · Hồ sơ sống | Có hồ sơ quan hệ ba tầng, snapshot, tóm tắt có phiên bản và bảng nhân vật | Chưa làm | — |
-| D · #131 · Tri thức và manh mối | Có năm mức biết, theo dõi chi tiết, gợi ý trả và kiểm tra trùng | Chưa làm | — |
-| E · #132 · Hỏi đáp và báo cáo | Có truy vấn dữ kiện/hồ sơ, báo cáo và danh sách nguồn. Có cấu hình OmniRoute, việc tích hợp dịch vụ nằm ngoài đợt này | Chưa làm | — |
+| A · #128 · Đường truy cập của Muse | Quyền, nhật ký và ghi qua API đã kiểm; bản sửa đã gộp. Issue gốc #128 vẫn mở | Đang làm | PR #164 |
+| B · #129 · Dữ kiện đầu vào | B2 và B5 đã kiểm; còn luồng nhập lại, thực thể và trình bày trên UI | Đang làm | PR #166, #169 |
+| C · #130 · Hồ sơ sống | Có hồ sơ quan hệ ba tầng, snapshot, tóm tắt có phiên bản và bảng nhân vật; còn kiểm liên luồng | Đang làm | — |
+| D · #131 · Tri thức và manh mối | Có năm mức biết, theo dõi chi tiết, gợi ý trả; đã sửa bảo toàn manh mối thủ công | Đang làm | PR #171 |
+| E · #132 · Hỏi đáp và báo cáo | Đã sửa không dùng bằng chứng mất và tách ghi chú khỏi câu gốc; còn kiểm UI và báo cáo | Đang làm | PR #173, #175 |
 | N · Nghiệm thu liên luồng | Cần chạy trên kho mẫu và lưu bằng chứng từng bài | Chưa làm | — |
 
 Các số ở bảng là issue gốc để truy vết. Khi issue gốc đã đóng, Muse dùng issue mới cho lỗi hoặc phần việc còn thiếu và ghi số vào bảng. Trạng thái dùng chung là **Chưa làm → Đang làm → Chờ kiểm tra → Xong**. Các ô tra cứu mã ghi nhận hiện trạng. Chúng có thể được đánh dấu trước khi các ô chạy thử và nghiệm thu đạt.
@@ -72,7 +72,7 @@ Giữ ID truyện, ID chương và số đoạn của **dữ liệu giả lập*
 - [x] **A2 · Xác nhận phạm vi token và nhật ký.** Dùng TestClient với hai truyện mẫu. Kiểm bảng quyền cho danh sách chương, chi tiết chương, dữ kiện, manh mối, tóm tắt và snapshot. Đối chiếu token đúng truyện, sai truyện, hết quyền sau thu hồi và quyền đọc/ghi riêng. Kết quả mong đợi là chỉ thao tác được cấp thành công, cả thành công lẫn từ chối có nhật ký phù hợp.
 - [x] **A3 · Xử lý khoảng trống quyền ghi hồ sơ nếu A2 xác nhận.** Đối chiếu hai handler `gateway_post_versioned_summary_route` và `gateway_put_character_snapshot_route` với quy tắc của `verify_agent_access` và quyền `write_profiles` đang dùng trong mã/tests. Giữ quy tắc hiện có của verify_agent_access cho token cũ có allowed_ops rỗng. Token có danh sách thao tác cụ thể phải có write_profiles. Bổ sung kiểm thử quyền và nhật ký riêng cho hai thao tác.
 - [x] **A4 · Kiểm chứng ghi và chạy lại.** Gửi một dữ kiện có câu gốc đúng và một dữ kiện có câu sai. Kiểm số dòng chấp nhận/từ chối và trạng thái DB. Gửi lại cùng dữ kiện, kiểm không tăng bản ghi trùng. Với hồ sơ có chốt tác giả, xác nhận ghi tự động giữ được chốt.
-- [ ] **A5 · Nghiệm thu toàn hạng mục A.** A2–A4 có kết quả, CI xanh và PR đã được Muse kiểm tra, gộp.
+- [x] **A5 · Kiểm tra hạng mục A.** A2–A4 có kết quả, CI xanh và PR #164 đã được gộp. Chủ dự án cho phép Codex tự kiểm và gộp; issue gốc #128 vẫn mở để đối chiếu toàn bộ phạm vi.
 
 Phạm vi của A là cổng truy cập hiện có. Việc kết nối dịch vụ ngoài hoặc thay đổi mô hình cấp quyền vượt ngoài issue cần Waku duyệt.
 
@@ -88,10 +88,10 @@ Phạm vi của A là cổng truy cập hiện có. Việc kết nối dịch v�
 | D · Dấu hiệu gieo | Chi tiết cụ thể, bất thường và có tín hiệu đáng theo dõi | Dùng trạng thái theo dõi khi căn cứ còn yếu. Khi có dấu hiệu mới, liên kết bằng ID thực |
 
 - [x] **B1 · Xác định đường nhập chuẩn.** `POST /api/stories/{story_id}/facts/import-jsonl` nhận `content` và mặc định `dry_run=true`. Công cụ `scripts/validate_fact_jsonl.py` dùng chung trình kiểm tra với backend.
-- [ ] **B2 · Kiểm định dạng và bằng chứng.** Chạy một file hợp lệ, một file có JSON lỗi, một mục có quote chỉ nằm ở chương khác và một quote lặp ở hai đoạn cùng chương. Dùng `paragraph_position` khi cần phân biệt. Kiểm lỗi vị trí, cảnh báo và `lost_fields`; kiểm số bản ghi trước/sau xem trước để xác nhận chưa ghi.
+- [x] **B2 · Kiểm định dạng và bằng chứng.** Chạy một file hợp lệ, một file có JSON lỗi, một mục có quote chỉ nằm ở chương khác và một quote lặp ở hai đoạn cùng chương. Dùng `paragraph_position` khi cần phân biệt. Kiểm lỗi vị trí, cảnh báo và `lost_fields`; kiểm số bản ghi trước/sau xem trước để xác nhận chưa ghi.
 - [ ] **B3 · Kiểm luồng nhập và nhập lại.** Nhập file hợp lệ, mở hàng chờ và bấm câu gốc để kiểm chương/đoạn. Nhập lại cùng file và kiểm trùng. Thử sửa chương mẫu rồi nhập lại chương đó để kiểm đoạn giữ nguyên, tái neo và cờ cần kiểm tra nếu câu biến mất. Soát riêng `replace_existing` trên dữ liệu mẫu trước khi dùng với dữ liệu của tác giả.
 - [ ] **B4 · Kiểm thực thể, địa điểm và cách trình bày.** Soi tên “Mai”, “Thanh” ở chương 1, tên ghép “Mai và Thanh”, một nhân vật được nhắc nhưng vắng mặt và một cảnh thiếu địa điểm. Kiểm khác biệt giữa sự kiện nhất thời và quan hệ bền vững. Dùng bốn cách hiển thị nguồn được thiết kế cho người kể, lời nhân vật, hành động và suy luận.
-- [ ] **B5 · Kiểm hàng chờ sau thay đổi dữ liệu.** Chuẩn bị dữ kiện chưa duyệt có quote đúng và quote thiếu trong chương, kèm một mục tác giả đã chốt. Kiểm hồi quy theo `test_pending_evidence_pruning.py` và `test_fact_pipeline_p0.py`. Ghi rõ kết quả của từng nhóm.
+- [x] **B5 · Kiểm hàng chờ sau thay đổi dữ liệu.** Chuẩn bị dữ kiện chưa duyệt có quote đúng và quote thiếu trong chương, kèm một mục tác giả đã chốt. Kiểm hồi quy theo `test_pending_evidence_pruning.py` và `test_fact_pipeline_p0.py`. Ghi rõ kết quả của từng nhóm.
 - [ ] **B6 · Nghiệm thu toàn hạng mục B.** B2–B5 có kết quả, CI xanh và PR đã được Muse kiểm tra, gộp.
 
 Để kiểm file trước khi nạp, dùng `--known-id` cho ID cũ tham chiếu trong `lien_quan` và `--paragraphs-json` cho bản xuất đoạn của kho kiểm thử. Chạy từ gốc repo bằng `.venv/bin/python scripts/validate_fact_jsonl.py /đường/dẫn/mau.jsonl --paragraphs-json /đường/dẫn/doan-mau.json`. Bản xuất đoạn là danh sách các mục có `chapter_number`, `paragraph_position` và `content`. Giữ file log có trích đoạn ở máy cục bộ khi làm với kho thật.
@@ -167,12 +167,17 @@ Cập nhật một dòng cho mỗi nhóm ô vừa làm. Điền **mã ô**, **ng
 | --- | --- | --- | --- | --- | --- |
 | 24/12/2026 | Codex | K1, K2, A1, B1, C1, D1, E1 | Đã đối chiếu mốc, mã nguồn, harness và build | `4492819`, `check_harness.py` exit 0, `npm run build` exit 0, các file nêu trong từng hạng mục | Chạy K3–K5 và nhận mục theo issue được giao |
 | 24/12/2026 | Codex | K5, B2 | Đạt một phần | Hai bài kiểm định dạng đầu tiên xanh. CLI nhận một mục mẫu hợp lệ và từ chối bản quote sai. Lần chạy pytest cục bộ hết thời gian tại `test_adapter_dry_run_and_import_layers` khi TestClient đang khởi tạo dữ liệu mẫu | Chạy lại K5 trong môi trường CI hoặc môi trường cục bộ sạch. Hoàn tất các trường hợp còn lại của B2 qua API/UI |
-
 | 24/12/2026 | Codex | A3, một phần A2/A4 | 14 ca kiểm tra handler đạt | test_gateway_profile_permissions.py kiểm quyền hẹp, token cũ, token bị thu hồi, khác truyện, chỉ đọc, nhật ký, bằng chứng sai và giữ chốt tác giả. Harness xanh. Nhánh issue-128-profile-gateway-permissions trong bản làm việc riêng | Chạy bộ test đầy đủ và API/UI, rồi nộp PR cho Muse. GitHub chưa kết nối được; .git của workspace gốc chỉ đọc |
 | 24/12/2026 | Codex | K5, một phần A2/A4 | 135 đạt, 1 bỏ qua; chưa nghiệm thu A2/A4 | Python 3.12.3; bản sao mốc `4492819` trong `/tmp/ssb-issue128-verify` áp dụng phần backend của patch `docs/issue-128-profile-gateway-permissions.patch`; `(cd backend && ../.venv/bin/python -m pytest -q)` chạy ngoài sandbox, 135 passed, 1 skipped; 14 ca quyền hồ sơ đạt riêng; `python3 scripts/check_harness.py` đạt | Hoàn tất bảng quyền và kiểm thử API/UI A2–A4. GitHub qua ứng dụng đọc được issue #128 đang mở; CLI bị chặn mạng. Bản sao `/tmp` là tạm, patch vẫn là nguồn bàn giao; chưa có PR mới |
 | 24/12/2026 | Codex | K4, A4; một phần K3/A2 | Đạt K4 và A4; K3/A2 chưa đủ | Kho giả lập `/tmp/ssb-issue128-sample/bible.sqlite3`: A `truyen-mau-a-kiem-thu` 5 chương, B `truyen-mau-b-kiem-thu` 1 chương; số đoạn A theo chương 2/2/3/1/1, nội dung và vị trí khớp; đoạn đầu có 2 câu. API ghi nhận 1 đúng/1 sai, nhập lại bỏ qua 1 và DB giữ 1 dữ kiện; 14 ca quyền/chốt hồ sơ và 3 ca gateway qua HTTP đạt (`17 passed`). K3: backend và Vite trả 200 trên cổng riêng, kho rỗng trả danh sách rỗng, CORS đúng; cổng 8000 đã được sử dụng | Kiểm K3 trên trình duyệt (môi trường hiện không có browser host); hoàn tất ma trận A2, UI, CI và PR. Log dữ liệu mẫu/ID tại `/tmp/ssb-issue128-sample-result.json`, script tại `/tmp/ssb-issue128-verify/sample_check.py`; `/tmp` có thể bị xóa |
 | 24/12/2026 | Codex | A2 | Ma trận API và nhật ký đạt | `test_gateway_access_matrix.py`: 36 ca trên 6 đường và 6 trường hợp quyền, có token cũ, sai truyện, bị thu hồi, thiếu quyền đọc/ghi hoặc thao tác; đối chiếu mã HTTP và nhật ký, 36 passed | Kiểm CI và chuyển Muse duyệt PR; K3 còn kiểm trực quan trên trình duyệt |
 | 24/12/2026 | Codex | K5, A2–A4 | Bộ test trên nhánh PR đạt | Python 3.12.3, `cd backend && ../.venv/bin/python -m pytest -q`: 171 passed, 1 skipped (mô hình nhúng cục bộ chưa tải) | Chờ CI và Muse kiểm tra; không đánh dấu A5 trước khi gộp |
+
+| 25/12/2026 | Codex | A2–A4, A5 | PR #164 đã gộp; Codex tự kiểm theo ủy quyền của chủ dự án, #128 còn mở | CI và kiểm thử ma trận 36 ca quyền; 171 passed, 1 skipped trên nhánh PR. Chủ dự án sau đó cho phép Codex tự kiểm và gộp | Đối chiếu toàn bộ issue #128; kiểm UI khi có trình duyệt |
+| 25/12/2026 | Codex | B2, B5 | Đã kiểm các ca JSONL và hồi quy hàng chờ | PR #166 xử lý câu trích trùng đoạn; PR #169 giữ dữ kiện pending khi câu gốc mất sau nhập lại và ngăn duyệt bằng chứng chưa hợp lệ | B3–B4 vẫn còn kiểm UI và các tình huống cụ thể |
+| 25/12/2026 | Codex | D3–D4, N6 một phần | Đã sửa bảo toàn manh mối thủ công | PR #171; tái neo, câu mất/khôi phục, trùng câu, cách ly truyện, đã trả và nâng cấp kho cũ; 179 passed, 1 skipped | Kiểm đủ vòng đời, bộ đếm và UI; chưa đánh dấu D3/D4 |
+| 25/12/2026 | Codex | E2–E4 một phần | Đã sửa nguồn hỏi đáp và phân biệt ghi chú với câu gốc | PR #173 lọc bằng chứng mất; PR #175 không kết luận chắc chắn từ ghi chú không có câu gốc; 184 passed, 1 skipped; CI/Sonar xanh | Kiểm mở nguồn, báo cáo, UI và luồng cục bộ không khóa; chưa đánh dấu E2–E4 |
+| 25/12/2026 | Codex | K3, N1–N8 | Chưa nghiệm thu liên luồng | Browser host không khả dụng trong phiên; backend và frontend build/API có kiểm, không thay thế được chạy giao diện. Một bài kiểm thử mô hình nhúng bỏ qua vì môi trường chưa tải mô hình | Chạy bằng trình duyệt và dữ liệu giả lập; nếu nghiệm thu kho thật được yêu cầu, thực hiện tại máy nhà theo quyền đã cấp |
 
 Khi đổi phiên hoặc bàn giao người khác, điền dòng mới nhất theo mẫu dưới. Dùng đúng mã ô để người sau có thể đi thẳng đến bước cần làm.
 
