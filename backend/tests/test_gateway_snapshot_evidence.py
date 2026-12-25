@@ -35,6 +35,8 @@ def test_gateway_snapshot_rejects_missing_content_or_evidence(tmp_path: Path, ca
         path = f'/api/gateway/stories/{story}/characters/{character}/snapshots/1'
         result = client.put(path, headers={'X-Agent-Token': token}, json=payloads[case])
         assert result.status_code == 400
+        logs = client.get(f'/api/stories/{story}/agent-logs').json()['items']
+        assert len([log for log in logs if log['resource_type'] == 'snapshot' and log['status'] == 'denied']) == 1
         conn = get_connection(db)
         try:
             assert conn.execute('SELECT count(*) FROM character_chapter_snapshots WHERE story_id=?', (story,)).fetchone()[0] == 0
