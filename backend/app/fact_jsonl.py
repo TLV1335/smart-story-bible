@@ -634,6 +634,27 @@ def adapt_jsonl_to_fact_import(
                     )
                 )
                 continue
+            if paragraph_position is not None:
+                selected = [
+                    para for para in matches
+                    if int(para.get("paragraph_position") or 0) == paragraph_position
+                ]
+                if not selected:
+                    positions = sorted(int(para.get("paragraph_position") or 0) for para in matches)
+                    result.extra_issues.append(
+                        JsonlIssue(
+                            line=index,
+                            client_key=key,
+                            field="paragraph_position",
+                            severity="error",
+                            message=(
+                                f"Đoạn khai ({paragraph_position}) không khớp đoạn chứa quote "
+                                f"({', '.join(str(p) for p in positions)}) ở chương {chuong}."
+                            ),
+                        )
+                    )
+                    continue
+                matches = selected
             if len(matches) > 1:
                 positions = sorted(
                     int(para.get("paragraph_position") or 0) for para in matches
