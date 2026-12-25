@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { AppConfirmDialog } from './AppConfirmDialog'
 import {
   mergeCharacterAlias,
   updateFactInline,
@@ -13,7 +14,7 @@ interface FastReviewQueuePanelProps {
   busyAction: string | null
   reviewNotes: Record<string, string>
   onChangeNote: (factId: string, note: string) => void
-  onReviewFact: (factId: string, decision: 'approved' | 'rejected') => void
+  onReviewFact: (factId: string, decision: 'approved' | 'rejected' | 'pending') => void
   onOpenChapter: (chapterId: string, paragraphId: string | null) => void
   onReloadStory: () => Promise<void>
 }
@@ -38,6 +39,11 @@ export function FastReviewQueuePanel({
   const [editObject, setEditObject] = useState('')
   const [editCertainty, setEditCertainty] = useState('confirmed')
   const [mergeTargetByFact, setMergeTargetByFact] = useState<Record<string, string>>({})
+  const [pendingMerge, setPendingMerge] = useState<{
+    fact: FactItem
+    targetId: string
+    targetName: string
+  } | null>(null)
   const [localBusy, setLocalBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,17 +96,30 @@ export function FastReviewQueuePanel({
     }
   }
 
-  async function handleOneClickMerge(fact: FactItem) {
+  function requestMergeConfirm(fact: FactItem) {
     const targetId = mergeTargetByFact[fact.id] ?? ''
     if (!targetId) {
       setError('Vui lòng chọn nhân vật đích trước khi gộp.')
       return
     }
+    const target = characters.find((c) => c.id === targetId)
+    setError(null)
+    setPendingMerge({
+      fact,
+      targetId,
+      targetName: target?.primary_name ?? targetId,
+    })
+  }
+
+  async function confirmMergeAlias() {
+    if (!pendingMerge) return
+    const { fact, targetId } = pendingMerge
     setLocalBusy(true)
     setError(null)
     try {
       const res = await mergeCharacterAlias(storyId, fact.subject, targetId)
       setNotice(`Đã gộp "${res.merged_alias}" làm biệt danh của ${res.target_name}.`)
+      setPendingMerge(null)
       await onReloadStory()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không gộp được nhân vật/biệt danh.')
@@ -142,6 +161,9 @@ export function FastReviewQueuePanel({
       } else if ((e.key === 'r' || e.key === 'R') && current.review_status === 'pending') {
         e.preventDefault()
         onReviewFact(current.id, 'rejected')
+      } else if ((e.key === 'u' || e.key === 'U') && current.review_status !== 'pending') {
+        e.preventDefault()
+        onReviewFact(current.id, 'pending')
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault()
         startInlineEdit(current)
@@ -157,7 +179,7 @@ export function FastReviewQueuePanel({
         <div>
           <h2>Hàng chờ duyệt dữ kiện ({filteredItems.length})</h2>
           <p className="panel-desc" style={{ margin: '0.2rem 0 0' }}>
-            Phím tắt khi chọn dòng: <strong>A</strong> = Duyệt · <strong>R</strong> = Bỏ · <strong>E</strong> = Sửa tại chỗ · <strong>J/K</strong> = Di chuyển.
+            Phím tắt khi chọn dòng: <strong>A</strong> = Duyệt · <strong>R</strong> = Bỏ · <strong>U</strong> = Hoàn tác về chờ duyệt · <strong>E</strong> = Sửa tại chỗ · <strong>J/K</strong> = Di chuyển.
           </p>
         </div>
         <div className="button-group" style={{ flexWrap: 'wrap' }}>
@@ -312,7 +334,7 @@ export function FastReviewQueuePanel({
                         type="button"
                         className="secondary-button"
                         disabled={busyAction !== null || localBusy || !mergeTargetByFact[fact.id]}
-                        onClick={() => void handleOneClickMerge(fact)}
+                        onClick={() => requestMergeConfirm(fact)}
                       >
                         Gộp làm biệt danh
                       </button>
@@ -346,12 +368,39 @@ export function FastReviewQueuePanel({
                       </button>
                     </>
                   )}
+                  {fact.review_status !== 'pending' && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={busyAction !== null || localBusy}
+                      onClick={() => onReviewFact(fact.id, 'pending')}
+                    >
+                      Hoàn tác về chờ duyệt
+                    </button>
+                  )}
                 </div>
               </li>
             )
           })}
         </ul>
       )}
+      <AppConfirmDialog
+        open={pendingMerge !== null}
+        title="Xác nhận gộp biệt danh nhân vật"
+        message={
+          pendingMerge
+            ? `Bạn sắp gộp "${pendingMerge.fact.subject}" làm biệt danh của "${pendingMerge.targetName}". Hãy kiểm tra kỹ để tránh gộp nhầm hồ sơ.`
+            : ''
+        }
+        confirmLabel="Xác nhận gộp"
+        cancelLabel="Hủy"
+        busy={localBusy}
+        busyLabel="Đang gộp..."
+        onCancel={() => {
+          if (!localBusy) setPendingMerge(null)
+        }}
+        onConfirm={() => void confirmMergeAlias()}
+      />
     </section>
   )
 }

@@ -732,8 +732,15 @@ def set_character_placement(
             """,
             (f"tlock-{uuid.uuid4().hex[:10]}", story_id, req.character_id, req.chapter_number),
         )
+        # Chỉ xóa bản ghi thủ công hoặc chưa có bằng chứng; giữ nguyên mốc tự động có evidence_id.
         conn.execute(
-            "DELETE FROM character_locations WHERE story_id = ? AND character_id = ? AND from_chapter = ?",
+            """
+            DELETE FROM character_locations
+            WHERE story_id = ?
+              AND character_id = ?
+              AND from_chapter = ?
+              AND (COALESCE(is_manual, 0) = 1 OR evidence_id IS NULL OR TRIM(evidence_id) = '')
+            """,
             (story_id, req.character_id, req.chapter_number),
         )
         if req.location_id is None:
@@ -1068,6 +1075,15 @@ def get_timeline(
         ).fetchall()
 
         current_loc: dict[str, Any] | None = dict(loc_rows[0]) if loc_rows else None
+        if current_loc is not None and not bool(current_loc.get("is_manual", 0)):
+            has_override_lock = conn.execute(
+                "SELECT 1 FROM timeline_manual_locks "
+                "WHERE story_id = ? AND lock_kind = 'char_chapter_override' "
+                "AND target_key = ? AND chapter_number = ?",
+                (story_id, char_id, selected_chapter),
+            ).fetchone()
+            if has_override_lock is not None:
+                current_loc = None
         prev_loc: dict[str, Any] | None = None
         if current_loc is not None:
             prev_rows = conn.execute(

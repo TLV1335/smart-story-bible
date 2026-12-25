@@ -1004,7 +1004,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
-  async function handleReviewFact(factId: string, decision: 'approved' | 'rejected') {
+  async function handleReviewFact(factId: string, decision: 'approved' | 'rejected' | 'pending') {
     if (!selectedStoryId) return
     setBusyAction(`review-${factId}`)
     setErrorMessage(null)
