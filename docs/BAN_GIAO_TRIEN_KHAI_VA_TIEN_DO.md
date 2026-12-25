@@ -72,7 +72,7 @@ Giữ ID truyện, ID chương và số đoạn của **dữ liệu giả lập*
 - [x] **A2 · Xác nhận phạm vi token và nhật ký.** Dùng TestClient với hai truyện mẫu. Kiểm bảng quyền cho danh sách chương, chi tiết chương, dữ kiện, manh mối, tóm tắt và snapshot. Đối chiếu token đúng truyện, sai truyện, hết quyền sau thu hồi và quyền đọc/ghi riêng. Kết quả mong đợi là chỉ thao tác được cấp thành công, cả thành công lẫn từ chối có nhật ký phù hợp.
 - [x] **A3 · Xử lý khoảng trống quyền ghi hồ sơ nếu A2 xác nhận.** Đối chiếu hai handler `gateway_post_versioned_summary_route` và `gateway_put_character_snapshot_route` với quy tắc của `verify_agent_access` và quyền `write_profiles` đang dùng trong mã/tests. Giữ quy tắc hiện có của verify_agent_access cho token cũ có allowed_ops rỗng. Token có danh sách thao tác cụ thể phải có write_profiles. Bổ sung kiểm thử quyền và nhật ký riêng cho hai thao tác.
 - [x] **A4 · Kiểm chứng ghi và chạy lại.** Gửi một dữ kiện có câu gốc đúng và một dữ kiện có câu sai. Kiểm số dòng chấp nhận/từ chối và trạng thái DB. Gửi lại cùng dữ kiện, kiểm không tăng bản ghi trùng. Với hồ sơ có chốt tác giả, xác nhận ghi tự động giữ được chốt.
-- [ ] **A5 · Kiểm tra hạng mục A.** PR #164 đã gộp và chủ dự án cho phép Codex tự kiểm; mở lại mục vì issue #178 phát hiện tóm tắt Muse có thể dùng dữ kiện đã mất bằng chứng.
+- [ ] **A5 · Kiểm tra hạng mục A.** PR #164 và #179 đã gộp; chủ dự án cho phép Codex tự kiểm. Issue #180 và #181 vẫn cần hoàn tất trước khi đánh dấu mục.
 
 Phạm vi của A là cổng truy cập hiện có. Việc kết nối dịch vụ ngoài hoặc thay đổi mô hình cấp quyền vượt ngoài issue cần Waku duyệt.
 
@@ -179,6 +179,7 @@ Cập nhật một dòng cho mỗi nhóm ô vừa làm. Điền **mã ô**, **ng
 | 25/12/2026 | Codex | E2–E4 một phần | Đã sửa nguồn hỏi đáp và phân biệt ghi chú với câu gốc | PR #173 lọc bằng chứng mất; PR #175 không kết luận chắc chắn từ ghi chú không có câu gốc; 184 passed, 1 skipped; CI/Sonar xanh | Kiểm mở nguồn, báo cáo, UI và luồng cục bộ không khóa; chưa đánh dấu E2–E4 |
 | 25/12/2026 | Codex | A5, C4 | Mở lại A5 do lỗi mới cần sửa | Issue #178: API tóm tắt Muse nhận `source_fact_ids` của dữ kiện `needs_review`; tái hiện HTTP 200 trên kho giả lập | Sửa và kiểm thử issue #178 trước khi nghiệm thu A5 |
 | 25/12/2026 | Codex | A5, C4 một phần | PR #179 sửa kiểm chứng nguồn tóm tắt của issue #178 | Kiểm nguồn đúng, chưa duyệt, sai truyện, nguồn lẫn sai, câu mất/khôi phục, trạng thái sai và nhật ký từ chối; 185 passed, 1 skipped trên nhánh PR | Kiểm CI và trạng thái gộp PR #179; C4 còn kiểm cập nhật tăng dần và giao diện |
+| 25/12/2026 | Codex | A5, C4 một phần | PR #179 đã gộp; phát hiện tiếp lỗi snapshot #180 và #181 | Snapshot sai câu gốc từng trả 400 nhưng thiếu nhật ký; snapshot có nội dung và câu gốc rỗng từng được lưu. Kiểm trên kho giả lập | Hoàn tất #180/#181, CI và kiểm quyền trước khi nghiệm thu A5 |
 | 25/12/2026 | Codex | K3, N1–N8 | Chưa nghiệm thu liên luồng | Browser host không khả dụng trong phiên; backend và frontend build/API có kiểm, không thay thế được chạy giao diện. Một bài kiểm thử mô hình nhúng bỏ qua vì môi trường chưa tải mô hình | Chạy bằng trình duyệt và dữ liệu giả lập; nếu nghiệm thu kho thật được yêu cầu, thực hiện tại máy nhà theo quyền đã cấp |
 
 Khi đổi phiên hoặc bàn giao người khác, điền dòng mới nhất theo mẫu dưới. Dùng đúng mã ô để người sau có thể đi thẳng đến bước cần làm.
