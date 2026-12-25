@@ -1,5 +1,7 @@
 # Smart Story Bible — Tài liệu yêu cầu dự án (SRS)
 
+> Đặc tả yêu cầu sản phẩm, nguyên tắc bằng chứng, kiến trúc máy nhà và mô hình dữ liệu cốt lõi.
+
 Phiên bản: 0.2 — 2026-12-13
 Chủ dự án: Waku
 Người quản lý và kiểm tra: Muse

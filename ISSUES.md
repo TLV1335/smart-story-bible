@@ -1,99 +1,33 @@
-# Danh sách thẻ việc khởi đầu — Smart Story Bible
+# Danh sách việc và trạng thái — Smart Story Bible
 
-Mỗi mục dưới đây là một thẻ việc (issue) trên GitHub.
-Thứ tự làm từ trên xuống. Mỗi thẻ ghi tiêu chí đạt để Muse kiểm tra.
+> Tổng hợp các đợt thẻ việc đã hoàn thành (Xong) và phần kiểm thử/hoàn thiện còn Chưa xong.
 
-## Giai đoạn 1 — Không cần API
+Mọi mục dưới đây đối chiếu theo nhánh `main` hiện tại (`26e04c9`) và bảng kiểm thử chi tiết tại [docs/BAN_GIAO_TRIEN_KHAI_VA_TIEN_DO.md](docs/BAN_GIAO_TRIEN_KHAI_VA_TIEN_DO.md).
 
-### 1. Khung dự án và trang chủ
-- Mục tiêu: dựng khung Frontend (React + Vite, TypeScript) và Backend
-  (Python + FastAPI + SQLite), hỗ trợ nhiều truyện (`story_id`), giao diện
-  tiếng Việt.
-- Đạt khi: dự án chạy được trên máy; mở trang thấy tên dự án, bộ chọn truyện
-  gọn ở thanh đầu trang, số chương, số nhân vật, số manh mối chờ của truyện
-  đang chọn.
+## 1. Các đợt việc đã gộp vào `main` (Xong)
 
-### 2. Nhập truyện và tách chương
-- Mục tiêu: tải lên file txt/docx/md, tách chương và đoạn; mỗi đoạn có UUID
-  và mã băm (hash) nội dung.
-- Đạt khi: nhập truyện mẫu 100 chương tách đúng 100 chương; báo cáo chương nào
-  nghi ngờ tách sai; nhập lại không tạo trùng; khi nhập lại chương đã sửa, giữ
-  nguyên đoạn không đổi và tự tái neo bằng chứng theo câu gốc (không khớp thì
-  gắn cờ "cần tác giả kiểm tra lại", không xóa âm thầm).
+| Đợt việc | Phạm vi chính | Trạng thái | PR đã gộp |
+| --- | --- | --- | --- |
+| #1–#17 · Nền tảng Giai đoạn 1–4 | Khung ứng dụng, nhập/tách chương, FTS5, nhân vật, manh mối, nạp JSON, hàng chờ duyệt, tri thức, mâu thuẫn, hỏi đáp, vector, mạng quan hệ, đo chất lượng, auth, Tailscale/Vercel, sao lưu | **Xong** | PR #25–#49 |
+| #50–#120 · Hoàn thiện UI & vận hành | Cây chương theo hồi, trình đọc toàn màn hình, cài đặt hệ thống, đổi mật khẩu, Dropbox backup, sửa dark mode, tương tác sơ đồ quan hệ | **Xong** | PR #52–#121, #138 |
+| #139, #140 · Tinh gọn mặt tiền & đọc/hỏi đáp | Phân mức dữ kiện, rút gọn liên kết ngược, hỏi đáp có ngưỡng, popup câu gốc, trang chủ xem nhanh | **Xong** | PR #141, #142 |
+| #143, #144 · Xóa truyện & bố cục ba cột | Nút xóa truyện kèm xác nhận tên/số chương; giao diện ba cột phong cách Muse | **Xong** | PR #145, #146 |
+| #147, #148, #151 · Rail cố định, timeline & kéo thả file | Rail trái biểu tượng có tooltip, top bar cố định; timeline tự chỉnh/hoàn tác/giữ chỉnh tay; vùng kéo thả file thống nhất | **Xong** | PR #149, #150, #152 |
+| #153 & sửa lỗi ổn định sau đó | Phân cấp dữ kiện, chỉ manh mối đánh dấu mới treo, chống trùng/gợi ý trả, dọn pending mất bằng chứng, bảng nhân vật | **Xong** | PR #153–#163 |
+| #128 · Đường truy cập của Muse | Kiểm quyền gateway theo truyện/thao tác, nhật ký, snapshot và giữ chốt tác giả | **Xong** | PR #164 |
+| #165 · Sửa vị trí bằng chứng JSONL | Hỗ trợ `paragraph_position` khi câu trích lặp trong cùng chương | **Xong** | PR #166 |
 
-### 3. Xem chương và tìm kiếm toàn truyện
-- Mục tiêu: đọc chương gốc, tìm theo chữ bằng SQLite FTS5, nhảy tới đoạn chứa
-  kết quả.
-- Đạt khi: tìm một cụm từ thấy đúng các chương chứa nó, bấm vào tới đúng đoạn.
+## 2. Phần việc hiện tại còn Chưa xong
 
-### 4. Nhân vật và tên gọi khác
-- Mục tiêu: khai nhân vật, tên gọi khác; code tìm mọi lần nhân vật được nhắc
-  tên.
-- Đạt khi: trang nhân vật hiện chương đầu, chương gần nhất, số lần được nhắc,
-  nhân vật hay xuất hiện cùng trong cùng đoạn/chương.
+| Hạng mục / Issue | Trạng thái | Phần còn thiếu cần làm tiếp |
+| --- | --- | --- |
+| **#129 · Dữ kiện đầu vào** | **Chưa xong** | Đã xong `B1`, `B2` (PR #166) và `B5`; còn `B3` (nhập/nhập lại trên UI, `replace_existing`), `B4` (thực thể ghép, địa điểm, 4 cách hiển thị nguồn) và `B6`. |
+| **#130 · Hồ sơ sống nhân vật và quan hệ** | **Chưa xong** | Đã có nền `C1` và PR #160/#161; còn kiểm tra `C2` (sơ đồ 3 tầng), `C3` (hồ sơ theo chương), `C4` (cập nhật tăng dần & giữ chỉnh tay) và `C5`. |
+| **#131 · Bí mật, tri thức và manh mối** | **Chưa xong** | Đã chốt quy tắc `D1` (#153) và gộp #158–#160; còn kiểm tra `D2` (5 mức biết), `D3` (vòng đời & bộ đếm), `D4` (dữ liệu cũ/lặp) và `D5`. |
+| **#132 · Hỏi đáp và báo cáo tuyến truyện** | **Chưa xong** | Đã có `E1`, mới thử API một phần cho `E2`/`E4`; còn kiểm giao diện mở nguồn, `E3` (báo cáo & cách ly), xác nhận OmniRoute tắt mặc định và `E5`. |
+| **Nghiệm thu liên luồng (`N1`–`N8`)** | **Chưa xong** | Chưa kiểm thử đầy đủ 8 luồng nối tiếp trên giao diện trình duyệt bằng kho mẫu và bản tổng kết cuối của Muse/Waku. |
 
-### 5. Manh mối thủ công
-- Mục tiêu: đánh dấu manh mối từ đoạn văn, xem danh sách chưa trả.
-- Đạt khi: tạo manh mối từ một đoạn, đánh dấu đã trả ở chương khác,
-  danh sách chờ cập nhật đúng.
+## 3. Quy tắc giữ trạng thái chuẩn
 
-### 6. Nạp dữ kiện do Muse rút
-- Mục tiêu: định dạng file JSON chuẩn hóa kèm bằng chứng, nạp vào hệ thống qua
-  giao diện web hoặc CLI.
-- Đạt khi: kiểm chứng câu bằng chứng sau khi chuẩn hóa văn bản (Unicode NFC,
-  thống nhất dấu câu/khoảng trắng) và khớp chính xác đoạn trích
-  (`exact substring`); dữ kiện hợp lệ được lưu và hiện trên trang nhân vật;
-  dữ kiện không khớp bị loại và báo rõ.
-
-## Giai đoạn 2 — Sổ truyện có bằng chứng
-
-### 7. Hàng chờ duyệt dữ kiện mơ hồ
-- Đạt khi: dữ kiện chưa chắc nằm trong hàng chờ; duyệt hoặc bỏ đều ghi lại
-  quyết định của tác giả.
-
-### 8. Tri thức của nhân vật
-- Đạt khi: xem được nhân vật biết điều gì, từ chương nào, kèm bằng chứng.
-
-### 9. Kiểm tra mâu thuẫn bằng luật cứng
-- Đạt khi: chỉ chạy trên dữ kiện có cấu trúc (phân biệt "có mặt thực sự" với
-  "được nhắc tên"); bắt được nhân vật đã chết lại có mặt, biết bí mật sớm,
-  vật phẩm ở hai nơi; mỗi cảnh báo kèm hai bằng chứng đối nhau; tôn trọng nhãn
-  hồi tưởng/ngoại truyện và cho phép tác giả bấm "Bỏ qua (hợp lý)" kèm lý do
-  để không báo lại.
-
-### 10. Cảnh báo manh mối bị quên
-- Đạt khi: manh mối gieo quá số chương quy định mà chưa trả thì hiện cảnh báo.
-
-### 11. Hỏi đáp trên dữ kiện
-- Đạt khi: mặc định chạy không cần AI bằng truy vấn cấu trúc + SQLite FTS5
-  kèm gợi ý mẫu câu hỏi tiếng Việt (0% bịa); câu trả lời kèm số chương và câu
-  gốc; không có dữ kiện thì trả lời không có dữ liệu.
-
-## Giai đoạn 3 — Tìm kiếm theo ý nghĩa và phân tích
-
-### 12. Vector hoá đoạn truyện trên máy
-- Đạt khi: tìm theo ý nghĩa ra đoạn liên quan dù không trùng chữ;
-  chạy hoàn toàn trên máy, không gọi dịch vụ ngoài.
-
-### 13. Phân tích mạng quan hệ nhân vật
-- Đạt khi: hiện nhân vật trung tâm, cặp quan hệ thay đổi nhiều nhất,
-  biểu đồ dễ hiểu bằng tiếng Việt.
-
-### 14. Đo chất lượng rút dữ kiện
-- Đạt khi: có tập chương mẫu duyệt tay và báo cáo tỉ lệ đúng, bỏ sót,
-  bằng chứng hợp lệ.
-
-## Giai đoạn 4 — Mở từ xa an toàn
-
-### 15. Đăng nhập một tài khoản
-- Đạt khi: xác thực tại máy chủ FastAPI trên máy nhà (cấu hình mật khẩu băm
-  qua biến môi trường + phiên cookie HttpOnly/token có hạn), giới hạn CORS đúng
-  tên miền `.vercel.app`; chưa đăng nhập không xem được dữ liệu truyện.
-
-### 16. Đường hầm bảo mật và Vercel
-- Đạt khi: mở địa chỉ .vercel.app từ điện thoại, đăng nhập,
-  đọc được kho truyện trên máy nhà; tắt máy nhà thì báo rõ kho đang đóng.
-
-### 17. Sao lưu và khôi phục
-- Đạt khi: sao lưu tự động theo lịch, xuất được dữ kiện ra định dạng mở (JSON),
-  khôi phục thử thành công trên bản sao dữ liệu.
+- Chỉ đánh dấu **Xong** sau khi kiểm thử đạt, CI/Sonar xanh và PR tương ứng đã gộp vào `main`.
+- Khi thay đổi thiết kế trong [SRS.md](SRS.md), đối chiếu lại mục này theo luật [`.agents/rules/story-docs.md`](.agents/rules/story-docs.md).

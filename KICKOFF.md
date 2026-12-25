@@ -1,40 +1,12 @@
-# Lệnh giao việc đầu tiên cho Codex / Antigravity
+# Điểm khởi đầu làm việc cho agent
 
-## Trước khi giao
+> Ghi chú trạng thái lượt khởi đầu dự án (đã xong) và dẫn hướng tới các tài liệu vận hành hiện hành.
 
-Kho `smart-story-bible` cần có sẵn ba file: `SRS.md`, `AGENTS.md`,
-`ISSUES.md`. Muse sẽ đẩy ba file này lên và tạo sẵn các thẻ việc ngay khi
-Waku tạo kho riêng tư và cấp quyền truy cập.
+**Trạng thái:** Xong (lệnh giao việc đầu tiên cho thẻ #1 và bộ 17 thẻ nền tảng ban đầu đều đã hoàn thành và gộp vào `main`).
 
-## Câu lệnh dán cho agent
+Khi bắt đầu phiên làm việc mới trên dự án:
 
-```text
-Đọc SRS.md, AGENTS.md và ISSUES.md trong kho này trước khi làm bất cứ việc gì.
-
-Việc của bạn trong lượt này chỉ gồm hai phần:
-
-1. Đối chiếu cách chia 17 thẻ việc trong ISSUES.md với SRS.md.
-   Nếu thấy thẻ nào thiếu, trùng hoặc quá lớn, ghi đề xuất ngắn gọn
-   thành nhận xét trên thẻ liên quan. Không tự tạo lại toàn bộ danh sách,
-   không tự đổi thiết kế trong SRS.md.
-
-2. Nhận thẻ việc số 1 "Khung dự án và trang chủ" và làm đúng thẻ đó.
-   - Tạo nhánh riêng theo quy ước trong AGENTS.md.
-   - Không đẩy thẳng vào nhánh chính.
-   - Giao diện tiếng Việt dễ hiểu, không thuật ngữ chuyên môn.
-   - Chưa thêm nhà cung cấp AI, dịch vụ trả phí hay tính năng ngoài thẻ.
-   - Làm xong chạy kiểm thử, mở pull request ghi rõ: đã làm gì,
-     cách kiểm tra, kết quả kiểm thử, phần nào chưa làm.
-
-Muse sẽ kiểm tra pull request theo tiêu chí đạt của thẻ và ghi lỗi
-thành nhận xét nếu chưa đạt. Bạn sửa theo nhận xét trên cùng pull request,
-tối đa 3 vòng. Chỉ Waku mới duyệt gộp vào nhánh chính.
-```
-
-## Vì sao giao như vậy
-
-- Agent không tốn token chia lại việc từ đầu vì `ISSUES.md` đã chia sẵn.
-- Agent vẫn được quyền phản biện cách chia việc, nhưng phải ghi thành
-  nhận xét để Waku và Muse nhìn thấy, không âm thầm đổi hướng.
-- Lượt đầu chỉ làm thẻ số 1, nhỏ và kiểm tra được ngay, thay vì dựng
-  cả hệ thống một lần rồi mới phát hiện lệch ý.
+1. Đọc [AGENTS.md](AGENTS.md) để nắm luật phối hợp, quy trình nhánh/PR, vòng kiểm tra và luật bảo vệ dữ liệu.
+2. Đọc [SRS.md](SRS.md) để đối chiếu nguyên tắc thiết kế và yêu cầu sản phẩm.
+3. Xem trạng thái việc đang mở tại [ISSUES.md](ISSUES.md) và chi tiết bàn giao kiểm thử tại [docs/BAN_GIAO_TRIEN_KHAI_VA_TIEN_DO.md](docs/BAN_GIAO_TRIEN_KHAI_VA_TIEN_DO.md).
+4. Xem lệnh kiểm tra môi trường và dữ liệu an toàn tại [setup.md](setup.md).
