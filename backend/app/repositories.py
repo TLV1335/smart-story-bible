@@ -1842,8 +1842,8 @@ def _prune_pending_without_evidence(
     báo):
 
     - Dữ kiện ``review_status='pending'`` có quote rỗng hoặc không thấy
-      trong chương của bằng chứng: xóa dữ kiện, và xóa bằng chứng nếu
-      không còn nơi nào tham chiếu.
+      trong chương của bằng chứng: xóa dữ kiện và bằng chứng mồ côi, trừ
+      bằng chứng ``needs_review`` đã bị mất sau khi nhập lại chương.
     - Manh mối ``status='pending'`` có neo chương/đoạn (explicit, legacy
       hay manual đã neo) mà quote rỗng/không thấy trong chương tương ứng:
       xóa thẻ. Manh mối manual không neo chương/đoạn là ghi chú riêng của
@@ -1865,7 +1865,7 @@ def _prune_pending_without_evidence(
     facts_deleted = 0
     pending_facts = conn.execute(
         """
-        SELECT f.id AS fact_id, f.evidence_id, e.chapter_id, e.quote_text
+        SELECT f.id AS fact_id, f.evidence_id, e.chapter_id, e.quote_text, e.status AS evidence_status
         FROM facts f
         LEFT JOIN evidences e ON e.id = f.evidence_id
         WHERE f.story_id = ? AND f.review_status = 'pending'
@@ -1874,6 +1874,9 @@ def _prune_pending_without_evidence(
     ).fetchall()
     orphan_evidence_ids: list[str] = []
     for row in pending_facts:
+        # Bằng chứng bị mất sau khi nhập lại chương phải được giữ để tác giả kiểm tra.
+        if row["evidence_status"] == "needs_review":
+            continue
         norms = chapter_norms_by_id.get(str(row["chapter_id"]), [])
         if _quote_found_in_norms(str(row["quote_text"] or ""), norms):
             continue
@@ -4035,8 +4038,7 @@ def list_review_queue(
     story_id: str,
     status: str | None = None,
 ) -> list[FactItem]:
-    # Hiển thị dữ kiện: loại luôn dữ kiện pending (và thẻ manh mối pending)
-    # không tìm thấy quote trong chương gốc, thay vì treo cảnh báo.
+    # Dọn pending thiếu bằng chứng, nhưng giữ bằng chứng cần kiểm tra sau nhập lại.
     with conn:
         _prune_pending_without_evidence(conn, story_id)
     base_sql = _FACT_BASE_SELECT + " WHERE f.story_id = ? AND c.story_id = ? "
