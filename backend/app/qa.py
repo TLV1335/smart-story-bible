@@ -81,6 +81,12 @@ def _query_pending_clues(conn: sqlite3.Connection, story_id: str) -> list[QaCita
         FROM clues
         WHERE story_id = ? AND status = 'pending'
           AND COALESCE(origin, '') IN ('manual', 'explicit_fact')
+          AND evidence_status = 'valid' AND TRIM(quote_text) != ''
+          AND EXISTS (SELECT 1 FROM paragraphs p WHERE p.id = clues.paragraph_id AND p.story_id = clues.story_id)
+          AND (source_fact_id IS NULL OR EXISTS (
+              SELECT 1 FROM facts f JOIN evidences e ON e.id = f.evidence_id
+              WHERE f.id = clues.source_fact_id AND f.story_id = clues.story_id AND e.status = 'valid'
+          ))
         ORDER BY COALESCE(planted_chapter, 0) ASC, id ASC
         """,
         (story_id,),
@@ -119,7 +125,7 @@ def _query_knowledge_citations(
         JOIN entities en ON en.id = k.character_id
         JOIN evidences e ON e.id = k.evidence_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE k.story_id = ?
+        WHERE k.story_id = ? AND e.status = 'valid'
         ORDER BY k.known_from_chapter ASC
         """,
         (story_id,),
@@ -206,7 +212,7 @@ def _query_fact_citations(
         JOIN evidences e ON e.id = f.evidence_id
         JOIN chapters c ON c.id = e.chapter_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.story_id = ? AND f.review_status = 'approved'
+        WHERE f.story_id = ? AND f.review_status = 'approved' AND e.status = 'valid'
         ORDER BY f.start_chapter ASC
         """,
         (story_id,),
@@ -297,7 +303,7 @@ def _query_abstract_profile_citations(
         JOIN evidences e ON e.id = f.evidence_id
         JOIN chapters c ON c.id = e.chapter_id
         LEFT JOIN paragraphs p ON p.id = e.paragraph_id
-        WHERE f.story_id = ? AND f.review_status = 'approved'
+        WHERE f.story_id = ? AND f.review_status = 'approved' AND e.status = 'valid'
         ORDER BY f.start_chapter ASC
         """,
         (story_id,),
@@ -482,10 +488,10 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
                 story_id=story_id,
                 question=cleaned,
                 found=False,
-                answer="Không có dữ liệu về manh mối đang chờ trong truyện đang chọn.",
+                answer="Chưa có manh mối đang chờ với câu gốc hợp lệ để đối chiếu.",
                 citations=[],
-                conclusion="Hiện chưa ghi nhận manh mối nào đang chờ.",
-                missing_data=["Chưa có manh mối đang treo trong kho."],
+                conclusion="Chưa đủ bằng chứng hợp lệ để trả lời về manh mối đang chờ.",
+                missing_data=["Hãy kiểm tra các manh mối đang chờ và câu gốc của chúng."],
             )
         summary_lines = "; ".join(c.summary for c in citations)
         manifest = _build_manifest_from_citations(citations)
