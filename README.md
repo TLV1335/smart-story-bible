@@ -1,5 +1,7 @@
 # Sổ Truyện Thông Minh
 
+> Hướng dẫn tác giả cài đặt, vận hành kho truyện tại nhà và sử dụng các tính năng chính.
+
 Sổ Truyện Thông Minh giúp tác giả nhớ lại truyện dài của mình mà không phải
 đọc lại hàng trăm chương mỗi lần viết tiếp.
 
@@ -200,6 +202,8 @@ dụng trên máy nhà chưa chạy, hoặc đường hầm chưa bật.
 Phần trên là hướng dẫn cho tác giả và người dùng. Tài liệu kỹ thuật cho người
 phát triển và trợ lý viết code nằm riêng ở:
 
-- [setup.md](setup.md) — cách thiết lập và kiểm tra dự án.
+- [setup.md](setup.md) — kiểm tra môi trường và giới hạn an toàn dữ liệu.
 - [AGENTS.md](AGENTS.md) — luật làm việc, kiểm tra và gộp thay đổi.
 - [SRS.md](SRS.md) — yêu cầu và thiết kế của ứng dụng.
+- [ISSUES.md](ISSUES.md) — trạng thái các đợt thẻ việc và phần chưa xong.
+- [docs/BAN_GIAO_TRIEN_KHAI_VA_TIEN_DO.md](docs/BAN_GIAO_TRIEN_KHAI_VA_TIEN_DO.md) — danh sách kiểm tra bàn giao và tiến độ hiện tại.

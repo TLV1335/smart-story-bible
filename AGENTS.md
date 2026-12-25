@@ -1,5 +1,7 @@
 # Luật làm việc chung — Smart Story Bible
 
+> Quy ước phối hợp giữa Waku, Muse và agent, quy trình Pull Request, vòng kiểm tra và luật bảo vệ dữ liệu.
+
 Mọi agent (Muse, Codex, Antigravity) đọc file này và SRS.md trước khi làm.
 Chủ dự án: Waku. Người quản lý và kiểm tra: Muse.
 

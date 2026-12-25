@@ -1,5 +1,7 @@
 # Hướng dẫn mở máy nhà một lệnh bằng Tailscale Funnel và kết nối Vercel
 
+> Hướng dẫn cài đặt Tailscale Funnel, cấu hình `.env` và chạy máy chủ tại nhà kết nối an toàn với Vercel.
+
 Hướng dẫn này dành cho tác giả dùng một mình: dữ liệu truyện nằm hoàn toàn trên máy nhà, điện thoại mở trang web `https://smart-story-bible.vercel.app` để đọc và ghi chú an toàn.
 
 ## Bước 1 — Cài đặt và đăng nhập Tailscale (chỉ làm 1 lần)
