@@ -245,11 +245,19 @@ def save_versioned_summary(
             raise ValueError("Bản tóm tắt do Muse sinh cần trỏ về ít nhất một fact_id hoặc câu gốc hợp lệ.")
         for fid in clean_fact_ids:
             row = conn.execute(
-                "SELECT 1 FROM facts WHERE id = ? AND story_id = ? AND review_status = 'approved'",
+                "SELECT e.quote_text, p.content FROM facts f "
+                "JOIN evidences e ON e.id = f.evidence_id AND e.story_id = f.story_id "
+                "JOIN paragraphs p ON p.id = e.paragraph_id AND p.chapter_id = e.chapter_id "
+                "AND p.story_id = f.story_id "
+                "WHERE f.id = ? AND f.story_id = ? AND f.review_status = 'approved' "
+                "AND e.status = 'valid'",
                 (fid, story_id),
             ).fetchone()
             if row is None:
                 raise ValueError(f"Dữ kiện kiểm chứng không hợp lệ hoặc chưa duyệt: {fid}")
+            quote = normalize_for_match(str(row["quote_text"] or "").strip())
+            if not quote or quote not in normalize_for_match(str(row["content"] or "")):
+                raise ValueError(f"Câu gốc của dữ kiện không khớp đoạn truyện: {fid}")
         for q in clean_quotes:
             if _verify_quote_in_story(conn, story_id, q) is None:
                 raise ValueError("Có câu gốc trong bản tóm tắt không tồn tại trong văn bản truyện.")

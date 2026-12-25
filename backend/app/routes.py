@@ -2768,6 +2768,7 @@ def gateway_post_versioned_summary_route(
     x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
 ):
     conn = get_connection(request.app.state.db_path)
+    token_record = None
     try:
         token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
         result = save_versioned_summary(
@@ -2794,6 +2795,12 @@ def gateway_post_versioned_summary_route(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        if token_record is not None:
+            record_agent_audit(
+                conn, story_id, token_record["agent_name"], token_record["id"],
+                "write", "summary", payload.scope_id, "denied",
+                "Từ chối tóm tắt vì dữ liệu hoặc bằng chứng không hợp lệ.",
+            )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
