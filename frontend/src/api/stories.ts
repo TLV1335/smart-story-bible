@@ -798,7 +798,7 @@ export async function fetchReviewQueue(storyId: string): Promise<FactItem[]> {
 export async function reviewFact(
   storyId: string,
   factId: string,
-  decision: 'approved' | 'rejected',
+  decision: 'approved' | 'rejected' | 'pending',
   note: string,
 ): Promise<FactItem> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')

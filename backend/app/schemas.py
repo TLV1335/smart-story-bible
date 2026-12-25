@@ -474,7 +474,7 @@ class ForeshadowingGapResponse(BaseModel):
 
 
 class FactReviewRequest(BaseModel):
-    decision: Literal["approved", "rejected"]
+    decision: Literal["approved", "rejected", "pending"]
     note: str = ""
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,15 +18,29 @@ from app.db import init_db, resolve_db_path
 from app.routes import public_router, router
 
 
-async def _scheduled_backup_loop(db_path: Path, local_interval_minutes: int) -> None:
-    sleep_minutes = local_interval_minutes if local_interval_minutes > 0 else 15
+def _get_backup_interval_minutes() -> int:
+    raw_interval = os.environ.get("STORY_BIBLE_BACKUP_INTERVAL_MINUTES", "0")
+    try:
+        return max(0, int(raw_interval))
+    except ValueError:
+        return 0
+
+
+async def _scheduled_backup_loop(db_path: Path, tick_seconds: float = 60.0) -> None:
+    last_local_backup_ts = time.monotonic()
+    last_dropbox_check_ts = time.monotonic()
     while True:
-        await asyncio.sleep(sleep_minutes * 60)
+        await asyncio.sleep(tick_seconds)
+        now = time.monotonic()
         try:
-            if local_interval_minutes > 0:
+            local_interval_minutes = _get_backup_interval_minutes()
+            if local_interval_minutes > 0 and (now - last_local_backup_ts) >= local_interval_minutes * 60:
                 create_backup(db_path)
-            if should_run_scheduled_dropbox_backup(db_path):
-                run_dropbox_backup(db_path)
+                last_local_backup_ts = now
+            if (now - last_dropbox_check_ts) >= 15 * 60:
+                if should_run_scheduled_dropbox_backup(db_path):
+                    run_dropbox_backup(db_path)
+                last_dropbox_check_ts = now
         except Exception:
             pass
 
@@ -45,18 +60,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_db(app.state.db_path)
-        task: asyncio.Task[None] | None = None
-        raw_interval = os.environ.get("STORY_BIBLE_BACKUP_INTERVAL_MINUTES", "0")
-        try:
-            interval = int(raw_interval)
-        except ValueError:
-            interval = 0
-        task = asyncio.create_task(_scheduled_backup_loop(app.state.db_path, interval))
+        task = asyncio.create_task(_scheduled_backup_loop(app.state.db_path))
         try:
             yield
         finally:
-            if task is not None:
-                task.cancel()
+            task.cancel()
 
     app = FastAPI(
         title="Smart Story Bible",
