@@ -1524,7 +1524,14 @@ export async function upsertSecretCharacterKnowledge(
 export async function updateFactInline(
   storyId: string,
   factId: string,
-  payload: { subject: string; relation: string; object: string; certainty: string },
+  payload: {
+    subject: string
+    relation: string
+    object: string
+    certainty: string
+    tang?: string
+    clue_content?: string
+  },
 ): Promise<FactItem> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const safeFactId = assertSafeIdentifier(factId, 'dữ kiện')

@@ -286,6 +286,7 @@ class ClueItem(BaseModel):
     # legacy_auto = manh mối tự sinh cũ không rõ nguồn.
     origin: str = ""
     clue_key: str = ""
+    tang: str = ""
     resolution_suggestion: ClueResolutionSuggestion | None = None
 
 
@@ -482,6 +483,8 @@ class FactInlineUpdateRequest(BaseModel):
     relation: str
     object: str = ""
     certainty: str = "confirmed"
+    tang: str | None = None
+    clue_content: str | None = None
 
 
 class FactTierUpdateRequest(BaseModel):
