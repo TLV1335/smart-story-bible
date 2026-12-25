@@ -2864,6 +2864,7 @@ def _row_to_clue(
         is_explicit=bool(data.get("is_explicit", 1)),
         origin=str(data.get("origin") or ""),
         clue_key=str(data.get("clue_key") or ""),
+        tang=str(data.get("source_tang") or "").strip().upper(),
         resolution_suggestion=resolution_suggestion,
     )
 
@@ -2882,7 +2883,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                    chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
-                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
+                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key, COALESCE((SELECT f.tang FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_tang
             FROM clues
             WHERE story_id = ? AND status = ?
             ORDER BY COALESCE(planted_chapter, 0) ASC, created_at ASC, id ASC
@@ -2894,7 +2895,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                    chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
-                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
+                   COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key, COALESCE((SELECT f.tang FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_tang
             FROM clues
             WHERE story_id = ?
             ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
@@ -3015,7 +3016,7 @@ def create_clue(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
-               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
+               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key, COALESCE((SELECT f.tang FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_tang
         FROM clues
         WHERE id = ?
         """,
@@ -3058,7 +3059,7 @@ def resolve_clue(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
                chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
-               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
+               COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key, COALESCE((SELECT f.tang FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_tang
         FROM clues
         WHERE id = ?
         """,
@@ -4247,6 +4248,8 @@ def update_fact_inline(
     relation: str,
     object_name: str,
     certainty: str,
+    tang: str | None = None,
+    clue_content: str | None = None,
 ) -> FactItem | None:
     existing = conn.execute(
         "SELECT id FROM facts WHERE id = ? AND story_id = ?",
@@ -4259,11 +4262,25 @@ def update_fact_inline(
     if not subj_clean or not rel_clean:
         raise ValueError("Chủ thể và quan hệ không được để trống.")
     cert_clean = certainty.strip() if certainty.strip() in {"confirmed", "inferred", "uncertain"} else "confirmed"
+    updates = ["subject_name = ?", "predicate = ?", "object_name = ?", "certainty = ?"]
+    params: list[Any] = [subj_clean, rel_clean, object_name.strip(), cert_clean]
+    if tang is not None:
+        clean_tang = tang.strip().upper()
+        if clean_tang not in {"", "A", "B", "C", "D"}:
+            raise ValueError("Tầng dữ kiện phải là A, B, C, D hoặc để trống.")
+        updates.append("tang = ?")
+        params.append(clean_tang)
+    if clue_content is not None:
+        updates.append("clue_content = ?")
+        params.append(clue_content.strip())
+    params.extend([fact_id, story_id])
     with conn:
         conn.execute(
-            "UPDATE facts SET subject_name = ?, predicate = ?, object_name = ?, certainty = ? WHERE id = ? AND story_id = ?",
-            (subj_clean, rel_clean, object_name.strip(), cert_clean, fact_id, story_id),
+            f"UPDATE facts SET {', '.join(updates)} WHERE id = ? AND story_id = ?",
+            tuple(params),
         )
+    if tang is not None or clue_content is not None:
+        _sync_explicit_clues_from_facts(conn, story_id)
     return _fetch_fact_by_id(conn, story_id, fact_id)
 
 

@@ -38,6 +38,8 @@ export function FastReviewQueuePanel({
   const [editRelation, setEditRelation] = useState('')
   const [editObject, setEditObject] = useState('')
   const [editCertainty, setEditCertainty] = useState('confirmed')
+  const [editTang, setEditTang] = useState('')
+  const [editClueContent, setEditClueContent] = useState('')
   const [mergeTargetByFact, setMergeTargetByFact] = useState<Record<string, string>>({})
   const [pendingMerge, setPendingMerge] = useState<{
     fact: FactItem
@@ -74,6 +76,8 @@ export function FastReviewQueuePanel({
     setEditRelation(fact.relation)
     setEditObject(fact.object)
     setEditCertainty(fact.certainty)
+    setEditTang(fact.tang ?? '')
+    setEditClueContent(fact.clue_content ?? '')
   }
 
   async function saveInlineEdit(factId: string) {
@@ -85,6 +89,8 @@ export function FastReviewQueuePanel({
         relation: editRelation,
         object: editObject,
         certainty: editCertainty,
+        tang: editTang,
+        clue_content: editClueContent,
       })
       setEditingFactId(null)
       setNotice('Đã sửa dữ kiện tại chỗ.')
@@ -246,6 +252,23 @@ export function FastReviewQueuePanel({
                         <option value="inferred">Suy luận</option>
                         <option value="uncertain">Chưa chắc</option>
                       </select>
+                      <select
+                        aria-label="Chọn tầng dữ kiện"
+                        value={editTang}
+                        onChange={(e) => setEditTang(e.target.value)}
+                      >
+                        <option value="">Chưa gắn tầng</option>
+                        <option value="A">Tầng A — Nền</option>
+                        <option value="B">Tầng B — Biến động</option>
+                        <option value="C">Tầng C — Câu hỏi mở</option>
+                        <option value="D">Tầng D — Manh mối gieo</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={editClueContent}
+                        onChange={(e) => setEditClueContent(e.target.value)}
+                        placeholder="Câu hỏi mở / manh mối (nếu có)"
+                      />
                       <button type="button" className="primary-button" disabled={localBusy} onClick={() => void saveInlineEdit(fact.id)}>
                         Lưu
                       </button>

@@ -1094,6 +1094,8 @@ def put_story_fact_inline(
             relation=payload.relation,
             object_name=payload.object,
             certainty=payload.certainty,
+            tang=payload.tang,
+            clue_content=payload.clue_content,
         )
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
