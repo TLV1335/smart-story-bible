@@ -259,6 +259,11 @@ export function FastReviewQueuePanel({
                     {fact.is_tier_pinned ? ' (Đã ghim)' : ''}
                     {fact.review_note ? ` · Ghi chú: ${fact.review_note}` : ''}
                   </span>
+                  {fact.evidence_status === 'needs_review' && (
+                    <span className="missing-quote-warning" role="alert">
+                      ⚠ Câu gốc không còn trong chương sau khi nhập lại. Cần kiểm tra bằng chứng.
+                    </span>
+                  )}
                   {fact.quote_text?.trim() ? (
                     <span className="clue-quote">“{fact.quote_text}”</span>
                   ) : (
@@ -326,7 +331,7 @@ export function FastReviewQueuePanel({
                       <button
                         type="button"
                         className="primary-button"
-                        disabled={busyAction !== null || localBusy}
+                        disabled={busyAction !== null || localBusy || fact.evidence_status !== 'valid'}
                         onClick={() => onReviewFact(fact.id, 'approved')}
                       >
                         Duyệt

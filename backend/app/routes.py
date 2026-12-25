@@ -1071,6 +1071,8 @@ def review_story_fact(
         if updated is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy dữ kiện trong truyện đang chọn.")
         return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 
