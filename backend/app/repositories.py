@@ -1491,6 +1491,60 @@ def _character_identity_summaries(
     return summaries
 
 
+def list_unregistered_character_mentions(conn: sqlite3.Connection, story_id: str) -> list[dict[str, Any]]:
+    """Liệt kê tên riêng xuất hiện trong dữ kiện nhưng chưa có hồ sơ nhân vật."""
+    existing_rows = conn.execute(
+        """
+        SELECT primary_name AS name FROM entities WHERE story_id = ? AND kind = 'character'
+        UNION
+        SELECT alias_name AS name FROM entity_aliases WHERE story_id = ?
+        """,
+        (story_id, story_id),
+    ).fetchall()
+    known_norm = {normalize_for_match(str(r["name"] or "")).lower() for r in existing_rows if str(r["name"] or "").strip()}
+
+    fact_rows = conn.execute(
+        """
+        SELECT subject_name, object_name, start_chapter
+        FROM facts
+        WHERE story_id = ? AND review_status != 'rejected'
+        ORDER BY start_chapter ASC
+        """,
+        (story_id,),
+    ).fetchall()
+
+    counts: dict[str, dict[str, Any]] = {}
+    for row in fact_rows:
+        chap = int(row["start_chapter"] or 1)
+        for raw in (row["subject_name"], row["object_name"]):
+            name = " ".join(str(raw or "").strip().split())
+            if not name or len(name) > 40 or is_compound_character_name(name):
+                continue
+            words = name.split()
+            if len(words) > 4 or not all(w[:1].isupper() for w in words if w):
+                continue
+            norm = normalize_for_match(name).lower()
+            if not norm or norm in known_norm:
+                continue
+            entry = counts.get(norm)
+            if entry is None:
+                counts[norm] = {
+                    "name": name,
+                    "mention_count": 1,
+                    "first_chapter": chap,
+                    "last_chapter": chap,
+                }
+            else:
+                entry["mention_count"] += 1
+                entry["first_chapter"] = min(entry["first_chapter"], chap)
+                entry["last_chapter"] = max(entry["last_chapter"], chap)
+
+    return sorted(
+        counts.values(),
+        key=lambda item: (-int(item["mention_count"]), int(item["first_chapter"]), str(item["name"])),
+    )
+
+
 def list_characters(conn: sqlite3.Connection, story_id: str) -> list[CharacterSummary]:
     chars = _load_story_characters(conn, story_id)
     if not chars:

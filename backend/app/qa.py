@@ -21,6 +21,12 @@ ABSTRACT_TRIGGERS: tuple[str, ...] = (
     "vì sao",
     "tại sao",
     "ai đang",
+    "ai nắm",
+    "ai biết",
+    "biết gì",
+    "bí mật",
+    "chi phối",
+    "ảnh hưởng",
     "tổng quan",
 )
 
@@ -460,6 +466,39 @@ def _build_manifest_from_citations(
     return entries
 
 
+def _synthesize_abstract_conclusion(
+    lower_q: str,
+    citations: list[QaCitation],
+    inferences: list[str],
+) -> str:
+    """Tổng hợp câu trả lời theo chủ thể cho câu hỏi trừu tượng, bám chặt căn cứ."""
+    groups: dict[str, list[QaCitation]] = {}
+    for cit in citations:
+        raw_head = cit.summary.split("—")[0].split(":")[0].strip()
+        actor = raw_head if 1 <= len(raw_head) <= 40 else "Khác"
+        groups.setdefault(actor, []).append(cit)
+
+    ranked = sorted(groups.items(), key=lambda item: (-len(item[1]), min(c.chapter_number for c in item[1])))
+    parts: list[str] = []
+    for actor, items in ranked[:4]:
+        chaps = sorted({c.chapter_number for c in items})
+        chap_label = f"Ch.{chaps[0]}" if len(chaps) == 1 else f"Ch.{chaps[0]}–{chaps[-1]}"
+        sample = items[0].summary.strip().rstrip(".")
+        parts.append(f"{actor} ({len(items)} căn cứ, {chap_label}: {sample})")
+
+    if any(k in lower_q for k in ("ai biết", "biết gì", "bí mật")):
+        heading = "Tổng hợp ai biết gì"
+    elif any(k in lower_q for k in ("nắm quyền", "quyền lực", "ai nắm", "chi phối", "cán cân")):
+        heading = "Tổng hợp cán cân/quyền lực"
+    else:
+        heading = "Tổng hợp theo chủ thể"
+
+    conclusion = f"{heading} từ {len(citations)} căn cứ mạnh: {'; '.join(parts)}."
+    if inferences:
+        conclusion += f" Ghi chú suy luận: {inferences[0].strip().rstrip('.')}."
+    return conclusion
+
+
 def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> QaAnswerResponse:
     cleaned = question.strip()
     if not cleaned:
@@ -561,7 +600,11 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
         + f" [{c.evidence_type}]: {c.summary}"
         for c in citations[:MAX_STRONG_CITATIONS]
     ]
-    conclusion = f"Tìm thấy {len(citations)} căn cứ mạnh: {'; '.join(c.summary for c in citations[:MAX_STRONG_CITATIONS])}."
+    conclusion = (
+        _synthesize_abstract_conclusion(lower_q, citations, inferences)
+        if is_abstract
+        else f"Tìm thấy {len(citations)} căn cứ mạnh: {'; '.join(c.summary for c in citations[:MAX_STRONG_CITATIONS])}."
+    )
 
     missing: list[str] = []
     if is_abstract and not inferences:

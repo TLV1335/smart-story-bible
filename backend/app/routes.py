@@ -165,6 +165,7 @@ from app.repositories import (
     import_facts,
     list_chapters,
     list_characters,
+    list_unregistered_character_mentions,
     list_foreshadowing_gaps,
     list_import_batches,
     merge_character_alias,
@@ -625,6 +626,20 @@ def search_story(
         if not story_exists(conn, story_id):
             raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
         return search_story_paragraphs(conn, story_id, q)
+    finally:
+        conn.close()
+
+
+@router.get("/stories/{story_id}/characters/unregistered")
+def get_unregistered_story_characters(story_id: str, request: Request) -> dict[str, Any]:
+    conn = get_connection(request.app.state.db_path)
+    try:
+        if not story_exists(conn, story_id):
+            raise HTTPException(status_code=404, detail="Không tìm thấy truyện được chọn.")
+        return {
+            "story_id": story_id,
+            "mentions": list_unregistered_character_mentions(conn, story_id),
+        }
     finally:
         conn.close()
 
