@@ -98,6 +98,10 @@ def upsert_character_snapshot(
 
     ev_id: str | None = None
     clean_quote = quote_text.strip()
+    if clean_actor != "author":
+        has_content = any(value.strip() for value in (location_name, activity_summary, relationship_status, secret_note))
+        if not has_content or not clean_quote:
+            raise ValueError("Hồ sơ sống do Muse gửi cần có nội dung và câu gốc dẫn chứng.")
     if clean_quote:
         matched = _verify_quote_in_story(conn, story_id, clean_quote, chapter_number=chapter_number)
         if matched is None:
@@ -110,8 +114,6 @@ def upsert_character_snapshot(
             """,
             (ev_id, story_id, matched[0], matched[1], clean_quote),
         )
-    elif clean_actor != "author" and not (location_name.strip() or activity_summary.strip() or relationship_status.strip()):
-        raise ValueError("Hồ sơ sống do Muse gửi cần có nội dung và câu gốc dẫn chứng.")
 
     snap_id = str(existing["id"]) if existing is not None else f"snap-{uuid.uuid4().hex[:10]}"
     with conn:
