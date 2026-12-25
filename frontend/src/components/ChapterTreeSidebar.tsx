@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import {
   chapterSubtitle,
   fetchChapterTree,
@@ -11,7 +11,17 @@ interface ChapterTreeSidebarProps {
   storyTitle: string
   activeChapterId: string | null
   onSelectChapter: (chapterId: string) => void
+  onReadChapter?: (chapterId: string) => void
+  onOpenChapterLinks?: (chapterId: string) => void
   onCollapsedChange?: (collapsed: boolean) => void
+}
+
+interface ChapterContextMenuState {
+  chapterId: string
+  chapterNumber: number
+  title: string
+  x: number
+  y: number
 }
 
 const PAGE_STEP = 50
@@ -21,15 +31,19 @@ export function ChapterTreeSidebar({
   storyTitle,
   activeChapterId,
   onSelectChapter,
+  onReadChapter,
+  onOpenChapterLinks,
   onCollapsedChange,
-}: ChapterTreeSidebarProps) {
+}: Readonly<ChapterTreeSidebarProps>) {
   const [tree, setTree] = useState<ChapterTreeResponse | null>(null)
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [expandedArcs, setExpandedArcs] = useState<Record<string, boolean>>({})
   const [limits, setLimits] = useState<Record<string, number>>({})
+  const [contextMenu, setContextMenu] = useState<ChapterContextMenuState | null>(null)
   const activeItemRef = useRef<HTMLButtonElement | null>(null)
+  const contextMenuRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!storyId) return
@@ -47,6 +61,31 @@ export function ChapterTreeSidebar({
     }
   }, [storyId])
 
+  useEffect(() => {
+    if (!contextMenu) return
+    const handleOutside = (ev: globalThis.MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(ev.target as Node)) {
+        setContextMenu(null)
+      }
+    }
+    const handleEscape = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setContextMenu(null)
+      }
+    }
+    const closeMenu = () => setContextMenu(null)
+    window.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEscape)
+    window.addEventListener('resize', closeMenu)
+    window.addEventListener('scroll', closeMenu, true)
+    return () => {
+      window.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEscape)
+      window.removeEventListener('resize', closeMenu)
+      window.removeEventListener('scroll', closeMenu, true)
+    }
+  }, [contextMenu])
+
   const filteredGroups = useMemo(() => {
     if (!tree) return []
     const needle = search.trim().toLowerCase()
@@ -61,7 +100,7 @@ export function ChapterTreeSidebar({
       .filter((g) => g.chapters.length > 0)
   }, [tree, search])
 
-  // Tự mở hồi chứa chương đang đọc hoặc hồi hiện tại
+  // Tự mở hồi chứa chương đang xem hoặc hồi hiện tại
   useEffect(() => {
     if (!tree) return
     setExpandedArcs((prev) => {
@@ -79,7 +118,7 @@ export function ChapterTreeSidebar({
     })
   }, [tree, activeChapterId, search])
 
-  // Cuộn tới chương đang đọc trong cây
+  // Cuộn tới chương đang xem trong cây
   useEffect(() => {
     if (activeItemRef.current && typeof activeItemRef.current.scrollIntoView === 'function') {
       activeItemRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -91,6 +130,25 @@ export function ChapterTreeSidebar({
   function toggleGroup(group: ChapterTreeGroup) {
     const key = group.arc_id ?? '__unassigned__'
     setExpandedArcs((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  function openChapterContextMenu(
+    e: MouseEvent<HTMLButtonElement>,
+    ch: { id: string; number: number; title: string },
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    const menuWidth = 230
+    const menuHeight = 160
+    const maxX = Math.max(8, window.innerWidth - menuWidth - 8)
+    const maxY = Math.max(8, window.innerHeight - menuHeight - 8)
+    setContextMenu({
+      chapterId: ch.id,
+      chapterNumber: ch.number,
+      title: chapterSubtitle(ch.number, ch.title),
+      x: Math.min(Math.max(8, e.clientX), maxX),
+      y: Math.min(Math.max(8, e.clientY), maxY),
+    })
   }
 
   return (
@@ -181,10 +239,13 @@ export function ChapterTreeSidebar({
                                 ref={isActive ? activeItemRef : undefined}
                                 type="button"
                                 className={isActive ? 'tree-chapter-btn active' : 'tree-chapter-btn'}
+                                title="Bấm để xem dữ kiện chương · Chuột phải để đọc toàn văn"
                                 onClick={() => {
+                                  setContextMenu(null)
                                   onSelectChapter(ch.id)
                                   setMobileOpen(false)
                                 }}
+                                onContextMenu={(e) => openChapterContextMenu(e, ch)}
                               >
                                 <span className="tree-chapter-title">
                                   Ch.{ch.number}: {chapterSubtitle(ch.number, ch.title)}
@@ -222,6 +283,67 @@ export function ChapterTreeSidebar({
           </>
         )}
       </aside>
+
+      {contextMenu && (
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          aria-label={`Tùy chọn Chương ${contextMenu.chapterNumber}`}
+          className="chapter-context-menu"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+        >
+          <div className="chapter-context-head">
+            Ch.{contextMenu.chapterNumber}: {contextMenu.title}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="chapter-context-item"
+            onClick={() => {
+              const cid = contextMenu.chapterId
+              setContextMenu(null)
+              setMobileOpen(false)
+              if (onReadChapter) {
+                onReadChapter(cid)
+              } else {
+                onSelectChapter(cid)
+              }
+            }}
+          >
+            Đọc toàn văn chương
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chapter-context-item"
+            onClick={() => {
+              const cid = contextMenu.chapterId
+              setContextMenu(null)
+              setMobileOpen(false)
+              onSelectChapter(cid)
+            }}
+          >
+            Xem dữ kiện chương
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chapter-context-item"
+            onClick={() => {
+              const cid = contextMenu.chapterId
+              setContextMenu(null)
+              setMobileOpen(false)
+              if (onOpenChapterLinks) {
+                onOpenChapterLinks(cid)
+              } else {
+                onSelectChapter(cid)
+              }
+            }}
+          >
+            Xem liên kết nhiều chương
+          </button>
+        </div>
+      )}
     </>
   )
 }

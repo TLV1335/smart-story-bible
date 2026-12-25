@@ -128,6 +128,7 @@ export interface ChapterDetailResponse {
   paragraphs: ParagraphItem[]
   entity_links?: ChapterEntityMatchItem[]
   facts?: FactItem[]
+  linked_facts?: FactItem[]
 }
 
 export interface SearchHit {

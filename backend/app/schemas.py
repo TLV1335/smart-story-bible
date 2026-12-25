@@ -149,6 +149,7 @@ class ChapterDetailResponse(BaseModel):
     paragraphs: list[ParagraphItem]
     entity_links: list[ChapterEntityMatchItem] = []
     facts: list["FactItem"] = []
+    linked_facts: list["FactItem"] = []
 
 
 class SearchHit(BaseModel):
