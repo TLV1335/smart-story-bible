@@ -2081,6 +2081,11 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                           ? ` · Đã trả ở chương ${clue.resolved_chapter}`
                           : ''}
                       </span>
+                      {clue.evidence_status === 'needs_review' && (
+                        <span className="missing-quote-warning" role="alert">
+                          ⚠ Không xác định được đoạn chứa câu gốc sau khi nhập lại chương. Cần kiểm tra bằng chứng.
+                        </span>
+                      )}
                       {hasQuoteText(clue.quote_text) ? (
                         <span className="clue-quote">“{clue.quote_text}”</span>
                       ) : (

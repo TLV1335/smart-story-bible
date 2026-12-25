@@ -309,6 +309,24 @@ def _process_single_chapter(
         "SELECT id, content_hash FROM paragraphs WHERE chapter_id = ? ORDER BY position ASC",
         (chapter_id,),
     ).fetchall()
+    old_paragraphs = conn.execute(
+        "SELECT id, content FROM paragraphs WHERE chapter_id = ? AND story_id = ?",
+        (chapter_id, story_id),
+    ).fetchall()
+    old_contents = {str(row["id"]): normalize_for_match(str(row["content"])) for row in old_paragraphs}
+    manual_clues = conn.execute(
+        "SELECT id, paragraph_id, quote_text, evidence_status FROM clues "
+        "WHERE chapter_id = ? AND story_id = ? AND origin = 'manual'",
+        (chapter_id, story_id),
+    ).fetchall()
+    # Chỉ bảo vệ manh mối có bằng chứng hợp lệ trước lần nhập hoặc đã chờ kiểm tra.
+    trusted_clues = []
+    for clue in manual_clues:
+        quote = normalize_for_match(str(clue["quote_text"] or ""))
+        old_content = old_contents.get(str(clue["paragraph_id"] or ""), "")
+        if quote and (clue["evidence_status"] == "needs_review" or quote in old_content):
+            trusted_clues.append(clue)
+
     old_ids_by_hash: dict[str, deque[str]] = defaultdict(deque)
     for row in old_rows:
         old_ids_by_hash[row["content_hash"]].append(row["id"])
@@ -333,6 +351,27 @@ def _process_single_chapter(
             (pid, story_id, content),
         )
         new_paragraphs.append((pid, content))
+
+    for clue in trusted_clues:
+        quote = normalize_for_match(str(clue["quote_text"]))
+        matches = [
+            (position, pid) for position, (pid, content) in enumerate(new_paragraphs, 1)
+            if quote in normalize_for_match(content)
+        ]
+        same = next((match for match in matches if match[1] == clue["paragraph_id"]), None)
+        chosen = same or (matches[0] if len(matches) == 1 else None)
+        if chosen:
+            conn.execute(
+                "UPDATE clues SET paragraph_position = ?, paragraph_id = ?, evidence_status = 'valid' "
+                "WHERE id = ? AND story_id = ?",
+                (chosen[0], chosen[1], clue["id"], story_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE clues SET paragraph_position = NULL, paragraph_id = NULL, evidence_status = 'needs_review' "
+                "WHERE id = ? AND story_id = ?",
+                (clue["id"], story_id),
+            )
 
     needs_review = _reanchor_evidences_for_chapter(conn, chapter_id, new_paragraphs)
     from .vectors import refresh_chapter_vectors
@@ -1690,7 +1729,7 @@ def _dedupe_pending_clues(conn: sqlite3.Connection, story_id: str) -> None:
         for row in conn.execute(
             f"""
             SELECT id, content, planted_chapter, chapter_id, paragraph_id,
-                   paragraph_position, quote_text, due_chapter, postpone_reason,
+                   paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
                    thread_id, source_fact_id, is_explicit, created_at
                    {", COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key" if has_origin else ""}
             FROM clues
@@ -1921,7 +1960,7 @@ def _prune_pending_without_evidence(
     pending_clues = conn.execute(
         f"""
         SELECT id, planted_chapter, chapter_id, paragraph_id, quote_text,
-               source_fact_id
+               source_fact_id, evidence_status
                {", COALESCE(origin, '') AS origin" if has_origin else ", '' AS origin"}
         FROM clues
         WHERE story_id = ? AND status = 'pending'
@@ -1932,6 +1971,8 @@ def _prune_pending_without_evidence(
     for row in pending_clues:
         data = dict(row)
         anchored = bool(data.get("chapter_id") or data.get("paragraph_id"))
+        if str(data.get("origin") or "") == "manual" and data.get("evidence_status") == "needs_review":
+            continue
         if str(data.get("origin") or "") == "manual" and not anchored:
             # Ghi chú manual riêng, không neo bằng chứng: giữ.
             continue
@@ -2744,6 +2785,7 @@ def _row_to_clue(
         paragraph_id=data["paragraph_id"],
         paragraph_position=data["paragraph_position"],
         quote_text=data["quote_text"],
+        evidence_status=str(data.get("evidence_status") or "valid"),
         due_chapter=due_chap,
         postpone_reason=postpone_reason,
         lifecycle_state=lifecycle,
@@ -2770,7 +2812,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
         rows = conn.execute(
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+                   chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
                    COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
             FROM clues
             WHERE story_id = ? AND status = ?
@@ -2782,7 +2824,7 @@ def list_clues(conn: sqlite3.Connection, story_id: str, status: str | None = Non
         rows = conn.execute(
             """
             SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-                   chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+                   chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
                    COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
             FROM clues
             WHERE story_id = ?
@@ -2903,7 +2945,7 @@ def create_clue(
     created = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-               chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+               chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
                COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
         FROM clues
         WHERE id = ?
@@ -2946,7 +2988,7 @@ def resolve_clue(
     updated = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-               chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter, postpone_reason,
+               chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter, postpone_reason,
                COALESCE(thread_id, '') AS thread_id, source_fact_id, COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin, COALESCE(clue_key, '') AS clue_key, COALESCE((SELECT NULLIF(f.client_key, '') FROM facts f WHERE f.id = clues.source_fact_id), '') AS source_client_key
         FROM clues
         WHERE id = ?
@@ -3054,7 +3096,7 @@ def get_forgotten_clues(conn: sqlite3.Connection, story_id: str) -> ForgottenClu
     rows = conn.execute(
         """
         SELECT id, story_id, content, planted_chapter, resolved_chapter, status,
-               chapter_id, paragraph_id, paragraph_position, quote_text, due_chapter,
+               chapter_id, paragraph_id, paragraph_position, quote_text, evidence_status, due_chapter,
                postpone_reason, COALESCE(thread_id, '') AS thread_id, source_fact_id,
                COALESCE(is_explicit, 1) AS is_explicit, COALESCE(origin, '') AS origin,
                COALESCE(clue_key, '') AS clue_key,

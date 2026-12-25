@@ -411,6 +411,7 @@ export interface ClueItem {
   paragraph_id: string | null
   paragraph_position: number | null
   quote_text: string
+  evidence_status?: string
   due_chapter?: number | null
   postpone_reason?: string
   lifecycle_state?: 'pending' | 'overdue' | 'postponed' | 'resolved' | string

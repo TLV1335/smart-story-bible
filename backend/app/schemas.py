@@ -274,6 +274,7 @@ class ClueItem(BaseModel):
     paragraph_id: str | None
     paragraph_position: int | None
     quote_text: str
+    evidence_status: str = "valid"
     due_chapter: int | None = None
     postpone_reason: str = ""
     lifecycle_state: str = "pending"
