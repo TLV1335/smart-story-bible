@@ -3169,6 +3169,124 @@ dialog.confirm-delete-dialog::backdrop {
   color: #fecaca;
 }
 
+/* Menu chuột phải trên danh sách chương & tab dữ kiện/liên kết chương */
+.chapter-context-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 216px;
+  max-width: 280px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.chapter-context-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 0.35rem 0.55rem 0.4rem;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 0.15rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chapter-context-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 500;
+  padding: 0.48rem 0.6rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.chapter-context-item:hover,
+.chapter-context-item:focus-visible {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
+}
+
+.chapter-detail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.chapter-detail-tab {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 0.38rem 0.75rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.chapter-detail-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.chapter-detail-panel {
+  margin-top: 0.6rem;
+}
+
+.linked-fact-item {
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem;
+  background: var(--bg-subtle);
+}
+
+.linked-fact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.chapter-meta-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+  flex: 1 1 auto;
+}
+
+.chapter-meta-btn:hover strong {
+  color: var(--accent);
+}
+
+[data-theme='dark'] .chapter-context-menu {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.52);
+}
+
+[data-theme='dark'] .linked-fact-item {
+  background: rgba(15, 23, 42, 0.5);
+}
+
 /* Hộp xác nhận trong app, thay hộp thoại gốc của trình duyệt */
 dialog.app-confirm-dialog {
   margin: auto;

@@ -214,6 +214,15 @@ export function App() {
   const [contradictionNotice, setContradictionNotice] = useState<string | null>(null)
   const [dismissReasons, setDismissReasons] = useState<Record<string, string>>({})
   const [activeChapter, setActiveChapter] = useState<ChapterDetailResponse | null>(null)
+  const [chapterCardTab, setChapterCardTab] = useState<'facts' | 'links' | 'content'>('facts')
+  const [chapterListMenu, setChapterListMenu] = useState<{
+    id: string
+    number: number
+    title: string
+    x: number
+    y: number
+  } | null>(null)
+  const chapterListMenuRef = useRef<HTMLDivElement | null>(null)
   const [homeChapterSummary, setHomeChapterSummary] = useState<string>('')
   const [selectedInlineEntityId, setSelectedInlineEntityId] = useState<string | null>(null)
   const [highlightedParagraphId, setHighlightedParagraphId] = useState<string | null>(null)
@@ -1232,6 +1241,29 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }
 
+  useEffect(() => {
+    if (!chapterListMenu) return
+    const handleOutside = (ev: globalThis.MouseEvent) => {
+      if (chapterListMenuRef.current && !chapterListMenuRef.current.contains(ev.target as Node)) {
+        setChapterListMenu(null)
+      }
+    }
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setChapterListMenu(null)
+    }
+    const close = () => setChapterListMenu(null)
+    window.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEsc)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEsc)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [chapterListMenu])
+
   return (
     <div className="app-shell">
       <header className="top-bar">
@@ -1471,7 +1503,17 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 overview?.title ?? stories.find((s) => s.id === selectedStoryId)?.title ?? 'Truyện đang chọn'
               }
               activeChapterId={activeChapter?.id ?? null}
-              onSelectChapter={(cid) => void handleOpenChapter(cid)}
+              onSelectChapter={(cid) => {
+                setActiveTab('overview')
+                setChapterCardTab('facts')
+                void handleOpenChapter(cid, null, false)
+              }}
+              onReadChapter={(cid) => void handleOpenChapter(cid, null, true)}
+              onOpenChapterLinks={(cid) => {
+                setActiveTab('overview')
+                setChapterCardTab('links')
+                void handleOpenChapter(cid, null, false)
+              }}
               onCollapsedChange={setTreeCollapsed}
             />
             <section ref={workspaceScrollRef} aria-live="polite" className="story-workspace">
@@ -1844,7 +1886,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               <section className="panel-card writing-snapshot-card">
                 <div className="reader-header">
                   <div>
-                    <span className="muted-text">Chương đang viết · Chương {activeChapter.number}</span>
+                    <span className="muted-text">Chương đang xem · Chương {activeChapter.number}</span>
                     <h2>{activeChapter.title}</h2>
                   </div>
                   <div className="button-group">
@@ -1853,16 +1895,17 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       className="primary-button"
                       onClick={() => setIsFullscreenReader(true)}
                     >
-                      Đọc tiếp
+                      Đọc toàn văn
                     </button>
                     <button
                       type="button"
                       className="secondary-button"
                       disabled={!activeChapter.prev_chapter_id || busyAction !== null}
-                      onClick={() =>
-                        activeChapter.prev_chapter_id &&
+                      onClick={() => {
+                        if (!activeChapter.prev_chapter_id) return
+                        setChapterCardTab('facts')
                         void handleOpenChapter(activeChapter.prev_chapter_id, null, false)
-                      }
+                      }}
                     >
                       ← Chương trước
                     </button>
@@ -1870,52 +1913,130 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                       type="button"
                       className="secondary-button"
                       disabled={!activeChapter.next_chapter_id || busyAction !== null}
-                      onClick={() =>
-                        activeChapter.next_chapter_id &&
+                      onClick={() => {
+                        if (!activeChapter.next_chapter_id) return
+                        setChapterCardTab('facts')
                         void handleOpenChapter(activeChapter.next_chapter_id, null, false)
-                      }
+                      }}
                     >
                       Chương sau →
                     </button>
                   </div>
                 </div>
-                <div className="snapshot-summary">
-                  <strong>Tóm tắt nhanh:</strong>{' '}
-                  {homeChapterSummary ||
-                    (activeChapter.paragraphs[0]
-                      ? `${activeChapter.paragraphs[0].content.slice(0, 180)}${
-                          activeChapter.paragraphs[0].content.length > 180 ? '…' : ''
-                        }`
-                      : 'Chương này chưa có nội dung.')}{' '}
-                  <span className="muted-text">({activeChapter.paragraphs.length} đoạn)</span>
-                </div>
-                {activeChapter.paragraphs.length > 0 && (
-                  <div className="snapshot-recent-paras">
-                    <strong>Vài đoạn gần nhất:</strong>
-                    {activeChapter.paragraphs.slice(-3).map((para) => (
-                      <p key={para.id} className="snapshot-recent-para">
-                        <span className="para-num">[{para.position}]</span>{' '}
-                        {para.content.length > 220
-                          ? `${para.content.slice(0, 217)}…`
-                          : para.content}
-                      </p>
-                    ))}
-                  </div>
-                )}
 
-                {activeChapter.facts && activeChapter.facts.length > 0 && (
-                  <details className="char-facts-section" style={{ marginTop: '0.85rem' }}>
-                    <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-                      Dữ kiện trong chương ({activeChapter.facts.length} — gồm cả chi tiết chương &amp; ghim mức)
-                    </summary>
-                    <p className="panel-desc" style={{ marginTop: '0.4rem' }}>
-                      Hiển thị cả dữ kiện cốt lõi, mốc và chi tiết chương. Tác giả có thể ghim mức để không bị ghi đè khi nạp lại.
-                    </p>
-                    <ul className="chapter-list">
-                      {activeChapter.facts.map((fact) => renderFactTierRow(fact, false, true))}
-                    </ul>
-                  </details>
-                )}
+                {(() => {
+                  const chapterFacts = activeChapter.facts ?? []
+                  const linkedFacts = activeChapter.linked_facts ?? []
+                  const showLinksTab = linkedFacts.length > 0 || chapterCardTab === 'links'
+                  return (
+                    <>
+                      <div className="chapter-detail-tabs" role="tablist" aria-label="Chế độ xem chương">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={chapterCardTab === 'facts'}
+                          className={chapterCardTab === 'facts' ? 'chapter-detail-tab active' : 'chapter-detail-tab'}
+                          onClick={() => setChapterCardTab('facts')}
+                        >
+                          Dữ kiện chương ({chapterFacts.length})
+                        </button>
+                        {showLinksTab && (
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={chapterCardTab === 'links'}
+                            className={chapterCardTab === 'links' ? 'chapter-detail-tab active' : 'chapter-detail-tab'}
+                            onClick={() => setChapterCardTab('links')}
+                          >
+                            Liên kết ({linkedFacts.length})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={chapterCardTab === 'content'}
+                          className={chapterCardTab === 'content' ? 'chapter-detail-tab active' : 'chapter-detail-tab'}
+                          onClick={() => setChapterCardTab('content')}
+                        >
+                          Tóm tắt &amp; đoạn gần nhất
+                        </button>
+                      </div>
+
+                      {chapterCardTab === 'facts' && (
+                        <div className="chapter-detail-panel" role="tabpanel">
+                          {chapterFacts.length === 0 ? (
+                            <p className="panel-desc" style={{ margin: '0.5rem 0 0' }}>
+                              Chương này chưa có dữ kiện được lọc.
+                            </p>
+                          ) : (
+                            <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                              {chapterFacts.map((fact) => renderFactTierRow(fact, false, true))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
+                      {chapterCardTab === 'links' && (
+                        <div className="chapter-detail-panel" role="tabpanel">
+                          {linkedFacts.length === 0 ? (
+                            <p className="panel-desc" style={{ margin: '0.5rem 0 0' }}>
+                              Chưa có dữ kiện liên kết sang chương khác.
+                            </p>
+                          ) : (
+                            <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                              {linkedFacts.map((fact) => (
+                                <li key={`linked-${fact.id}`} className="linked-fact-item">
+                                  <div className="linked-fact-head">
+                                    <span className="badge-tag">Chương {fact.chapter_number}</span>
+                                    <button
+                                      type="button"
+                                      className="secondary-button compact-button"
+                                      onClick={() => {
+                                        setChapterCardTab('facts')
+                                        void handleOpenChapter(fact.chapter_id, fact.paragraph_id ?? null, false)
+                                      }}
+                                    >
+                                      Mở Ch.{fact.chapter_number}
+                                    </button>
+                                  </div>
+                                  {renderFactTierRow(fact, false, false)}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
+                      {chapterCardTab === 'content' && (
+                        <div className="chapter-detail-panel" role="tabpanel">
+                          <div className="snapshot-summary">
+                            <strong>Tóm tắt nhanh:</strong>{' '}
+                            {homeChapterSummary ||
+                              (activeChapter.paragraphs[0]
+                                ? `${activeChapter.paragraphs[0].content.slice(0, 180)}${
+                                    activeChapter.paragraphs[0].content.length > 180 ? '…' : ''
+                                  }`
+                                : 'Chương này chưa có nội dung.')}{' '}
+                            <span className="muted-text">({activeChapter.paragraphs.length} đoạn)</span>
+                          </div>
+                          {activeChapter.paragraphs.length > 0 && (
+                            <div className="snapshot-recent-paras">
+                              <strong>Vài đoạn gần nhất:</strong>
+                              {activeChapter.paragraphs.slice(-3).map((para) => (
+                                <p key={para.id} className="snapshot-recent-para">
+                                  <span className="para-num">[{para.position}]</span>{' '}
+                                  {para.content.length > 220
+                                    ? `${para.content.slice(0, 217)}…`
+                                    : para.content}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )
+                })()}
               </section>
             )}
 
@@ -2734,8 +2855,33 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               ) : (
                 <ul className="chapter-list">
                   {chapters.map((chap) => (
-                    <li key={chap.id} className="chapter-row">
-                      <div className="chapter-meta">
+                    <li
+                      key={chap.id}
+                      className="chapter-row chapter-row-clickable"
+                      title="Bấm để xem dữ kiện chương · Chuột phải để đọc toàn văn"
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const maxX = Math.max(8, window.innerWidth - 238)
+                        const maxY = Math.max(8, window.innerHeight - 168)
+                        setChapterListMenu({
+                          id: chap.id,
+                          number: chap.number,
+                          title: chap.title,
+                          x: Math.min(Math.max(8, e.clientX), maxX),
+                          y: Math.min(Math.max(8, e.clientY), maxY),
+                        })
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="chapter-meta chapter-meta-btn"
+                        disabled={busyAction !== null}
+                        onClick={() => {
+                          setChapterCardTab('facts')
+                          void handleOpenChapter(chap.id, null, false)
+                        }}
+                      >
                         <strong>{chap.title}</strong>
                         <span className="chapter-sub">
                           {chap.paragraph_count} đoạn · {STATUS_LABELS[chap.status] ?? chap.status}
@@ -2745,15 +2891,18 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                         {chap.error_message && (
                           <span className="chapter-error">{chap.error_message}</span>
                         )}
-                      </div>
+                      </button>
                       <div className="button-group">
                         <button
                           type="button"
                           className="secondary-button"
                           disabled={busyAction !== null}
-                          onClick={() => handleOpenChapter(chap.id)}
+                          onClick={() => {
+                            setChapterCardTab('facts')
+                            void handleOpenChapter(chap.id, null, false)
+                          }}
                         >
-                          Đọc chương
+                          Xem dữ kiện
                         </button>
                         {chap.status === 'error' && (
                           <button
@@ -2769,6 +2918,57 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                     </li>
                   ))}
                 </ul>
+              )}
+              {chapterListMenu && (
+                <div
+                  ref={chapterListMenuRef}
+                  role="menu"
+                  aria-label={`Tùy chọn Chương ${chapterListMenu.number}`}
+                  className="chapter-context-menu"
+                  style={{ left: `${chapterListMenu.x}px`, top: `${chapterListMenu.y}px` }}
+                >
+                  <div className="chapter-context-head">
+                    Ch.{chapterListMenu.number}: {chapterListMenu.title}
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chapter-context-item"
+                    onClick={() => {
+                      const cid = chapterListMenu.id
+                      setChapterListMenu(null)
+                      void handleOpenChapter(cid, null, true)
+                    }}
+                  >
+                    Đọc toàn văn chương
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chapter-context-item"
+                    onClick={() => {
+                      const cid = chapterListMenu.id
+                      setChapterListMenu(null)
+                      setChapterCardTab('facts')
+                      void handleOpenChapter(cid, null, false)
+                    }}
+                  >
+                    Xem dữ kiện chương
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chapter-context-item"
+                    onClick={() => {
+                      const cid = chapterListMenu.id
+                      setChapterListMenu(null)
+                      setChapterCardTab('links')
+                      void handleOpenChapter(cid, null, false)
+                    }}
+                  >
+                    Xem liên kết nhiều chương
+                  </button>
+                </div>
               )}
             </section>
             <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />

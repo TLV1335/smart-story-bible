@@ -678,6 +678,74 @@ def get_chapter_detail(
         (story_id, chapter_id),
     ).fetchall()
     chapter_facts = [_row_to_fact(r) for r in chapter_fact_rows]
+    # Tìm dữ kiện ở các chương khác có liên kết với dữ kiện của chương này
+    linked_ids: set[str] = set()
+    clue_threads: set[str] = set()
+    for fact_item in chapter_facts:
+        for lid in fact_item.linked_fact_ids or []:
+            if lid and lid != fact_item.id:
+                linked_ids.add(lid)
+        if fact_item.clue_thread_id:
+            clue_threads.add(fact_item.clue_thread_id)
+    chapter_fact_ids = {f.id for f in chapter_facts}
+    linked_ids -= chapter_fact_ids
+
+    other_fact_clauses = [
+        "(f.start_chapter <= ? AND f.end_chapter IS NOT NULL AND f.end_chapter >= ? AND f.end_chapter != f.start_chapter)"
+    ]
+    other_params: list[Any] = [story_id, chapter_id, chap_num, chap_num]
+    if linked_ids:
+        placeholders = ",".join("?" for _ in linked_ids)
+        other_fact_clauses.append(f"f.id IN ({placeholders})")
+        other_params.extend(sorted(linked_ids))
+    if clue_threads:
+        placeholders = ",".join("?" for _ in clue_threads)
+        other_fact_clauses.append(f"COALESCE(f.clue_thread_id, '') IN ({placeholders})")
+        other_params.extend(sorted(clue_threads))
+
+    linked_fact_rows = conn.execute(
+        f"""
+        SELECT
+            f.id, f.subject_name, f.predicate, f.object_name,
+            f.start_chapter, f.end_chapter, f.scene_context, f.certainty,
+            f.review_status, f.fact_tier, f.is_tier_pinned,
+            COALESCE(f.importance_level, 'important') AS importance_level,
+            COALESCE(f.is_clue, 0) AS is_clue,
+            COALESCE(f.clue_content, '') AS clue_content,
+            COALESCE(f.clue_thread_id, '') AS clue_thread_id,
+            COALESCE(f.watch_status, 'none') AS watch_status,
+            COALESCE(f.location_name, '') AS location_name,
+            (
+                SELECT GROUP_CONCAT(linked_id)
+                FROM (
+                    SELECT CASE WHEN fl.fact_id = f.id THEN fl.linked_fact_id ELSE fl.fact_id END AS linked_id
+                    FROM fact_links fl
+                    WHERE fl.story_id = f.story_id AND (fl.fact_id = f.id OR fl.linked_fact_id = f.id)
+                )
+            ) AS linked_fact_ids_csv,
+            COALESCE(f.tang, '') AS tang, COALESCE(f.thao_tac, '') AS thao_tac,
+            COALESCE(f.xac_thuc, '') AS xac_thuc, COALESCE(f.do_tin, '') AS do_tin,
+            COALESCE(f.ly_do, '') AS ly_do, f.truoc, f.sau,
+            COALESCE(f.lien_quan, '[]') AS lien_quan,
+            COALESCE(f.client_key, '') AS client_key, COALESCE(f.nguon, '') AS nguon,
+            f.nguoi_cung_cap, COALESCE(f.chu_the, '[]') AS chu_the,
+            f.evidence_type,
+            f.review_note, f.reviewed_at, f.world_truth, f.character_knowledge_note,
+            f.reader_seen_note, f.reader_seen_chapter,
+            e.chapter_id, c.number AS chapter_number, e.paragraph_id,
+            p.position AS paragraph_position, e.quote_text, e.status AS evidence_status
+        FROM facts f
+        JOIN evidences e ON e.id = f.evidence_id
+        JOIN chapters c ON c.id = e.chapter_id
+        LEFT JOIN paragraphs p ON p.id = e.paragraph_id
+        WHERE f.story_id = ? AND e.chapter_id != ? AND f.review_status = 'approved'
+          AND ({' OR '.join(other_fact_clauses)})
+        ORDER BY c.number ASC, COALESCE(p.position, 0) ASC, f.created_at ASC
+        """,
+        tuple(other_params),
+    ).fetchall()
+    linked_facts = [_row_to_fact(r) for r in linked_fact_rows]
+
     return ChapterDetailResponse(
         id=chap["id"],
         story_id=chap["story_id"],
@@ -698,6 +766,7 @@ def get_chapter_detail(
         ],
         entity_links=entity_links,
         facts=chapter_facts,
+        linked_facts=linked_facts,
     )
 
 
