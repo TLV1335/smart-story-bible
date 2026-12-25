@@ -285,10 +285,10 @@ def _query_abstract_profile_citations(
                 matched_edge_names.add(normed)
         if ed["is_directed"] and ed["direction_source"] and ed["direction_target"]:
             inferences.append(
-                f"Quan hệ {ed['direction_source']} → {ed['direction_target']} có nhãn “{ed['short_label']}” (cán cân lệch rõ về phía dẫn dắt)."
+                f"Ghi chú quan hệ trong hồ sơ: {ed['direction_source']} → {ed['direction_target']} có nhãn “{ed['short_label']}” (chưa đối chiếu câu gốc)."
             )
         else:
-            inferences.append(f"Hồ sơ quan hệ {pair_label}: {ed['short_label']}.")
+            inferences.append(f"Ghi chú quan hệ trong hồ sơ {pair_label}: {ed['short_label']} (chưa đối chiếu câu gốc).")
 
     # 2. Dữ kiện quan hệ / thỏa thuận / quyền lực trong kho
     ev_expr = _evidence_type_select_expr(conn)
@@ -374,16 +374,9 @@ def _query_abstract_profile_citations(
             continue
         if keywords and kw_hits == 0 and not (is_abstract and ("tuyến" in lower_q or "diễn biến" in lower_q or "quyền" in lower_q)):
             continue
-        inferences.append(f"Tuyến “{td['thread_name']}” (Ch. {td['chapter_number']}): {td['summary']}")
-        manifest.append(
-            SourceManifestEntry(
-                source_kind="thread",
-                source_id=str(td["id"]),
-                chapter_number=int(td["chapter_number"]),
-                paragraph_position=None,
-                evidence_type="narrator",
-                quote_text=str(td["summary"]),
-            )
+        inferences.append(
+            f"Ghi chú tuyến “{td['thread_name']}” (Ch. {td['chapter_number']}): {td['summary']} "
+            "(chưa đối chiếu câu gốc)."
         )
 
     return scored_citations, manifest, inferences
@@ -546,7 +539,7 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
         if len(citations) >= MAX_STRONG_CITATIONS:
             break
 
-    if not citations and not inferences:
+    if not citations:
         return QaAnswerResponse(
             story_id=story_id,
             question=cleaned,
@@ -555,8 +548,8 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
             citations=[],
             conclusion="Chưa có dữ kiện đủ căn cứ trong truyện cho câu hỏi này.",
             evidence_summary=[],
-            inferences=[],
-            missing_data=["Chưa có đoạn văn, dữ kiện hay hồ sơ quan hệ nào đạt ngưỡng tin cậy cho câu hỏi này."],
+            inferences=inferences,
+            missing_data=["Chưa có câu gốc hợp lệ để đối chiếu câu hỏi; các ghi chú chỉ là thông tin tham khảo."],
             source_manifest=[],
             retrieval_mode="abstract_hybrid" if is_abstract else "specific",
         )
@@ -568,17 +561,10 @@ def answer_question(conn: sqlite3.Connection, story_id: str, question: str) -> Q
         + f" [{c.evidence_type}]: {c.summary}"
         for c in citations[:MAX_STRONG_CITATIONS]
     ]
-    if is_abstract and inferences:
-        conclusion = inferences[0]
-    elif citations:
-        conclusion = f"Tìm thấy {len(citations)} căn cứ mạnh: {'; '.join(c.summary for c in citations[:MAX_STRONG_CITATIONS])}."
-    else:
-        conclusion = inferences[0]
+    conclusion = f"Tìm thấy {len(citations)} căn cứ mạnh: {'; '.join(c.summary for c in citations[:MAX_STRONG_CITATIONS])}."
 
     missing: list[str] = []
-    if not citations:
-        missing.append("Chưa có câu trích trực tiếp; chỉ có ghi chú tổng hợp tuyến.")
-    elif is_abstract and not inferences:
+    if is_abstract and not inferences:
         missing.append("Chưa có hồ sơ tóm tắt cán cân quan hệ; chỉ dựa trên dữ kiện rời.")
 
     return QaAnswerResponse(
