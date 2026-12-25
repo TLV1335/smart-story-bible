@@ -2816,6 +2816,7 @@ def gateway_put_character_snapshot_route(
     x_agent_token: str | None = Header(default=None, alias="X-Agent-Token"),
 ):
     conn = get_connection(request.app.state.db_path)
+    token_record = None
     try:
         token_record = verify_agent_access(conn, story_id, x_agent_token, "write", required_op="write_profiles")
         result = upsert_character_snapshot(
@@ -2839,10 +2840,15 @@ def gateway_put_character_snapshot_route(
         return result
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (LookupError, ValueError) as exc:
+        if token_record is not None:
+            record_agent_audit(
+                conn, story_id, token_record["agent_name"], token_record["id"],
+                "write", "snapshot", f"{character_id}:{chapter_number}", "denied",
+                "Từ chối trạng thái nhân vật vì dữ liệu hoặc bằng chứng không hợp lệ.",
+            )
+        status_code = 404 if isinstance(exc, LookupError) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     finally:
         conn.close()
 
