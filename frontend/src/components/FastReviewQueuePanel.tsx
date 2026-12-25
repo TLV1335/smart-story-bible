@@ -331,7 +331,7 @@ export function FastReviewQueuePanel({
                       <button
                         type="button"
                         className="primary-button"
-                        disabled={busyAction !== null || localBusy}
+                        disabled={busyAction !== null || localBusy || fact.evidence_status !== 'valid'}
                         onClick={() => onReviewFact(fact.id, 'approved')}
                       >
                         Duyệt

@@ -26,6 +26,8 @@ def test_reimport_preserves_pending_fact_with_lost_evidence(tmp_path: Path) -> N
         queue = client.get(f'/api/stories/{story}/facts/review-queue?status=pending')
         assert queue.status_code == 200
         assert [(item['id'], item['evidence_status']) for item in queue.json()['facts']] == [(fact_id, 'needs_review')]
+        approval = client.post(f'/api/stories/{story}/facts/{fact_id}/review', json={'decision': 'approved', 'note': ''})
+        assert approval.status_code == 400
         assert client.get(f'/api/stories/{story}/clues').status_code == 200
         conn = get_connection(db)
         try:
@@ -36,3 +38,5 @@ def test_reimport_preserves_pending_fact_with_lost_evidence(tmp_path: Path) -> N
         assert import_chapter('# Chương 1: Mẫu\n\nMai nghi Thanh giữ chìa khóa.').status_code == 200
         restored = client.get(f'/api/stories/{story}/facts/review-queue?status=pending').json()['facts']
         assert [(item['id'], item['evidence_status']) for item in restored] == [(fact_id, 'valid')]
+        approval = client.post(f'/api/stories/{story}/facts/{fact_id}/review', json={'decision': 'approved', 'note': ''})
+        assert approval.status_code == 200

@@ -4065,11 +4065,15 @@ def review_fact(
     note: str,
 ) -> FactItem | None:
     existing = conn.execute(
-        "SELECT id FROM facts WHERE id = ? AND story_id = ?",
+        "SELECT f.id, e.status AS evidence_status FROM facts f "
+        "LEFT JOIN evidences e ON e.id = f.evidence_id "
+        "WHERE f.id = ? AND f.story_id = ?",
         (fact_id, story_id),
     ).fetchone()
     if existing is None:
         return None
+    if decision == "approved" and existing["evidence_status"] != "valid":
+        raise ValueError("Chưa thể duyệt: câu gốc cần được kiểm tra lại.")
 
     with conn:
         conn.execute(
