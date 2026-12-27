@@ -4938,3 +4938,327 @@ dialog.app-confirm-dialog::backdrop {
     justify-self: center;
   }
 }
+
+/* ===== Knowledge Matrix (GĐ 3) ===== */
+.km-panel {
+  margin-top: 1rem;
+}
+
+.km-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.km-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.km-slider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.km-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+
+.km-legend-irony {
+  color: #d97706;
+  font-weight: 600;
+}
+
+.km-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.km-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.km-table th,
+.km-table td {
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.km-table thead th {
+  background: var(--surface-alt);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.km-fact-cell {
+  min-width: 180px;
+  max-width: 260px;
+}
+
+.km-fact-title {
+  display: block;
+  font-weight: 600;
+}
+
+.km-fact-sub {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.km-cell-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.km-cell-btn:hover {
+  border-color: var(--accent);
+}
+
+.km-cell-known {
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.km-cell-suspected {
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.km-cell-false {
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.km-cell-unknown {
+  opacity: 0.75;
+}
+
+.km-cell-irony {
+  border: 1.5px solid #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.18);
+}
+
+.km-irony-mark {
+  font-size: 0.72rem;
+}
+
+.km-detail-bar {
+  margin-top: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.km-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.km-detail-note {
+  margin: 0 0 0.5rem;
+  font-size: 0.88rem;
+}
+
+.km-detail-quote {
+  margin: 0 0 0.6rem;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+  font-style: italic;
+  font-size: 0.85rem;
+}
+
+/* ===== Command Palette Ctrl+K (GĐ 4) ===== */
+.cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(8, 10, 16, 0.55);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 1rem 1rem;
+}
+
+.cmdk-modal {
+  width: 100%;
+  max-width: 780px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.cmdk-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.cmdk-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.96rem;
+  outline: none;
+}
+
+.cmdk-kbd {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.cmdk-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.cmdk-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  min-height: 280px;
+  max-height: 56vh;
+}
+
+.cmdk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.4rem;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+
+.cmdk-empty {
+  padding: 1rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.cmdk-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.cmdk-item.active,
+.cmdk-item:hover {
+  background: var(--surface-alt);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.cmdk-item-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmdk-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.cmdk-badge {
+  display: inline-block;
+  padding: 0.08rem 0.4rem;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.cmdk-preview {
+  padding: 0.9rem 1rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.cmdk-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cmdk-preview-body {
+  margin: 0;
+  font-size: 0.88rem;
+  white-space: pre-line;
+}
+
+.cmdk-preview-quote {
+  margin: 0;
+  padding-left: 0.7rem;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+  font-style: italic;
+  font-size: 0.84rem;
+}
+
+@media (max-width: 768px) {
+  .cmdk-body {
+    grid-template-columns: 1fr;
+  }
+  .cmdk-list {
+    border-right: none;
+  }
+  .cmdk-preview {
+    display: none;
+  }
+}

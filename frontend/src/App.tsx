@@ -79,9 +79,11 @@ import {
   inspectFactsJsonFile,
   type DropzoneFileEntry,
 } from './components/FileDropzone'
+import { CommandPalette } from './components/CommandPalette'
 import { ForeshadowingGapsPanel } from './components/ForeshadowingGapsPanel'
 import { FullscreenReader } from './components/FullscreenReader'
 import { ImportBatchesPanel } from './components/ImportBatchesPanel'
+import { KnowledgeMatrixPanel } from './components/KnowledgeMatrixPanel'
 import { SourceQuoteDialog } from './components/SourceQuoteDialog'
 import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
@@ -290,6 +292,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   const [loginUsername, setLoginUsername] = useState('tacgia')
   const [loginPassword, setLoginPassword] = useState('')
   const [showCreateStory, setShowCreateStory] = useState(false)
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [newStoryTitle, setNewStoryTitle] = useState('')
   const [newStoryAuthor, setNewStoryAuthor] = useState('')
   const [storyPendingDelete, setStoryPendingDelete] = useState<StorySummary | null>(null)
@@ -1360,6 +1363,17 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
     }
   }, [chapterListMenu])
 
+  useEffect(() => {
+    const onGlobalKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandPaletteOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
+  }, [])
+
   return (
     <div className="app-shell">
       <header className="top-bar">
@@ -1398,6 +1412,14 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               ))
             )}
           </select>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setCommandPaletteOpen(true)}
+            title="Tìm nhanh dữ kiện, nhân vật, manh mối (Ctrl+K)"
+          >
+            Tìm nhanh (Ctrl+K)
+          </button>
           <button
             type="button"
             className="secondary-button"
@@ -2187,6 +2209,12 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               busyAction={busyAction}
               onOpenSource={(chapId, paraId) => void handleOpenSourcePopup(chapId, paraId)}
               onReviewFact={(factId, decision) => void handleReviewFact(factId, decision)}
+            />
+            <KnowledgeMatrixPanel
+              facts={approvedFacts}
+              characters={characters}
+              maxChapter={chapters.length > 0 ? chapters[chapters.length - 1].number : 1}
+              onOpenSource={(chapId, paraId) => void handleOpenSourcePopup(chapId, paraId)}
             />
 
             <section className="panel-card">
@@ -3217,6 +3245,26 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
         }}
       />
 
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        chapters={chapters}
+        characters={characters}
+        facts={approvedFacts}
+        clues={clues}
+        onSelectChapter={(cid) => {
+          setActiveTab('overview')
+          setChapterCardTab('facts')
+          void handleOpenChapter(cid, null, false)
+        }}
+        onSelectCharacter={(charId) => {
+          setActiveTab('characters')
+          void handleOpenCharacter(charId)
+        }}
+        onSelectSource={(chapId, paraId) => {
+          void handleOpenSourcePopup(chapId, paraId)
+        }}
+      />
       <DeleteStoryConfirmDialog
         story={storyPendingDelete}
         chapterCount={
