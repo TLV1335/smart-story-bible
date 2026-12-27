@@ -376,7 +376,7 @@ export function FastReviewQueuePanel({
                       <button
                         type="button"
                         className="primary-button"
-                        disabled={busyAction !== null || localBusy || fact.evidence_status !== 'valid'}
+                        disabled={busyAction === `review-${fact.id}` || localBusy || fact.evidence_status !== 'valid'}
                         onClick={() => onReviewFact(fact.id, 'approved')}
                       >
                         Duyệt
@@ -384,7 +384,7 @@ export function FastReviewQueuePanel({
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={busyAction !== null || localBusy}
+                        disabled={busyAction === `review-${fact.id}` || localBusy}
                         onClick={() => onReviewFact(fact.id, 'rejected')}
                       >
                         Bỏ qua
@@ -395,7 +395,7 @@ export function FastReviewQueuePanel({
                     <button
                       type="button"
                       className="secondary-button"
-                      disabled={busyAction !== null || localBusy}
+                      disabled={busyAction === `review-${fact.id}` || localBusy}
                       onClick={() => onReviewFact(fact.id, 'pending')}
                     >
                       Hoàn tác về chờ duyệt

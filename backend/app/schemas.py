@@ -382,6 +382,7 @@ class FactImportItem(BaseModel):
     nguon: str = ""
     nguoi_cung_cap: str | None = None
     chu_the: list[str] = []
+    short_title: str = ""
 
 
 class FactImportRequest(BaseModel):
@@ -459,6 +460,7 @@ class FactItem(BaseModel):
     nguon: str = ""
     nguoi_cung_cap: str | None = None
     chu_the: list[str] = []
+    short_title: str = ""
 
 
 class FactKnowledgeLayersUpdateRequest(BaseModel):
@@ -486,6 +488,7 @@ class FactInlineUpdateRequest(BaseModel):
     certainty: str = "confirmed"
     tang: str | None = None
     clue_content: str | None = None
+    short_title: str | None = None
 
 
 class FactTierUpdateRequest(BaseModel):

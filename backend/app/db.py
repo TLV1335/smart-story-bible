@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS facts (
     nguon TEXT NOT NULL DEFAULT '',
     nguoi_cung_cap TEXT,
     chu_the TEXT NOT NULL DEFAULT '[]',
+    short_title TEXT NOT NULL DEFAULT '',
     evidence_id TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
@@ -670,6 +671,7 @@ def _ensure_fact_columns(conn: sqlite3.Connection) -> None:
         ("nguon", "ALTER TABLE facts ADD COLUMN nguon TEXT NOT NULL DEFAULT ''"),
         ("nguoi_cung_cap", "ALTER TABLE facts ADD COLUMN nguoi_cung_cap TEXT"),
         ("chu_the", "ALTER TABLE facts ADD COLUMN chu_the TEXT NOT NULL DEFAULT '[]'"),
+        ("short_title", "ALTER TABLE facts ADD COLUMN short_title TEXT NOT NULL DEFAULT ''"),
     )
     for col, sql in migrations:
         if col not in existing:

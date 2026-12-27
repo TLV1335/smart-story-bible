@@ -15,6 +15,7 @@ from typing import Any
 from app.db import DEFAULT_DB_PATH
 from app.fact_jsonl import (
     adapt_jsonl_to_fact_import,
+    derive_short_title,
     fact_generates_clue,
     tokenize_text,
     validate_fact_import_item_fields,
@@ -3336,6 +3337,7 @@ _FACT_BASE_SELECT = """
             COALESCE(f.lien_quan, '[]') AS lien_quan,
             COALESCE(f.client_key, '') AS client_key, COALESCE(f.nguon, '') AS nguon,
             f.nguoi_cung_cap, COALESCE(f.chu_the, '[]') AS chu_the,
+            COALESCE(f.short_title, '') AS short_title,
             f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
@@ -3413,6 +3415,11 @@ def _row_to_fact(row: sqlite3.Row) -> FactItem:
         nguon=str(data.get("nguon") or ""),
         nguoi_cung_cap=str(data["nguoi_cung_cap"]) if data.get("nguoi_cung_cap") else None,
         chu_the=_parse_json_str_list(data.get("chu_the")),
+        short_title=derive_short_title(
+            str(data.get("short_title") or ""),
+            data["subject_name"],
+            data["predicate"],
+        ),
     )
 
 
@@ -3907,10 +3914,10 @@ def import_facts(
                     watch_status, location_name, evidence_type,
                     world_truth, character_knowledge_note, reader_seen_note, reader_seen_chapter,
                     tang, thao_tac, xac_thuc, do_tin, ly_do, truoc, sau, lien_quan,
-                    client_key, nguon, nguoi_cung_cap, chu_the,
+                    client_key, nguon, nguoi_cung_cap, chu_the, short_title,
                     evidence_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fact_id,
@@ -3953,6 +3960,7 @@ def import_facts(
                         [name.strip() for name in item.chu_the if name.strip()],
                         ensure_ascii=False,
                     ),
+                    (item.short_title or "").strip(),
                     ev_id,
                 ),
             )
@@ -4007,6 +4015,11 @@ def import_facts(
                     nguon=(item.nguon or "").strip().lower(),
                     nguoi_cung_cap=(item.nguoi_cung_cap or "").strip() or None,
                     chu_the=[name.strip() for name in item.chu_the if name.strip()],
+                    short_title=derive_short_title(
+                        item.short_title,
+                        item.subject.strip(),
+                        item.relation.strip(),
+                    ),
                 )
             )
             seen_batch_keys[batch_key] = fact_id
@@ -4304,6 +4317,7 @@ def update_fact_inline(
     certainty: str,
     tang: str | None = None,
     clue_content: str | None = None,
+    short_title: str | None = None,
 ) -> FactItem | None:
     existing = conn.execute(
         "SELECT id FROM facts WHERE id = ? AND story_id = ?",
@@ -4327,6 +4341,9 @@ def update_fact_inline(
     if clue_content is not None:
         updates.append("clue_content = ?")
         params.append(clue_content.strip())
+    if short_title is not None:
+        updates.append("short_title = ?")
+        params.append(short_title.strip())
     params.extend([fact_id, story_id])
     with conn:
         conn.execute(
@@ -4559,6 +4576,7 @@ def list_foreshadowing_gaps(conn: sqlite3.Connection, story_id: str) -> list[Fac
             COALESCE(f.lien_quan, '[]') AS lien_quan,
             COALESCE(f.client_key, '') AS client_key, COALESCE(f.nguon, '') AS nguon,
             f.nguoi_cung_cap, COALESCE(f.chu_the, '[]') AS chu_the,
+            COALESCE(f.short_title, '') AS short_title,
             f.evidence_type, f.review_note, f.reviewed_at,
             f.world_truth, f.character_knowledge_note, f.reader_seen_note, f.reader_seen_chapter,
             e.chapter_id, c.number AS chapter_number, e.paragraph_id,
