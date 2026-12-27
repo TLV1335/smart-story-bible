@@ -862,7 +862,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
   function renderFactTierRow(fact: FactItem, includeChapterLabel: boolean, showOpenSource: boolean) {
     return (
-      <li key={fact.id} className="chapter-row">
+      <li key={fact.id} className="chapter-row fact-row">
         <div className="chapter-meta">
           <strong>
             {fact.subject} — {fact.relation}
@@ -905,9 +905,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             </span>
           )}
         </div>
-        <div className="button-group">
+        <div className="button-group fact-row-actions">
           <select
-            className="story-select"
+            className="story-select fact-tier-select"
             aria-label={`Chọn mức dữ kiện ${fact.subject}`}
             value={
               fact.fact_tier === 'core' ||
@@ -2824,7 +2824,20 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             )}
 
             {activeTab === 'overview' && (
-              <>
+              <div className="overview-folds-group">
+                <details className="overview-fold">
+                  <summary className="overview-fold-summary">
+                    <span className="overview-fold-title">Nhập chương &amp; Nạp dữ kiện</span>
+                    <span className="overview-fold-badges">
+                      {chapterQueueStatus && (chapterQueueStatus.queued + chapterQueueStatus.pending) > 0 && (
+                        <span className="overview-fold-badge overview-fold-badge--warn">
+                          {chapterQueueStatus.queued + chapterQueueStatus.pending} đang chờ
+                        </span>
+                      )}
+                      <span className="overview-fold-badge">JSON · TXT · DOCX</span>
+                    </span>
+                  </summary>
+                  <div className="overview-fold-body">
             <section className="panel-card">
               <h2>Nạp dữ kiện do Muse rút (tệp JSON)</h2>
               <p className="panel-desc">
@@ -3022,7 +3035,17 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 </div>
               )}
             </section>
+                  </div>
+                </details>
 
+                <details className="overview-fold">
+                  <summary className="overview-fold-summary">
+                    <span className="overview-fold-title">Danh sách chương trong kho</span>
+                    <span className="overview-fold-badges">
+                      <span className="overview-fold-badge">{chapters.length} chương</span>
+                    </span>
+                  </summary>
+                  <div className="overview-fold-body">
             <section className="panel-card">
               <h2>Danh sách chương trong kho ({chapters.length})</h2>
               {chapters.length === 0 ? (
@@ -3146,12 +3169,45 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 </div>
               )}
             </section>
+                  </div>
+                </details>
+
+                <details className="overview-fold">
+                  <summary className="overview-fold-summary">
+                    <span className="overview-fold-title">Nhật ký ghi theo lô &amp; Quay lui</span>
+                    <span className="overview-fold-badges">
+                      <span className="overview-fold-badge">Lịch sử nhập</span>
+                    </span>
+                  </summary>
+                  <div className="overview-fold-body">
             <ImportBatchesPanel storyId={selectedStoryId} onRolledBack={() => void loadStoryDetails(selectedStoryId)} />
+                  </div>
+                </details>
+
+                <details className="overview-fold">
+                  <summary className="overview-fold-summary">
+                    <span className="overview-fold-title">Sức khỏe truyện &amp; Lưới tuyến</span>
+                    <span className="overview-fold-badges">
+                      <span className="overview-fold-badge">{overview ? overview.pending_clue_count : 0} manh mối treo</span>
+                    </span>
+                  </summary>
+                  <div className="overview-fold-body">
             <StoryHealthAndPlotPanel
               storyId={selectedStoryId}
               activeChapterId={activeChapter?.id ?? null}
               onOpenChapter={(chapId) => void handleOpenChapter(chapId)}
             />
+                  </div>
+                </details>
+
+                <details className="overview-fold">
+                  <summary className="overview-fold-summary">
+                    <span className="overview-fold-title">Xuất dữ liệu, Phiên bản &amp; Quản lý kho</span>
+                    <span className="overview-fold-badges">
+                      <span className="overview-fold-badge">Sao lưu · Xóa</span>
+                    </span>
+                  </summary>
+                  <div className="overview-fold-body">
             <ExportAndVersionsPanel
               storyId={selectedStoryId}
               onRolledBack={() => loadStoryDetails(selectedStoryId)}
@@ -3187,7 +3243,9 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                 </section>
               )
             })()}
-              </>
+                  </div>
+                </details>
+              </div>
             )}
               </>
             )}
