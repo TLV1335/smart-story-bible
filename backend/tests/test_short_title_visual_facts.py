@@ -15,7 +15,7 @@ from app.main import create_app
 
 def test_derive_short_title_explicit_and_fallback() -> None:
     assert derive_short_title("  Chìa khóa đồng bị mất  ", "Linh", "đánh rơi chìa khóa") == "Chìa khóa đồng bị mất"
-    assert derive_short_title("", "Linh", "tìm thấy chìa khóa đồng") == "Linh tìm thấy chìa khóa đồng"
+    assert derive_short_title("", "Linh", "tìm thấy chìa khóa đồng") == "Linh — tìm thấy chìa khóa đồng"
     assert derive_short_title("", "Linh", "Linh mở cửa kho cũ") == "Linh mở cửa kho cũ"
 
     long_title = derive_short_title(

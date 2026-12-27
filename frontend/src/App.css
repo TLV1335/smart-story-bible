@@ -5262,3 +5262,374 @@ dialog.app-confirm-dialog::backdrop {
     display: none;
   }
 }
+
+/* ===== UI Polish & Overview Dashboard Overhaul ===== */
+
+/* 1. Consistent 2-column grid on fact & chapter rows + compact tier dropdown */
+.chapter-list > .chapter-row,
+.chapter-detail-panel .chapter-row,
+.fact-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem 1rem;
+}
+
+.chapter-list > .chapter-row > .chapter-meta,
+.chapter-detail-panel .chapter-row > .chapter-meta,
+.fact-row > .chapter-meta {
+  min-width: 0;
+}
+
+.chapter-list > .chapter-row > .button-group,
+.chapter-detail-panel .chapter-row > .button-group,
+.fact-row-actions {
+  justify-self: end;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.fact-row .fact-tier-select,
+.chapter-detail-panel .story-select,
+.fact-tier-select {
+  width: auto;
+  min-width: 0;
+  max-width: 150px;
+  padding: 0.35rem 1.8rem 0.35rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 768px) {
+  .chapter-list > .chapter-row,
+  .chapter-detail-panel .chapter-row,
+  .fact-row {
+    grid-template-columns: 1fr;
+  }
+
+  .chapter-list > .chapter-row > .button-group,
+  .chapter-detail-panel .chapter-row > .button-group,
+  .fact-row-actions {
+    justify-self: start;
+    flex-wrap: wrap;
+  }
+}
+
+/* 2. Full untrimmed title in VisualFactsBoard Detail Drawer */
+.vfb-drawer-full-title {
+  margin: 0.25rem 0 0;
+  font-size: 1.08rem;
+  line-height: 1.38;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* 3. Collapsible Overview Dashboard sections (.overview-fold) */
+.overview-folds-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.overview-fold {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.overview-fold:hover {
+  border-color: var(--border-strong);
+}
+
+.overview-fold[open] {
+  border-color: var(--accent-border);
+}
+
+.overview-fold-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.25rem;
+  cursor: pointer;
+  user-select: none;
+  background: var(--bg-surface);
+  transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.overview-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.overview-fold-summary::before {
+  content: '▸';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-right: 0.45rem;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  flex-shrink: 0;
+}
+
+.overview-fold[open] > .overview-fold-summary::before {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.overview-fold-summary:hover {
+  background: var(--bg-subtle);
+}
+
+.overview-fold-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.overview-fold-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.overview-fold-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.overview-fold-badge--warn {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.3);
+}
+
+.overview-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.85rem 1.25rem 1.25rem;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  animation: overview-fold-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.overview-fold-body > .panel-card {
+  box-shadow: none;
+  margin: 0;
+}
+
+@media (max-width: 768px) {
+  .overview-fold-summary {
+    padding: 0.8rem 0.95rem;
+    flex-wrap: wrap;
+  }
+
+  .overview-fold-body {
+    padding: 0.75rem 0.8rem 1rem;
+  }
+}
+
+/* 4. GPU-composited snappy transitions & entrance animations */
+@keyframes overview-fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vfb-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vfb-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes cmdk-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cmdk-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.vfb-card {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.vfb-chip {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vfb-string-path {
+  animation: vfb-draw-string 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.entity-drawer-backdrop {
+  animation: vfb-backdrop-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.entity-slide-drawer,
+.vfb-detail-drawer {
+  animation: vfb-drawer-in 210ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.cmdk-backdrop {
+  animation: cmdk-backdrop-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cmdk-modal {
+  animation: cmdk-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.review-action-toast {
+  animation: toast-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+/* Crisp dark-mode elevation & hairline 1px borders */
+[data-theme='dark'] .overview-fold {
+  background: #131c2e;
+  border-color: rgba(148, 163, 184, 0.16);
+  box-shadow: 0 2px 10px rgba(2, 6, 23, 0.32);
+}
+
+[data-theme='dark'] .overview-fold:hover {
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+[data-theme='dark'] .overview-fold[open] {
+  border-color: rgba(96, 165, 250, 0.42);
+}
+
+[data-theme='dark'] .overview-fold-summary {
+  background: #131c2e;
+}
+
+[data-theme='dark'] .overview-fold-summary:hover {
+  background: #1a253b;
+}
+
+[data-theme='dark'] .overview-fold-badge {
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+[data-theme='dark'] .overview-fold-badge--warn {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+[data-theme='dark'] .overview-fold-body {
+  background: #0f172a;
+  border-top-color: rgba(148, 163, 184, 0.14);
+}
+
+[data-theme='dark'] .entity-slide-drawer,
+[data-theme='dark'] .vfb-detail-drawer {
+  background: #131c2e;
+  border-left: 1px solid rgba(148, 163, 184, 0.18);
+  box-shadow: -12px 0 36px rgba(2, 6, 23, 0.55);
+}
+
+[data-theme='dark'] .cmdk-modal {
+  border-color: rgba(148, 163, 184, 0.2);
+  box-shadow: 0 24px 60px rgba(2, 6, 23, 0.65);
+}
+
+[data-theme='dark'] .stat-card,
+[data-theme='dark'] .panel-card {
+  border-color: rgba(148, 163, 184, 0.15);
+}
+
+/* Reduced motion: disable all polish animations cleanly */
+@media (prefers-reduced-motion: reduce) {
+  .overview-fold,
+  .overview-fold-summary,
+  .overview-fold-summary::before,
+  .vfb-card,
+  .vfb-chip {
+    transition: none;
+  }
+
+  .overview-fold-body,
+  .entity-drawer-backdrop,
+  .entity-slide-drawer,
+  .vfb-detail-drawer,
+  .cmdk-backdrop,
+  .cmdk-modal,
+  .review-action-toast,
+  .vfb-string-path {
+    animation: none;
+  }
+}

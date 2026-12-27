@@ -228,7 +228,7 @@ def derive_short_title(
         if clean_relation.lower().startswith(clean_subject.lower()):
             combined = clean_relation
         else:
-            combined = f"{clean_subject} {clean_relation}"
+            combined = f"{clean_subject} — {clean_relation}"
     else:
         combined = clean_subject or clean_relation
     if len(combined) <= max_len:

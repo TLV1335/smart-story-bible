@@ -39,6 +39,14 @@ const LAYER_META: Record<
 
 const OVERDUE_CHAPTER_GAP = 20
 
+function getFactFullTitle(fact: FactItem): string {
+  const subject = (fact.subject ?? '').trim()
+  const relation = (fact.relation ?? '').trim()
+  const object = (fact.object ?? '').trim()
+  const parts = [subject, relation, object].filter(Boolean)
+  return parts.length > 0 ? parts.join(' — ') : 'Dữ kiện chưa đặt tên'
+}
+
 function getFactShortTitle(fact: FactItem): string {
   const explicit = (fact.short_title ?? '').trim()
   if (explicit) return explicit
@@ -48,7 +56,7 @@ function getFactShortTitle(fact: FactItem): string {
   if (subject && relation) {
     combined = relation.toLowerCase().startsWith(subject.toLowerCase())
       ? relation
-      : `${subject} ${relation}`
+      : `${subject} — ${relation}`
   } else {
     combined = subject || relation || 'Dữ kiện chưa đặt tên'
   }
@@ -590,7 +598,7 @@ export function VisualFactsBoard({
             className="entity-slide-drawer vfb-detail-drawer"
             role="dialog"
             aria-modal="true"
-            aria-label={`Chi tiết dữ kiện: ${getFactShortTitle(selectedFact)}`}
+            aria-label={`Chi tiết dữ kiện: ${getFactFullTitle(selectedFact)}`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="entity-drawer-header">
@@ -613,7 +621,7 @@ export function VisualFactsBoard({
                     <span className="vfb-pill vfb-pill-overdue">⚠ Im lặng ≥ 20 chương</span>
                   )}
                 </div>
-                <h3>{getFactShortTitle(selectedFact)}</h3>
+                <h3 className="vfb-drawer-full-title">{getFactFullTitle(selectedFact)}</h3>
               </div>
               <button
                 type="button"
