@@ -56,6 +56,8 @@ KNOWN_FIELDS = frozenset(
         "lien_quan",
         "clue_content",
         "watch_status",
+        "ten_ngan",
+        "short_title",
         # Trường phụ tùy chọn để adapter xác định đoạn khi không có văn bản truyện.
         "paragraph_position",
         "doan",
@@ -210,6 +212,35 @@ def _clean_str(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def derive_short_title(
+    short_title: str | None,
+    subject: str,
+    relation: str,
+    max_len: int = 45,
+) -> str:
+    """Trả về tên ngắn của dữ kiện; tự rút gọn từ chủ thể + sự kiện nếu trống."""
+    explicit = " ".join((short_title or "").strip().split())
+    if explicit:
+        return explicit
+    clean_subject = " ".join((subject or "").strip().split())
+    clean_relation = " ".join((relation or "").strip().split())
+    if clean_subject and clean_relation:
+        if clean_relation.lower().startswith(clean_subject.lower()):
+            combined = clean_relation
+        else:
+            combined = f"{clean_subject} {clean_relation}"
+    else:
+        combined = clean_subject or clean_relation
+    if len(combined) <= max_len:
+        return combined
+    cut = combined[: max_len - 1].rstrip()
+    if " " in cut and len(cut) > max_len // 2:
+        word_cut = cut.rsplit(" ", 1)[0].rstrip(" ,;:-–—")
+        if word_cut:
+            cut = word_cut
+    return f"{cut}…"
+
+
 def _norm_quote(value: str) -> str:
     return " ".join(normalize_for_match(value).lower().split()).strip(" .")
 
@@ -347,6 +378,11 @@ def validate_jsonl_items(
         quote = _clean_str(item.get("quote"))
         if not quote:
             add(line, key, "quote", "error", "quote không được rỗng.")
+
+        for st_field in ("ten_ngan", "short_title"):
+            st_val = item.get(st_field)
+            if st_val is not None and not isinstance(st_val, str):
+                add(line, key, st_field, "error", f"{st_field} phải là chuỗi hoặc null.")
 
         nguoi_cung_cap = item.get("nguoi_cung_cap")
         if nguoi_cung_cap is not None and not isinstance(nguoi_cung_cap, str):
@@ -765,6 +801,7 @@ def adapt_jsonl_to_fact_import(
                 nguon=nguon,
                 nguoi_cung_cap=_clean_str(item.get("nguoi_cung_cap")) or None,
                 chu_the=chu_the,
+                short_title=_clean_str(item.get("ten_ngan")) or _clean_str(item.get("short_title")),
             )
         )
 

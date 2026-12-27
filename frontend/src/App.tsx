@@ -86,6 +86,7 @@ import { SourceQuoteDialog } from './components/SourceQuoteDialog'
 import { StoryHealthAndPlotPanel } from './components/StoryHealthAndPlotPanel'
 import { SystemSettingsPage } from './components/SystemSettingsPage'
 import { Timeline2DView } from './components/Timeline2DView'
+import { VisualFactsBoard } from './components/VisualFactsBoard'
 import { WorkspaceRail, type WorkspaceTab } from './components/WorkspaceRail'
 import { WorldbuildingP2Panel } from './components/WorldbuildingP2Panel'
 import './App.css'
@@ -208,7 +209,16 @@ export function App() {
   const [factsImportResult, setFactsImportResult] = useState<FactImportResponse | null>(null)
   const [pendingImportConfirm, setPendingImportConfirm] = useState<'chapters' | 'facts' | null>(null)
   const [reviewQueue, setReviewQueue] = useState<FactItem[]>([])
+  const [approvedFacts, setApprovedFacts] = useState<FactItem[]>([])
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({})
+  const [reviewToast, setReviewToast] = useState<{
+    factId: string
+    label: string
+    decision: 'approved' | 'rejected' | 'pending'
+    previousStatus: 'approved' | 'rejected' | 'pending'
+  } | null>(null)
+  const reviewToastTimerRef = useRef<number | null>(null)
+  const [chapterFactsViewMode, setChapterFactsViewMode] = useState<'list' | 'board'>('list')
   const [contradictions, setContradictions] = useState<ContradictionAlertItem[]>([])
   const [contradictionFilter, setContradictionFilter] = useState<'open' | 'dismissed'>('open')
   const [contradictionNotice, setContradictionNotice] = useState<string | null>(null)
@@ -366,18 +376,29 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
   const loadStoryDetails = useCallback(async (storyId: string) => {
     setLoadingOverview(true)
     try {
-      const [ov, chapList, charList, clueList, queueList, suggestions, forgottenData, alertList, embStatus] =
-        await Promise.all([
-          fetchStoryOverview(storyId),
-          fetchChapters(storyId),
-          fetchCharacters(storyId),
-          fetchClues(storyId),
-          fetchReviewQueue(storyId),
-          fetchQaSuggestions(storyId),
-          fetchForgottenClues(storyId),
-          fetchContradictions(storyId),
-          fetchEmbeddingStatus().catch(() => null),
-        ])
+      const [
+        ov,
+        chapList,
+        charList,
+        clueList,
+        queueList,
+        approvedList,
+        suggestions,
+        forgottenData,
+        alertList,
+        embStatus,
+      ] = await Promise.all([
+        fetchStoryOverview(storyId),
+        fetchChapters(storyId),
+        fetchCharacters(storyId),
+        fetchClues(storyId),
+        fetchReviewQueue(storyId),
+        fetchReviewQueue(storyId, 'approved'),
+        fetchQaSuggestions(storyId),
+        fetchForgottenClues(storyId),
+        fetchContradictions(storyId),
+        fetchEmbeddingStatus().catch(() => null),
+      ])
       setEmbeddingStatus(embStatus)
       try {
         const qSt = await fetchChapterQueueStatus(storyId)
@@ -390,6 +411,7 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setCharacters(charList)
       setClues(clueList)
       setReviewQueue(queueList)
+      setApprovedFacts(approvedList)
       setQaSuggestions(suggestions)
       setForgottenClues(forgottenData)
       setThresholdInput(String(forgottenData.threshold))
@@ -501,6 +523,8 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
       setCharacters([])
       setClues([])
       setReviewQueue([])
+      setApprovedFacts([])
+      setReviewToast(null)
       setQaSuggestions([])
       setForgottenClues(null)
       setContradictions([])
@@ -934,6 +958,15 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
               Xem câu gốc
             </button>
           )}
+          <button
+            type="button"
+            className="secondary-button compact-button fact-reject-btn"
+            disabled={busyAction === `review-${fact.id}`}
+            title="Ẩn dữ kiện này khỏi sổ chính (có thể khôi phục trong tab Đã bỏ)"
+            onClick={() => void handleReviewFact(fact.id, 'rejected')}
+          >
+            Bỏ qua
+          </button>
         </div>
       </li>
     )
@@ -1015,11 +1048,70 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
   async function handleReviewFact(factId: string, decision: 'approved' | 'rejected' | 'pending') {
     if (!selectedStoryId) return
+    const prevQueue = reviewQueue
+    const prevApproved = approvedFacts
+    const prevChapter = activeChapter
+    const targetFact =
+      reviewQueue.find((f) => f.id === factId) ??
+      approvedFacts.find((f) => f.id === factId) ??
+      activeChapter?.facts?.find((f) => f.id === factId) ??
+      activeChapter?.linked_facts?.find((f) => f.id === factId) ??
+      null
+    const previousStatus: 'approved' | 'rejected' | 'pending' =
+      targetFact?.review_status === 'approved' ||
+      targetFact?.review_status === 'rejected' ||
+      targetFact?.review_status === 'pending'
+        ? targetFact.review_status
+        : 'pending'
+    const label =
+      (targetFact?.short_title ?? '').trim() ||
+      (targetFact ? `${targetFact.subject} — ${targetFact.relation}` : 'dữ kiện')
+
+    // Cập nhật optimistic ngay để mục biến mất khỏi hàng chờ / bảng tức thì
+    setReviewQueue((prev) =>
+      prev.map((f) => (f.id === factId ? { ...f, review_status: decision } : f)),
+    )
+    if (decision === 'rejected') {
+      setApprovedFacts((prev) => prev.filter((f) => f.id !== factId))
+      setActiveChapter((prev) =>
+        prev
+          ? {
+              ...prev,
+              facts: (prev.facts ?? []).filter((f) => f.id !== factId),
+              linked_facts: (prev.linked_facts ?? []).filter((f) => f.id !== factId),
+            }
+          : prev,
+      )
+    } else if (decision === 'approved' && targetFact) {
+      setApprovedFacts((prev) =>
+        prev.some((f) => f.id === factId)
+          ? prev.map((f) => (f.id === factId ? { ...f, review_status: 'approved' } : f))
+          : [...prev, { ...targetFact, review_status: 'approved' }],
+      )
+    } else if (decision === 'pending') {
+      setApprovedFacts((prev) => prev.filter((f) => f.id !== factId))
+    }
+
+    if (reviewToastTimerRef.current !== null) {
+      window.clearTimeout(reviewToastTimerRef.current)
+    }
+    setReviewToast({ factId, label, decision, previousStatus })
+    reviewToastTimerRef.current = window.setTimeout(() => {
+      setReviewToast(null)
+      reviewToastTimerRef.current = null
+    }, 6000)
+
     setBusyAction(`review-${factId}`)
     setErrorMessage(null)
     try {
       await reviewFact(selectedStoryId, factId, decision, reviewNotes[factId] ?? '')
       await loadStoryDetails(selectedStoryId)
+      if (activeChapter) {
+        const refreshedChapter = await fetchChapterDetail(selectedStoryId, activeChapter.id).catch(
+          () => null,
+        )
+        if (refreshedChapter) setActiveChapter(refreshedChapter)
+      }
       if (activeCharacter) {
         const detail = await fetchCharacterDetail(
           selectedStoryId,
@@ -1030,6 +1122,10 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
         setActiveCharacter(detail)
       }
     } catch (err) {
+      setReviewQueue(prevQueue)
+      setApprovedFacts(prevApproved)
+      setActiveChapter(prevChapter)
+      setReviewToast(null)
       setErrorMessage(err instanceof Error ? err.message : 'Không lưu được quyết định duyệt.')
     } finally {
       setBusyAction(null)
@@ -1969,9 +2065,50 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
                               Chương này chưa có dữ kiện được lọc.
                             </p>
                           ) : (
-                            <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
-                              {chapterFacts.map((fact) => renderFactTierRow(fact, false, true))}
-                            </ul>
+                            <>
+                              <div className="chapter-facts-view-bar">
+                                <span className="muted-text">Hiển thị:</span>
+                                <div className="vfb-layout-toggle" role="group" aria-label="Chế độ xem dữ kiện chương">
+                                  <button
+                                    type="button"
+                                    className={chapterFactsViewMode === 'list' ? 'vfb-mode-btn active' : 'vfb-mode-btn'}
+                                    onClick={() => setChapterFactsViewMode('list')}
+                                  >
+                                    Danh sách
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={chapterFactsViewMode === 'board' ? 'vfb-mode-btn active' : 'vfb-mode-btn'}
+                                    onClick={() => setChapterFactsViewMode('board')}
+                                  >
+                                    Bảng thẻ
+                                  </button>
+                                </div>
+                              </div>
+                              {chapterFactsViewMode === 'board' ? (
+                                <VisualFactsBoard
+                                  facts={chapterFacts}
+                                  latestChapterNumber={
+                                    chapters.length > 0
+                                      ? chapters[chapters.length - 1].number
+                                      : activeChapter.number
+                                  }
+                                  title={`Thẻ dữ kiện Chương ${activeChapter.number}`}
+                                  compact
+                                  busyAction={busyAction}
+                                  onOpenSource={(chapId, paraId) =>
+                                    void handleOpenSourcePopup(chapId, paraId)
+                                  }
+                                  onReviewFact={(factId, decision) =>
+                                    void handleReviewFact(factId, decision)
+                                  }
+                                />
+                              ) : (
+                                <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                                  {chapterFacts.map((fact) => renderFactTierRow(fact, false, true))}
+                                </ul>
+                              )}
+                            </>
                           )}
                         </div>
                       )}
@@ -2042,6 +2179,16 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
 
             {activeTab === 'clues' && (
               <>
+            <VisualFactsBoard
+              facts={approvedFacts}
+              latestChapterNumber={
+                chapters.length > 0 ? chapters[chapters.length - 1].number : 0
+              }
+              busyAction={busyAction}
+              onOpenSource={(chapId, paraId) => void handleOpenSourcePopup(chapId, paraId)}
+              onReviewFact={(factId, decision) => void handleReviewFact(factId, decision)}
+            />
+
             <section className="panel-card">
               <div className="reader-header">
                 <h2>
@@ -3135,6 +3282,38 @@ const VALID_WORKSPACE_TABS = new Set<WorkspaceTab>([
             await loadStoryDetails(selectedStoryId)
           }}
         />
+      )}
+      {reviewToast && (
+        <div className="review-action-toast" role="status" aria-live="polite">
+          <span className="review-action-toast-text">
+            {reviewToast.decision === 'approved'
+              ? `Đã duyệt: “${reviewToast.label}”`
+              : reviewToast.decision === 'rejected'
+                ? `Đã bỏ qua: “${reviewToast.label}”`
+                : `Đã hoàn tác: “${reviewToast.label}”`}
+          </span>
+          {reviewToast.decision !== 'pending' && (
+            <button
+              type="button"
+              className="secondary-button compact-button review-toast-undo-btn"
+              onClick={() => {
+                const { factId, previousStatus } = reviewToast
+                setReviewToast(null)
+                void handleReviewFact(factId, previousStatus)
+              }}
+            >
+              Hoàn tác
+            </button>
+          )}
+          <button
+            type="button"
+            className="review-toast-close"
+            aria-label="Đóng thông báo"
+            onClick={() => setReviewToast(null)}
+          >
+            ✕
+          </button>
+        </div>
       )}
     </div>
   )

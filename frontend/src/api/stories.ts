@@ -198,6 +198,10 @@ export interface FactItem {
   ly_do?: string | null
   truoc?: string | null
   sau?: string | null
+  lien_quan?: string[]
+  client_key?: string
+  chu_the?: string[]
+  short_title?: string
   origin?: 'manual' | 'explicit_fact' | 'legacy_auto' | string | null
   clue_key?: string | null
   importance_level?: 'normal' | 'important' | string
@@ -428,6 +432,10 @@ export interface ClueItem {
   ly_do?: string | null
   truoc?: string | null
   sau?: string | null
+  lien_quan?: string[]
+  client_key?: string
+  chu_the?: string[]
+  short_title?: string
   origin?: 'manual' | 'explicit_fact' | 'legacy_auto' | string | null
   clue_key?: string | null
   resolution_suggestion?: ClueResolutionSuggestion | null
@@ -804,10 +812,14 @@ export async function importFactsFile(
   })
 }
 
-export async function fetchReviewQueue(storyId: string): Promise<FactItem[]> {
+export async function fetchReviewQueue(
+  storyId: string,
+  status?: 'pending' | 'approved' | 'rejected',
+): Promise<FactItem[]> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
   const data = await requestJson<{ facts: FactItem[] }>(
-    `/api/stories/${safeStoryId}/facts/review-queue`,
+    `/api/stories/${safeStoryId}/facts/review-queue${query}`,
   )
   return data.facts
 }
