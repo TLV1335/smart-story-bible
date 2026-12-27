@@ -655,6 +655,23 @@ export async function searchStory(storyId: string, query: string): Promise<Searc
   return requestJson<SearchResponse>(`/api/stories/${safeStoryId}/search?q=${encodedQuery}`)
 }
 
+export interface UnregisteredCharacterMention {
+  name: string
+  mention_count: number
+  first_chapter: number
+  last_chapter: number
+}
+
+export async function fetchUnregisteredCharacters(
+  storyId: string,
+): Promise<UnregisteredCharacterMention[]> {
+  const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
+  const data = await requestJson<{ mentions: UnregisteredCharacterMention[] }>(
+    `/api/stories/${safeStoryId}/characters/unregistered`,
+  )
+  return data.mentions ?? []
+}
+
 export async function fetchCharacters(storyId: string): Promise<CharacterSummary[]> {
   const safeStoryId = assertSafeIdentifier(storyId, 'truyện')
   const data = await requestJson<{ characters: CharacterSummary[] }>(

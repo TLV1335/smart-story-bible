@@ -3,6 +3,7 @@ import {
   createCharacter,
   fetchCharacterNetwork,
   fetchTimeline,
+  fetchUnregisteredCharacters,
   resolveAssetUrl,
   updateCharacterAliases,
   type ChapterSummaryItem,
@@ -13,6 +14,7 @@ import {
   type FactItem,
   type NetworkEdgeItem,
   type TimelineCharacterItem,
+  type UnregisteredCharacterMention,
 } from '../api/stories'
 import { CharacterNetworkPanel } from './CharacterNetworkPanel'
 
@@ -265,6 +267,7 @@ export function CharacterDashboardPanel({
   const [aliasInput, setAliasInput] = useState('')
   const [localBusy, setLocalBusy] = useState<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [unregisteredMentions, setUnregisteredMentions] = useState<UnregisteredCharacterMention[]>([])
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadLocalPreferences(storyId).pinnedIds)
   const [tierOverrides, setTierOverrides] = useState<Record<string, CharacterTier>>(
     () => loadLocalPreferences(storyId).tierOverrides,
@@ -281,6 +284,35 @@ export function CharacterDashboardPanel({
       // Ghim/phân nhóm chỉ là tiện ích trên máy này; chặn lưu không làm hỏng trang.
     }
   }, [pinnedIds, storyId, tierOverrides])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchUnregisteredCharacters(storyId)
+      .then((items) => {
+        if (!cancelled) setUnregisteredMentions(items)
+      })
+      .catch(() => {
+        if (!cancelled) setUnregisteredMentions([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [storyId, characters.length])
+
+  async function handleQuickCreateFromMention(name: string) {
+    if (localBusy) return
+    setLocalBusy(`quick-create-${name}`)
+    setLocalError(null)
+    try {
+      await createCharacter(storyId, name, [])
+      setUnregisteredMentions((prev) => prev.filter((item) => item.name !== name))
+      await onCharactersChanged()
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : `Không tạo được hồ sơ cho ${name}.`)
+    } finally {
+      setLocalBusy(null)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -1757,6 +1789,35 @@ export function CharacterDashboardPanel({
                 {renderGroup('supporting', groupedViews.supporting)}
                 {renderGroup('background', groupedViews.background)}
               </>
+            )}
+
+            {unregisteredMentions.length > 0 && (
+              <details className="character-open-later character-create-box" open>
+                <summary>Nhân vật mới nhắc tên chưa có hồ sơ ({unregisteredMentions.length})</summary>
+                <ul className="chapter-list" style={{ marginTop: '0.5rem' }}>
+                  {unregisteredMentions.map((item) => (
+                    <li key={item.name} className="chapter-row">
+                      <div className="chapter-meta">
+                        <strong>{item.name}</strong>
+                        <span className="chapter-sub">
+                          {item.mention_count} lần nhắc ·{' '}
+                          {item.first_chapter === item.last_chapter
+                            ? `Ch.${item.first_chapter}`
+                            : `Ch.${item.first_chapter}–${item.last_chapter}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="secondary-button compact-button"
+                        disabled={localBusy !== null || busyAction !== null}
+                        onClick={() => void handleQuickCreateFromMention(item.name)}
+                      >
+                        {localBusy === `quick-create-${item.name}` ? 'Đang tạo…' : 'Tạo hồ sơ'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
 
             <details className="character-open-later character-create-box">
